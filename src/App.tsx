@@ -4,7 +4,7 @@ import { Toaster } from 'sonner';
 import { EcadWorkspace } from '@arc-ide/components/ecad/EcadWorkspace';
 import CircuitWorkspace from '@arc-ide/components/CircuitRenderer/CircuitWorkspace';
 import { useEcadStore } from '@arc-ide/stores/ecadStore';
-import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/tauri/ipcClient';
+import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/ipc/tauriClient';
 import { firebaseAuthService, type AuthUserProfile } from '@arc-ide/services/firebase/authService';
 import { serverConfig } from './standaloneServerConfig';
 import { PicoChatPanel } from './components/PicoChatPanel';
