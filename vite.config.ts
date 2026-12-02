@@ -36,7 +36,7 @@ export default defineConfig({
     global: 'globalThis',
   },
   resolve: {
-    dedupe: ['react', 'react-dom', 'zustand', 'three', 'framer-motion', 'lucide-react'],
+    dedupe: ['react', 'react-dom', 'zustand', 'three', 'framer-motion', 'lucide-react', 'firebase'],
     alias: {
       '@arc-ide': ARC_IDE_SRC,
       'motion/react': 'framer-motion',
@@ -46,7 +46,7 @@ export default defineConfig({
   clearScreen: false,
   base: './',
   server: {
-    port: 1420,
+    port: 1425,
     strictPort: true,
     fs: {
       allow: ['.', path.resolve(__dirname, '../arc-ide')],

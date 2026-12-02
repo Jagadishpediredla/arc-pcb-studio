@@ -3,12 +3,14 @@
 #![recursion_limit = "256"]
 
 pub mod cli_paths;
+
 #[path = "../../../arc-ide/src-tauri/src/ecad/mod.rs"]
 pub mod ecad;
+
 #[path = "../../../arc-ide/src-tauri/src/pcb/mod.rs"]
 pub mod pcb;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[tauri::command]
 fn read_file_binary_raw(path: String) -> Result<tauri::ipc::Response, String> {
@@ -52,6 +54,11 @@ fn read_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn read_file_text(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("Failed to read {}: {}", path, e))
+}
+
+#[tauri::command]
 fn write_file(path: String, content: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -59,9 +66,123 @@ fn write_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(|e| format!("Failed to write {}: {}", path, e))
 }
 
+#[tauri::command]
+fn write_file_text(path: String, content: String) -> Result<(), String> {
+    write_file(path, content)
+}
+
+#[tauri::command]
+fn file_exists(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
+#[tauri::command]
+fn get_home_dir() -> Result<String, String> {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "Unable to determine home directory".to_string())
+}
+
+#[tauri::command]
+fn get_managed_projects_root() -> Result<String, String> {
+    let base = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".arc")
+        .join("projects");
+    let _ = std::fs::create_dir_all(&base);
+    Ok(base.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn create_directory(path: String) -> Result<(), String> {
+    std::fs::create_dir_all(&path).map_err(|e| format!("Failed creating dir {}: {}", path, e))
+}
+
+#[tauri::command]
+fn delete_file(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Ok(());
+    }
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).map_err(|e| format!("Failed deleting dir {}: {}", path, e))
+    } else {
+        std::fs::remove_file(p).map_err(|e| format!("Failed deleting file {}: {}", path, e))
+    }
+}
+
+#[tauri::command]
+fn rename_path(old_path: String, new_path: String) -> Result<(), String> {
+    if let Some(parent) = Path::new(&new_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&old_path, &new_path)
+        .map_err(|e| format!("Failed renaming {} -> {}: {}", old_path, new_path, e))
+}
+
+#[tauri::command]
+fn copy_path(src: String, dst: String) -> Result<(), String> {
+    if let Some(parent) = Path::new(&dst).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(&src, &dst)
+        .map(|_| ())
+        .map_err(|e| format!("Failed copying {} -> {}: {}", src, dst, e))
+}
+
+#[tauri::command]
+fn list_directory(path: String) -> Result<Vec<serde_json::Value>, String> {
+    let entries = std::fs::read_dir(&path)
+        .map_err(|e| format!("Failed reading directory {}: {}", path, e))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let meta = entry.metadata().ok();
+        out.push(serde_json::json!({
+            "name": entry.file_name().to_string_lossy().to_string(),
+            "path": p.to_string_lossy().to_string(),
+            "isDir": p.is_dir(),
+            "size": meta.map(|m| m.len()).unwrap_or(0),
+        }));
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    #[cfg(target_os = "windows")]
+    {
+        if p.is_file() {
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", path))
+                .spawn();
+        } else {
+            let _ = std::process::Command::new("explorer").arg(&path).spawn();
+        }
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = if p.is_file() {
+            p.parent().unwrap_or(p).to_string_lossy().to_string()
+        } else {
+            path
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+        return Ok(());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ecad::EcadState::new())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -72,7 +193,18 @@ pub fn run() {
             write_file_binary_raw,
             write_file_binary,
             read_file,
+            read_file_text,
             write_file,
+            write_file_text,
+            file_exists,
+            get_home_dir,
+            get_managed_projects_root,
+            create_directory,
+            delete_file,
+            rename_path,
+            copy_path,
+            list_directory,
+            reveal_in_explorer,
             ecad::commands::ecad_check_dependencies,
             ecad::commands::ecad_detect_kicad,
             ecad::commands::ecad_set_kicad_path,

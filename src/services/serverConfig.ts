@@ -1,6 +1,7 @@
 /**
- * serverConfig.ts — Standalone Cloud-First Configuration for ARC PCB Studio
- * Always routes Pico Agent & inference to ARC Cloud Run (no local server required).
+ * standaloneServerConfig.ts — Live Cloud Run Endpoint Configuration for ARC PCB Studio
+ * Routes ALL inference & cloud services exclusively to the live Cloud Run `adk-engine`
+ * (zero dependency on any local Go server).
  */
 
 export type EngineMode = 'cloud' | 'local';
@@ -12,20 +13,23 @@ export interface ServerConfigState {
   activeUrl: string;
 }
 
-const DEFAULT_CLOUD_RUN_URL = 'https://arc-cloud-engine-374358870768.asia-south1.run.app';
+export const LIVE_CLOUD_RUN_URL = 'https://adk-engine-7151200331.us-central1.run.app';
 
 function resolveDefaultCloudUrl(): string {
   if (typeof import.meta !== 'undefined' && (import.meta as any).env) {
-    const envUrl = (import.meta as any).env.VITE_ADK_CLOUD_URL || (import.meta as any).env.VITE_ADK_API_URL;
+    const envUrl =
+      (import.meta as any).env.VITE_ADK_CLOUD_URL ||
+      (import.meta as any).env.VITE_ADK_API_URL;
     if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
       return envUrl.trim().replace(/\/+$/, '');
     }
   }
-  return DEFAULT_CLOUD_RUN_URL;
+  return LIVE_CLOUD_RUN_URL;
 }
 
-class ServerConfigManager {
+class StandaloneServerConfigManager {
   private listeners: Set<(state: ServerConfigState) => void> = new Set();
+  private customCloudUrl: string | null = null;
 
   public getEngineMode(): EngineMode {
     return 'cloud';
@@ -33,6 +37,14 @@ class ServerConfigManager {
 
   public setEngineMode(_mode: EngineMode): void {
     this.notify();
+  }
+
+  public isCloudBackend(): boolean {
+    return true;
+  }
+
+  public isLocalBackend(): boolean {
+    return false;
   }
 
   public getLocalUrl(): string {
@@ -44,10 +56,12 @@ class ServerConfigManager {
   }
 
   public getCloudUrl(): string {
-    return resolveDefaultCloudUrl();
+    return this.customCloudUrl || resolveDefaultCloudUrl();
   }
 
-  public setCloudUrl(_url: string): void {
+  public setCloudUrl(url: string): void {
+    const clean = (url || '').trim().replace(/\/+$/, '');
+    this.customCloudUrl = clean || null;
     this.notify();
   }
 
@@ -78,4 +92,5 @@ class ServerConfigManager {
   }
 }
 
-export const serverConfig = new ServerConfigManager();
+export const serverConfig = new StandaloneServerConfigManager();
+export default serverConfig;
