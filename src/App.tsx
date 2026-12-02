@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { EcadWorkspace } from '@arc-ide/components/ecad/EcadWorkspace';
 import CircuitWorkspace from '@arc-ide/components/CircuitRenderer/CircuitWorkspace';
 import { useEcadStore } from '@arc-ide/stores/ecadStore';
+import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/tauri/ipcClient';
 import { firebaseAuthService, type AuthUserProfile } from '@arc-ide/services/firebase/authService';
 import { serverConfig } from './standaloneServerConfig';
 import { PicoChatPanel } from './components/PicoChatPanel';
@@ -45,6 +46,26 @@ export default function App() {
       setUserProfile(detail);
     };
     window.addEventListener('arc-auth-state-changed', onAuthEvent);
+    // Auto-load copied industrial_plc_hub workspace project when no project is open yet
+    const st = useEcadStore.getState();
+    if (!st.project && isTauriRuntime()) {
+      void (async () => {
+        try {
+          const homeDir = await tauriInvoke<string>('get_home_dir');
+          const sep = homeDir.includes('\\') ? '\\' : '/';
+          const copiedPro = `${homeDir}${sep}.arc${sep}pcb-studio-projects${sep}industrial_plc_hub${sep}industrial_plc_hub.kicad_pro`;
+          const exists = await tauriInvoke<boolean>('file_exists', { path: copiedPro });
+          if (!active || useEcadStore.getState().project) return;
+          if (exists) {
+            await useEcadStore.getState().openProject(copiedPro, { preferredTab: 'pcb_3d' });
+          } else {
+            await useEcadStore.getState().loadSampleProject('industrial_plc_hub');
+          }
+        } catch (err) {
+          console.warn('[ARC PCB Studio] Default industrial_plc_hub auto-load skipped:', err);
+        }
+      })();
+    }
     return () => {
       active = false;
       window.removeEventListener('arc-auth-state-changed', onAuthEvent);
