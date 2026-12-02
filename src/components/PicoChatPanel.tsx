@@ -195,7 +195,7 @@ export const PicoChatPanel: React.FC = () => {
 
       const projectContext = project?.project_root
         ? `\n[Active ECAD Project Root: ${project.project_root}${
-            project.root_schematic ? ` | Schematic: ${project.root_schematic}` : ''
+            project.root_sch_path ? ` | Schematic: ${project.root_sch_path}` : ''
           }${project.pcb_path ? ` | PCB: ${project.pcb_path}` : ''}]`
         : '';
 
