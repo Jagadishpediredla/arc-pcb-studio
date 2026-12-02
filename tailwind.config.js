@@ -6,6 +6,7 @@ export default {
         "../arc-ide/src/components/ecad/**/*.{js,ts,jsx,tsx}",
         "../arc-ide/src/components/CircuitRenderer/**/*.{js,ts,jsx,tsx}",
         "../arc-ide/src/components/Chat/**/*.{js,ts,jsx,tsx}",
+        "../arc-ide/src/components/Common/**/*.{js,ts,jsx,tsx}",
     ],
     darkMode: 'class',
     theme: {
