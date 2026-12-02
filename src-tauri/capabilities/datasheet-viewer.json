@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "datasheet-viewer",
+  "description": "Least-privilege capability for standalone datasheet viewer window",
+  "windows": [
+    "datasheet-viewer"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-title",
+    "core:window:allow-set-focus",
+    "opener:default",
+    "opener:allow-open-url"
+  ]
+}
