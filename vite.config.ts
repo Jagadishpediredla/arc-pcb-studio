@@ -30,6 +30,7 @@ function standaloneCloudOverridePlugin(): Plugin {
 }
 
 export default defineConfig({
+  publicDir: path.resolve(__dirname, '../arc-ide/public'),
   plugins: [standaloneCloudOverridePlugin(), react()],
   define: {
     global: 'globalThis',
