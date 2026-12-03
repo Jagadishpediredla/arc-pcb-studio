@@ -39,7 +39,11 @@ import {
     type Pcb3dNetCopperIndex,
 } from './pcb3dNetCopperTrace';
 import { Pcb3dPlacementToolbar } from './Pcb3dPlacementToolbar';
-import { Pcb3dFloatingComponentBar } from './Pcb3dFloatingComponentBar';
+import {
+    createPcb3dSelectedNameMarker,
+    syncPcb3dSelectedNameMarkerVisibility,
+    type Pcb3dSelectedNameMarker,
+} from './Pcb3dFloatingComponentBar';
 import { usePcb3dPlacementController } from './usePcb3dPlacementController';
 import {
     createPcb3dBoardGridOverlay,
@@ -238,8 +242,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const choreoSessionRef = useRef<Pcb3dChoreographySession | null>(null);
     const boardToWorldRef = useRef<PcbBoardToWorldTransform | null>(null);
     const compassNeedleRef = useRef<HTMLDivElement | null>(null);
-    const floatingBarElRef = useRef<HTMLDivElement | null>(null);
-    const syncFloatingBarRef = useRef<(() => void) | null>(null);
+    const selectedNameMarkerRef = useRef<Pcb3dSelectedNameMarker | null>(null);
     const compassTmpRef = useRef({
         north: new THREE.Vector3(),
         right: new THREE.Vector3(),
@@ -441,6 +444,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     }, [selectedRef, netlist, project, modelReadyToken]);
 
     const clearHighlightGroup = useCallback(() => {
+        if (selectedNameMarkerRef.current) {
+            selectedNameMarkerRef.current.dispose();
+            selectedNameMarkerRef.current = null;
+        }
         const scene = sceneRef.current;
         const grp = highlightGroupRef.current;
         if (!grp) return;
@@ -890,7 +897,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             placementAnimator: livePlacementAnimRef.current,
         });
         liveOverlayBoundsRef.current = liveBounds;
-        if (liveBounds && !boundsRef.current) {
+        if (liveBounds) {
             boundsRef.current = liveBounds;
         }
         requestRenderRef.current?.(animating || Boolean(livePlacementAnimRef.current?.isActive()));
@@ -1119,6 +1126,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         let settleTimer: ReturnType<typeof setTimeout> | null = null;
         let needsRender = false;
         let currentAppliedDpr = dprConfigRef.current.settledDpr;
+        let pendingDpr = dprConfigRef.current.settledDpr;
 
         const applyDprIfNeeded = (targetDpr: number) => {
             if (Math.abs(currentAppliedDpr - targetDpr) < 0.02) return;
@@ -1157,115 +1165,34 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             el.style.transform = `rotate(${deg.toFixed(1)}deg)`;
         };
 
-        const floatUnionBox = new THREE.Box3();
-        const floatPartBox = new THREE.Box3();
-        const floatCorner = new THREE.Vector3();
+        const markerLiveBox = new THREE.Box3();
 
-        const syncFloatingComponentBar = () => {
-            const el = floatingBarElRef.current;
-            if (!el) return;
-            const hideBar = () => {
-                el.style.opacity = '0';
-                el.style.pointerEvents = 'none';
-            };
-            if (draggingCompRef.current || isSnipLockedRef.current) {
-                hideBar();
-                return;
-            }
-            const rawRefs = placementCtrlRef.current?.effectiveSelectedRefsRef.current || [];
-            const refs =
-                rawRefs.length > 0
-                    ? rawRefs
-                    : selectedRefRef.current
-                      ? [selectedRefRef.current.trim().toUpperCase()]
-                      : [];
-            if (refs.length === 0) {
-                hideBar();
-                return;
-            }
-
-            floatUnionBox.makeEmpty();
-            for (const r of refs) {
-                const upper = r.trim().toUpperCase();
-                const dyn = dynamicPartGroupsRef.current.get(upper);
-                if (dyn && dyn.group.visible) {
-                    dyn.group.updateWorldMatrix(true, true);
-                    floatPartBox.setFromObject(dyn.group);
-                    if (!floatPartBox.isEmpty()) {
-                        floatUnionBox.union(floatPartBox);
-                        continue;
-                    }
+        const syncSelected3dNameMarker = () => {
+            const marker = selectedNameMarkerRef.current;
+            if (!marker) return;
+            const upper = marker.reference;
+            let liveBox: THREE.Box3 | null = null;
+            const dyn = dynamicPartGroupsRef.current.get(upper);
+            if (dyn && dyn.group.visible) {
+                dyn.group.updateWorldMatrix(true, true);
+                markerLiveBox.setFromObject(dyn.group);
+                if (!markerLiveBox.isEmpty()) {
+                    liveBox = markerLiveBox;
                 }
+            }
+            if (!liveBox) {
                 const cached = componentBoxesRef.current.get(upper);
                 if (cached && !cached.isEmpty()) {
-                    floatUnionBox.union(cached);
+                    liveBox = cached;
                 }
             }
-
-            if (floatUnionBox.isEmpty()) {
-                hideBar();
-                return;
-            }
-
-            const w = host.clientWidth;
-            const h = host.clientHeight;
-            if (w <= 0 || h <= 0) {
-                hideBar();
-                return;
-            }
-
-            camera.updateMatrixWorld();
-            const xs = [floatUnionBox.min.x, floatUnionBox.max.x];
-            const ys = [floatUnionBox.min.y, floatUnionBox.max.y];
-            const zs = [floatUnionBox.min.z, floatUnionBox.max.z];
-            let minX = Infinity;
-            let maxX = -Infinity;
-            let minY = Infinity;
-            let maxY = -Infinity;
-            let visibleCornerCount = 0;
-
-            for (let ix = 0; ix < 2; ix++) {
-                for (let iy = 0; iy < 2; iy++) {
-                    for (let iz = 0; iz < 2; iz++) {
-                        floatCorner.set(xs[ix], ys[iy], zs[iz]).project(camera);
-                        if (floatCorner.z <= 1.0 && floatCorner.z >= -1.0) {
-                            visibleCornerCount++;
-                        }
-                        const sx = (floatCorner.x * 0.5 + 0.5) * w;
-                        const sy = (-floatCorner.y * 0.5 + 0.5) * h;
-                        if (sx < minX) minX = sx;
-                        if (sx > maxX) maxX = sx;
-                        if (sy < minY) minY = sy;
-                        if (sy > maxY) maxY = sy;
-                    }
-                }
-            }
-
-            if (visibleCornerCount === 0 || !Number.isFinite(minX)) {
-                hideBar();
-                return;
-            }
-
-            const barW = el.offsetWidth || 260;
-            const barH = el.offsetHeight || 36;
-            const padX = 12;
-            const topSafe = 66;
-            const bottomSafe = 68;
-            const centerX = (minX + maxX) * 0.5;
-            const x = Math.max(padX, Math.min(w - barW - padX, centerX - barW * 0.5));
-
-            let y = minY - barH - 14;
-            if (y < topSafe) {
-                const belowY = maxY + 14;
-                y = belowY + barH <= h - bottomSafe ? belowY : topSafe;
-            }
-            y = Math.max(topSafe, Math.min(h - barH - bottomSafe, y));
-
-            el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-            el.style.opacity = '1';
-            el.style.pointerEvents = 'auto';
+            syncPcb3dSelectedNameMarkerVisibility(marker, {
+                camera,
+                componentBox: liveBox,
+                substrateMidY: boundsRef.current?.substrateMidY ?? 0,
+                hidden: Boolean(draggingCompRef.current || isSnipLockedRef.current),
+            });
         };
-        syncFloatingBarRef.current = syncFloatingComponentBar;
 
         const renderTick = () => {
             rafId = 0;
@@ -1362,9 +1289,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                             cameraY: camera.position.y,
                         });
                     }
+                    applyDprIfNeeded(pendingDpr);
+                    syncSelected3dNameMarker();
                     renderer.render(scene, camera);
                     syncCompassNeedle();
-                    syncFloatingComponentBar();
                 }
 
                 if ((transitionAnimating || choreoAnimating || dampingStep.keepAlive || needsRender) && !rafId) {
@@ -1384,7 +1312,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     scheduleSettledHighDpiFrame();
                     return;
                 }
-                applyDprIfNeeded(dprConfigRef.current.settledDpr);
+                pendingDpr = dprConfigRef.current.settledDpr;
                 const b = boundsRef.current;
                 if (b) {
                     const dist = camera.position.distanceTo(controls.target);
@@ -1404,13 +1332,18 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
         const requestRender = (interactive = false) => {
             if (disposed || !isActiveRef.current) return;
-            if (interactive) {
-                applyDprIfNeeded(dprConfigRef.current.interactiveDpr);
+            const autoLayoutActive = Boolean(
+                useEcadStore.getState().autoLayoutProgress || useEcadStore.getState().liveBuildSnapshot,
+            );
+            if (autoLayoutActive) {
+                pendingDpr = dprConfigRef.current.settledDpr;
+            } else if (interactive) {
+                pendingDpr = dprConfigRef.current.interactiveDpr;
                 if (!isControlsDragging) {
                     scheduleSettledHighDpiFrame();
                 }
             } else if (!isControlsDragging && !settleTimer) {
-                applyDprIfNeeded(dprConfigRef.current.settledDpr);
+                pendingDpr = dprConfigRef.current.settledDpr;
             }
             needsRender = true;
             if (!inRenderTick && !rafId) {
@@ -2326,20 +2259,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
     }, [isActive, isSnipLocked, pcb3dShowParts]);
 
-    useEffect(() => {
-        const raf = requestAnimationFrame(() => {
-            syncFloatingBarRef.current?.();
-        });
-        return () => cancelAnimationFrame(raf);
-    }, [
-        selectedRef,
-        placementCtrl.effectiveSelectedRefs,
-        draggingComp,
-        modelReadyToken,
-        isEditMode,
-        placementCtrl.lockSide,
-        project?.pcb_footprints,
-    ]);
+
 
     useEffect(() => {
         const readTelemetry = (): EcadCameraTelemetry => {
@@ -2888,6 +2808,15 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             side === 'bottom' ? 0xd97706 : 0x0284c7
         );
 
+        const nameMarker = createPcb3dSelectedNameMarker({
+            reference: upper,
+            side,
+            box: compInfo?.box ?? box,
+            boardRadius: boardBounds?.radius ?? 0.05,
+        });
+        selectedNameMarkerRef.current = nameMarker;
+        group.add(nameMarker.group);
+
         const skipFocus = skipNextCameraFocusRef.current;
         skipNextCameraFocusRef.current = false;
 
@@ -3001,11 +2930,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 </div>
             ) : (liveBuildSnapshot || autoLayoutProgress) && !modelReadyToken ? (
                 <EcadLoadingOverlay label={autoLayoutProgress?.label || 'Building PCB'} kind="3d" />
-            ) : (isLoadingModel || isRendering) && !modelReadyToken ? (
+            ) : (isLoadingModel || isRendering || Boolean(pcb3dGlbPath) || Boolean(project?.pcb_path)) && !modelReadyToken && !loadError ? (
                 <EcadLoadingOverlay label="3D Model" kind="3d" />
             ) : !pcb3dGlbPath && !project?.pcb_path ? (
                 <PcbEmptyStateCard kind="pcb_3d" />
-
             ) : !pcb3dGlbPath ? (
                 <div className="absolute inset-0 z-10 bg-[#0E1117] flex items-center justify-center text-[13px] text-[#94A3B8]">
                     No PCB 3D model
@@ -3124,70 +3052,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 </div>
             )}
 
-            {!hideDocks &&
-                !draggingComp &&
-                (placementCtrl.effectiveSelectedRefs.length > 0 || Boolean(selectedComponentInfo)) && (
-                    <Pcb3dFloatingComponentBar
-                        containerRef={floatingBarElRef}
-                        selectedRefs={placementCtrl.effectiveSelectedRefs}
-                        selectedComponentInfo={selectedComponentInfo}
-                        canEditPlacement={Boolean(project?.pcb_path && pcb3dGlbPath && !loadError)}
-                        isMoveModeActive={isEditMode || placementCtrl.lockSide !== 'free'}
-                        hasEdgeFlushSelection={placementCtrl.hasEdgeFlushSelection}
-                        placementDirty={pcbPlacementDirty}
-                        isRoutingDeferred={isRoutingDeferredPcb}
-                        isAutoArranging={Boolean(placementCtrl.isAutoArranging || isRendering)}
-                        dimOthers={pcb3dDimOthers}
-                        canViewSchematic={Boolean(project?.root_sch_path)}
-                        canViewPcb={Boolean(project?.pcb_path)}
-                        onEnterMoveMode={() => {
-                            if (isEditMode && placementCtrl.lockSide !== 'free') {
-                                setIsEditMode(false);
-                                setNavMode('rotate');
-                                placementCtrl.handleChangeLockSide('free');
-                                return;
-                            }
-                            const targetSide = selectedComponentInfo?.side === 'bottom' ? 'bottom' : 'top';
-                            setIsEditMode(true);
-                            setNavMode('pan');
-                            placementCtrl.handleChangeLockSide(targetSide);
-                        }}
-                        onRotateSelected={placementCtrl.handleRotateSelected}
-                        onFlipSelected={placementCtrl.handleFlipSelected}
-                        onSnapFlushToEdge={placementCtrl.handleSnapSelectedFlushToEdge}
-                        onAlignSelected={placementCtrl.handleAlignSelected}
-                        onAutoArrange={() => {
-                            void placementCtrl.handleAutoArrange3d();
-                        }}
-                        onRouteNow={() => {
-                            void runDeferredPcbRouting({ stayIn3d: true });
-                        }}
-                        onToggleDimOthers={() => setPcb3dDimOthers(!pcb3dDimOthers)}
-                        onViewSchematic={() => setActiveTab('schematic')}
-                        onViewPcb={() => setActiveTab('pcb_2d')}
-                        onMentionInArc={
-                            selectedComponentInfo
-                                ? () => {
-                                      const st = useEcadStore.getState();
-                                      mentionCircuitComponentToArc({
-                                          reference: selectedComponentInfo.reference,
-                                          value: selectedComponentInfo.value,
-                                          project: st.project,
-                                          netlist: st.netlist,
-                                          activeTab: st.activeTab,
-                                          activeSheetIndex: st.activeSheetIndex,
-                                          pcb2dStack3d: st.pcb2dStack3d,
-                                      });
-                                  }
-                                : undefined
-                        }
-                        onClearSelection={() => {
-                            placementCtrl.handleClearMultiSelection();
-                            selectRef(null);
-                            selectNet(null);
-                        }}
-                    />
-                )}
+
 
             {!hideDocks && (Boolean(project?.pcb_path && pcb3dGlbPath && !loadError) || Boolean(selectedComponentInfo || selectedNet)) && (
                 <Pcb3dPlacementToolbar

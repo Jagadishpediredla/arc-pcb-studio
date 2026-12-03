@@ -471,19 +471,19 @@ pub fn auto_place_production_silkscreen_with_ast(
         let b = text_box(cx, cy, ref_s, f_sz, rot_deg);
         let mut score = base_d;
         if b.x1 < bb.min_x + 0.35 || b.x2 > bb.max_x - 0.35 || b.y1 < bb.min_y + 0.35 || b.y2 > bb.max_y - 0.35 {
-            score += 2_000_000.0;
+            score += 20_000_000.0;
         }
         let mut hit_pad = false;
-        pad_grid.for_each_in_box(&b, 0.26, |pi| {
+        pad_grid.for_each_in_box(&b, 0.30, |pi| {
             let (pb, s) = &pad_boxes[pi];
-            if (s == "BOTH" || s == target_side) && b.overlaps(pb, 0.26) {
+            if (s == "BOTH" || s == target_side) && b.overlaps(pb, 0.30) {
                 hit_pad = true;
                 return false;
             }
             true
         });
         if hit_pad {
-            score += 500_000.0;
+            score += 10_000_000.0;
         }
         let mut hit_via = false;
         via_grid.for_each_in_box(&b, 0.14, |vi| {
@@ -497,11 +497,11 @@ pub fn auto_place_production_silkscreen_with_ast(
             // Silkscreen over vias/traces is allowed; tiny tiebreaker only so it never blocks a clean side-centered slot.
             score += 12.0;
         }
-        let mut hit_placed = extra_trial.iter().any(|(sb, sl)| *sl == silk_layer && b.overlaps(sb, 0.24));
+        let mut hit_placed = extra_trial.iter().any(|(sb, sl)| *sl == silk_layer && b.overlaps(sb, 0.26));
         if !hit_placed {
-            p_grid.for_each_in_box(&b, 0.24, |si| {
+            p_grid.for_each_in_box(&b, 0.26, |si| {
                 let (sb, sl) = &p_boxes[si];
-                if sl == silk_layer && b.overlaps(sb, 0.24) {
+                if sl == silk_layer && b.overlaps(sb, 0.26) {
                     hit_placed = true;
                     return false;
                 }
@@ -509,7 +509,7 @@ pub fn auto_place_production_silkscreen_with_ast(
             });
         }
         if hit_placed {
-            score += 250_000.0;
+            score += 2_000_000.0;
         }
         let mut hit_sgfx = false;
         silk_gfx_grid.for_each_in_box(&b, 0.12, |gi| {
@@ -544,10 +544,10 @@ pub fn auto_place_production_silkscreen_with_ast(
             !(hit_own_body && hit_other_body)
         });
         if hit_own_body {
-            score += 60_000.0;
+            score += 8_000.0;
         }
         if hit_other_body {
-            score += 400_000.0;
+            score += 25_000.0;
         }
         // Owner-accuracy guard (only when label drifts noticeably off its own edge)
         let mut min_other = f64::INFINITY;
@@ -841,6 +841,25 @@ pub fn auto_place_production_silkscreen_with_ast(
                                 if b_cand.map_or(false, |cur| cur.0 < 4_000.0) {
                                     break 'tier3;
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            // Tier 4: Pad-free & silk-free 2D spiral rescue so NO label ever lands on a pad or another label
+            if b_cand.map_or(true, |cur| cur.0 >= 1_500_000.0) {
+                'tier4: for &(rot_try, rot_pen) in &[(0.0_f64, 0.0_f64), (90.0_f64, 40.0_f64)] {
+                    for &rad in &[1.2_f64, 1.8, 2.4, 3.0, 3.8, 4.6, 5.5, 6.5, 7.8, 9.2] {
+                        for step_i in 0..16 {
+                            let ang = (step_i as f64) * (std::f64::consts::TAU / 16.0);
+                            let cx = fcx + rad * ang.cos();
+                            let cy = fcy + rad * ang.sin();
+                            let score = score_label_cand_rot(idx, ref_s, cx, cy, 0.72, rot_try, rad * 4.0 + rot_pen, target_side, silk_layer, &placed_grid, &placed_boxes, &[]);
+                            if b_cand.map_or(true, |cur| score < cur.0) {
+                                b_cand = Some((score, cx, cy, rot_try, 0.72, 0.14));
+                            }
+                            if b_cand.map_or(false, |cur| cur.0 < 50_000.0) {
+                                break 'tier4;
                             }
                         }
                     }

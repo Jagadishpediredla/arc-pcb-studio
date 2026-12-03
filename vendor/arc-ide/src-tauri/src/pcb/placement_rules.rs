@@ -709,7 +709,14 @@ pub fn is_flush_outer_edge_connector(fp: &FootprintSemantic) -> bool {
         && !u.contains("RIGHT_ANGLE")
         && !u.contains("SIDE_ENTRY")
         && !u.contains("EDGE_MOUNT");
-    if is_vertical_header {
+    if is_vertical_header
+        || u.contains("DIODE")
+        || u.contains("D_SMA")
+        || u.contains("D_SMB")
+        || u.contains("D_SMC")
+        || u.contains("SMAJ")
+        || u.contains("SMBJ")
+    {
         return false;
     }
     if fp.effective_mating_outward_local_deg().is_some() {
@@ -738,7 +745,7 @@ pub fn is_flush_outer_edge_connector(fp: &FootprintSemantic) -> bool {
         || u.contains("SIM_")
         || u.contains("NANOSIM")
         || u.contains("MICROSIM")
-        || u.contains("SMA")
+        || u.contains("SMA_")
         || u.contains("BNC")
         || u.contains("COAX")
         || u.contains("U.FL")

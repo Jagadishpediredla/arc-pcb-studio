@@ -1,393 +1,224 @@
-import React from 'react';
-import { InlineTooltip } from '../Common/InlineTooltip';
-import type { Pcb3dAlignmentMode } from './pcb3dPlacementEngine';
+import * as THREE from 'three';
 
-export interface Pcb3dFloatingComponentInfo {
+export interface Pcb3dSelectedNameMarker {
+    group: THREE.Group;
     reference: string;
-    value: string;
     side: 'top' | 'bottom';
+    stemHeight: number;
+    spriteHeight: number;
+    sprite: THREE.Sprite;
+    stem: THREE.Line;
+    dispose: () => void;
 }
 
-export interface Pcb3dFloatingComponentBarProps {
-    containerRef: React.RefObject<HTMLDivElement | null>;
-    selectedRefs: readonly string[];
-    selectedComponentInfo: Pcb3dFloatingComponentInfo | null;
-    canEditPlacement: boolean;
-    isMoveModeActive: boolean;
-    hasEdgeFlushSelection: boolean;
-    placementDirty: boolean;
-    isRoutingDeferred: boolean;
-    isAutoArranging: boolean;
-    dimOthers: boolean;
-    canViewSchematic: boolean;
-    canViewPcb: boolean;
-    onEnterMoveMode: () => void;
-    onRotateSelected: (deltaDeg: number) => void;
-    onFlipSelected: () => void;
-    onSnapFlushToEdge: () => void;
-    onAlignSelected: (mode: Pcb3dAlignmentMode) => void;
-    onAutoArrange: () => void;
-    onRouteNow: () => void;
-    onToggleDimOthers: () => void;
-    onViewSchematic: () => void;
-    onViewPcb: () => void;
-    onMentionInArc?: () => void;
-    onClearSelection: () => void;
+const _projScreenMatrix = new THREE.Matrix4();
+const _frustum = new THREE.Frustum();
+const _anchorCenter = new THREE.Vector3();
+const _toCamera = new THREE.Vector3();
+
+function drawSelectedNameBadgeCanvas(label: string, side: 'top' | 'bottom'): {
+    canvas: HTMLCanvasElement;
+    aspect: number;
+} {
+    const clean = label.trim().slice(0, 18) || 'PART';
+    const dpr = 3;
+    const fontSize = 26;
+    const padX = 18;
+    const dotSize = 9;
+    const dotGap = 10;
+    const padY = 12;
+    const shadowPad = 14;
+
+    const measureCanvas = document.createElement('canvas');
+    const mctx = measureCanvas.getContext('2d');
+    const fontSpec = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    let textW = clean.length * 16;
+    if (mctx) {
+        mctx.font = fontSpec;
+        textW = Math.ceil(mctx.measureText(clean).width);
+    }
+
+    const badgeW = padX + dotSize + dotGap + textW + padX;
+    const badgeH = fontSize + padY * 2;
+    const totalW = badgeW + shadowPad * 2;
+    const totalH = badgeH + shadowPad * 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(totalW * dpr);
+    canvas.height = Math.ceil(totalH * dpr);
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, totalW, totalH);
+
+        const x = shadowPad;
+        const y = shadowPad;
+        const r = 12;
+
+        // Borderless, 100% opaque floating surface with smooth elevation shadow
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = '#161B24';
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + badgeW - r, y);
+        ctx.quadraticCurveTo(x + badgeW, y, x + badgeW, y + r);
+        ctx.lineTo(x + badgeW, y + badgeH - r);
+        ctx.quadraticCurveTo(x + badgeW, y + badgeH, x + badgeW - r, y + badgeH);
+        ctx.lineTo(x + r, y + badgeH);
+        ctx.quadraticCurveTo(x, y + badgeH, x, y + badgeH - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Functional side accent dot (cyan top / amber bottom)
+        const dotCx = x + padX + dotSize * 0.5;
+        const dotCy = y + badgeH * 0.5;
+        ctx.fillStyle = side === 'bottom' ? '#F59E0B' : '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(dotCx, dotCy, dotSize * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp high-contrast short reference label
+        ctx.font = fontSpec;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(clean, x + padX + dotSize + dotGap, dotCy + 1);
+    }
+
+    return { canvas, aspect: totalW / totalH };
 }
 
-const QUICK_ALIGN_MODES: ReadonlyArray<{
-    mode: Pcb3dAlignmentMode;
-    icon: string;
-    tooltip: string;
-}> = [
-    { mode: 'left', icon: 'align_horizontal_left', tooltip: 'Align Left' },
-    { mode: 'center_x', icon: 'align_horizontal_center', tooltip: 'Align Center X' },
-    { mode: 'right', icon: 'align_horizontal_right', tooltip: 'Align Right' },
-    { mode: 'top', icon: 'align_vertical_top', tooltip: 'Align Top' },
-    { mode: 'center_y', icon: 'align_vertical_center', tooltip: 'Align Center Y' },
-    { mode: 'bottom', icon: 'align_vertical_bottom', tooltip: 'Align Bottom' },
-];
+export function createPcb3dSelectedNameMarker(params: {
+    reference: string;
+    side: 'top' | 'bottom';
+    box: THREE.Box3;
+    boardRadius: number;
+}): Pcb3dSelectedNameMarker {
+    const { reference, side, box, boardRadius } = params;
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const compSpan = Math.max(size.x, size.z, 0.001);
+    const safeBoardR = Math.max(boardRadius, 0.015);
 
-export const Pcb3dFloatingComponentBar: React.FC<Pcb3dFloatingComponentBarProps> = ({
-    containerRef,
-    selectedRefs,
-    selectedComponentInfo,
-    canEditPlacement,
-    isMoveModeActive,
-    hasEdgeFlushSelection,
-    placementDirty,
-    isRoutingDeferred,
-    isAutoArranging,
-    dimOthers,
-    canViewSchematic,
-    canViewPcb,
-    onEnterMoveMode,
-    onRotateSelected,
-    onFlipSelected,
-    onSnapFlushToEdge,
-    onAlignSelected,
-    onAutoArrange,
-    onRouteNow,
-    onToggleDimOthers,
-    onViewSchematic,
-    onViewPcb,
-    onMentionInArc,
-    onClearSelection,
-}) => {
-    const isMulti = selectedRefs.length >= 2;
-    if (!isMulti && !selectedComponentInfo) return null;
+    const spriteHeight = Math.max(
+        Math.min(compSpan * 0.62, safeBoardR * 0.145),
+        safeBoardR * 0.045
+    );
+    const stemHeight = Math.max(
+        Math.min(size.y * 0.55 + spriteHeight * 0.6, safeBoardR * 0.14),
+        spriteHeight * 0.55
+    );
 
-    const stopCanvas = (e: React.SyntheticEvent) => {
-        e.stopPropagation();
+    const { canvas, aspect } = drawSelectedNameBadgeCanvas(reference, side);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+
+    const spriteMat = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        sizeAttenuation: true,
+    });
+    const sprite = new THREE.Sprite(spriteMat);
+    sprite.scale.set(spriteHeight * aspect, spriteHeight, 1);
+    sprite.renderOrder = 24;
+
+    const sign = side === 'bottom' ? -1 : 1;
+    const surfaceY = side === 'bottom' ? box.min.y : box.max.y;
+    const stemPositions = new Float32Array([0, 0, 0, 0, sign * stemHeight, 0]);
+    const stemGeo = new THREE.BufferGeometry();
+    stemGeo.setAttribute('position', new THREE.BufferAttribute(stemPositions, 3));
+    const stemMat = new THREE.LineBasicMaterial({
+        color: side === 'bottom' ? 0xf59e0b : 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+        depthTest: true,
+        depthWrite: false,
+    });
+    const stem = new THREE.Line(stemGeo, stemMat);
+    stem.renderOrder = 23;
+
+    sprite.position.set(0, sign * (stemHeight + spriteHeight * 0.45), 0);
+
+    const group = new THREE.Group();
+    group.name = '__pcb3d_selected_name_marker__';
+    group.position.set(center.x, surfaceY, center.z);
+    group.add(stem);
+    group.add(sprite);
+
+    const dispose = () => {
+        texture.dispose();
+        spriteMat.dispose();
+        stemGeo.dispose();
+        stemMat.dispose();
     };
 
-    const btnBase =
-        'w-7 h-7 rounded-lg bg-[#222834] hover:bg-[#262E3D] text-[#E2E8F0] hover:text-white flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0';
+    return {
+        group,
+        reference: reference.trim().toUpperCase(),
+        side,
+        stemHeight,
+        spriteHeight,
+        sprite,
+        stem,
+        dispose,
+    };
+}
 
-    return (
-        <div
-            ref={containerRef}
-            onPointerDown={stopCanvas}
-            onPointerUp={stopCanvas}
-            onClick={stopCanvas}
-            onDoubleClick={stopCanvas}
-            onWheel={stopCanvas}
-            className="absolute top-0 left-0 z-30 will-change-transform transition-opacity duration-150"
-            style={{
-                opacity: 0,
-                pointerEvents: 'none',
-                transform: 'translate3d(-9999px, -9999px, 0)',
-            }}
-        >
-            <div
-                className="h-9 rounded-xl bg-[#161B24] px-1.5 flex items-center gap-1 text-[11px] text-white select-none"
-                style={{ boxShadow: '0 12px 32px rgba(0, 0, 0, 0.68)' }}
-            >
-                {/* Clean Component / Multi-Select Identity Chip */}
-                {isMulti ? (
-                    <div className="flex items-center gap-1.5 px-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#38BDF8] shrink-0" />
-                        <span className="font-mono font-semibold text-white whitespace-nowrap">
-                            {selectedRefs.length} parts
-                        </span>
-                    </div>
-                ) : (
-                    selectedComponentInfo && (
-                        <div className="flex items-center gap-1.5 px-1.5">
-                            <span
-                                className={`w-2 h-2 rounded-full shrink-0 ${
-                                    selectedComponentInfo.side === 'bottom' ? 'bg-[#F59E0B]' : 'bg-[#38BDF8]'
-                                }`}
-                            />
-                            <span className="font-mono font-semibold text-white whitespace-nowrap">
-                                {selectedComponentInfo.reference}
-                            </span>
-                            {selectedComponentInfo.value && (
-                                <span className="text-[#94A3B8] max-w-[96px] truncate">
-                                    {selectedComponentInfo.value}
-                                </span>
-                            )}
-                        </div>
-                    )
-                )}
+export function syncPcb3dSelectedNameMarkerVisibility(
+    marker: Pcb3dSelectedNameMarker | null,
+    params: {
+        camera: THREE.PerspectiveCamera;
+        componentBox: THREE.Box3 | null;
+        substrateMidY: number;
+        hidden?: boolean;
+    }
+): void {
+    if (!marker) return;
+    const { camera, componentBox, substrateMidY, hidden } = params;
+    if (hidden || !componentBox || componentBox.isEmpty()) {
+        marker.group.visible = false;
+        return;
+    }
 
-                {canEditPlacement && (
-                    <>
-                        <div className="w-[1px] h-4 bg-white/[0.08] mx-0.5 shrink-0" />
+    componentBox.getCenter(_anchorCenter);
+    const sign = marker.side === 'bottom' ? -1 : 1;
+    const surfaceY = marker.side === 'bottom' ? componentBox.min.y : componentBox.max.y;
+    marker.group.position.set(_anchorCenter.x, surfaceY, _anchorCenter.z);
 
-                        {/* Move in 3D (enters direct component drag mode) */}
-                        <InlineTooltip
-                            label={isMoveModeActive ? 'Drag part to move (Active)' : 'Move in 3D'}
-                            side="top"
-                        >
-                            <button
-                                type="button"
-                                onClick={onEnterMoveMode}
-                                aria-label="Move in 3D"
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0 ${
-                                    isMoveModeActive
-                                        ? 'bg-[#2563EB] text-white'
-                                        : 'bg-[#222834] hover:bg-[#262E3D] text-[#E2E8F0] hover:text-white'
-                                }`}
-                            >
-                                <span className="material-symbols-outlined text-[15px]">open_with</span>
-                            </button>
-                        </InlineTooltip>
+    // 1. Hide when the camera moves behind the board plane (opposite side where component is not visible)
+    _toCamera.copy(camera.position).sub(_anchorCenter);
+    const dist = _toCamera.length();
+    if (dist < 1e-5) {
+        marker.group.visible = false;
+        return;
+    }
+    const camSideDot = (_toCamera.y * sign) / dist;
+    const camPastSubstrate = (camera.position.y - substrateMidY) * sign;
+    if (camSideDot <= 0.03 || camPastSubstrate < -0.0005) {
+        marker.group.visible = false;
+        return;
+    }
 
-                        {/* Rotate -90 / +90 */}
-                        <InlineTooltip label="Rotate -90° (Shift + R)" side="top">
-                            <button
-                                type="button"
-                                onClick={() => onRotateSelected(-90)}
-                                aria-label="Rotate -90°"
-                                className={btnBase}
-                            >
-                                <span className="material-symbols-outlined text-[15px]">
-                                    rotate_90_degrees_ccw
-                                </span>
-                            </button>
-                        </InlineTooltip>
-                        <InlineTooltip label="Rotate +90° (R)" side="top">
-                            <button
-                                type="button"
-                                onClick={() => onRotateSelected(90)}
-                                aria-label="Rotate +90°"
-                                className={btnBase}
-                            >
-                                <span className="material-symbols-outlined text-[15px]">
-                                    rotate_90_degrees_cw
-                                </span>
-                            </button>
-                        </InlineTooltip>
+    // 2. Hide when the component moves completely outside the camera frustum
+    camera.updateMatrixWorld();
+    _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projScreenMatrix);
+    if (!_frustum.intersectsBox(componentBox)) {
+        marker.group.visible = false;
+        return;
+    }
 
-                        {/* Flip Top / Bottom Layer */}
-                        <InlineTooltip label="Flip Top / Bottom (F)" side="top">
-                            <button
-                                type="button"
-                                onClick={onFlipSelected}
-                                aria-label="Flip Top or Bottom"
-                                className={btnBase}
-                            >
-                                <span className="material-symbols-outlined text-[15px]">flip</span>
-                            </button>
-                        </InlineTooltip>
-
-                        {/* Edge Connector Flush Snap */}
-                        {hasEdgeFlushSelection && (
-                            <InlineTooltip label="Snap Flush to Board Edge" side="top">
-                                <button
-                                    type="button"
-                                    onClick={onSnapFlushToEdge}
-                                    aria-label="Snap Flush to Board Edge"
-                                    className={btnBase}
-                                >
-                                    <span className="material-symbols-outlined text-[15px]">
-                                        border_outer
-                                    </span>
-                                </button>
-                            </InlineTooltip>
-                        )}
-
-                        {/* Multi-select Figma Alignment & Auto-Arrange */}
-                        {isMulti && (
-                            <>
-                                <div className="w-[1px] h-4 bg-white/[0.08] mx-0.5 shrink-0" />
-                                {QUICK_ALIGN_MODES.map((item) => (
-                                    <InlineTooltip key={item.mode} label={item.tooltip} side="top">
-                                        <button
-                                            type="button"
-                                            onClick={() => onAlignSelected(item.mode)}
-                                            aria-label={item.tooltip}
-                                            className={btnBase}
-                                        >
-                                            <span className="material-symbols-outlined text-[14px]">
-                                                {item.icon}
-                                            </span>
-                                        </button>
-                                    </InlineTooltip>
-                                ))}
-                                {selectedRefs.length >= 3 && (
-                                    <>
-                                        <InlineTooltip label="Distribute Horizontally" side="top">
-                                            <button
-                                                type="button"
-                                                onClick={() => onAlignSelected('distribute_x')}
-                                                aria-label="Distribute Horizontally"
-                                                className={btnBase}
-                                            >
-                                                <span className="material-symbols-outlined text-[14px]">
-                                                    horizontal_distribute
-                                                </span>
-                                            </button>
-                                        </InlineTooltip>
-                                        <InlineTooltip label="Distribute Vertically" side="top">
-                                            <button
-                                                type="button"
-                                                onClick={() => onAlignSelected('distribute_y')}
-                                                aria-label="Distribute Vertically"
-                                                className={btnBase}
-                                            >
-                                                <span className="material-symbols-outlined text-[14px]">
-                                                    vertical_distribute
-                                                </span>
-                                            </button>
-                                        </InlineTooltip>
-                                    </>
-                                )}
-                                <InlineTooltip label="Match Rotation" side="top">
-                                    <button
-                                        type="button"
-                                        onClick={() => onAlignSelected('match_rot')}
-                                        aria-label="Match Rotation"
-                                        className={btnBase}
-                                    >
-                                        <span className="material-symbols-outlined text-[14px]">sync</span>
-                                    </button>
-                                </InlineTooltip>
-                                <InlineTooltip label="Auto-Arrange Selected" side="top">
-                                    <button
-                                        type="button"
-                                        disabled={isAutoArranging}
-                                        onClick={onAutoArrange}
-                                        aria-label="Auto-Arrange Selected"
-                                        className={`${btnBase} disabled:opacity-50`}
-                                    >
-                                        <span className="material-symbols-outlined text-[15px]">
-                                            auto_fix_high
-                                        </span>
-                                    </button>
-                                </InlineTooltip>
-                            </>
-                        )}
-
-                        {/* Instant Auto-Route Traces */}
-                        <div className="w-[1px] h-4 bg-white/[0.08] mx-0.5 shrink-0" />
-                        <InlineTooltip
-                            label={
-                                isRoutingDeferred
-                                    ? 'Routing Copper Traces...'
-                                    : placementDirty
-                                      ? 'Auto-Route Updated Traces'
-                                      : 'Auto-Route Copper'
-                            }
-                            side="top"
-                        >
-                            <button
-                                type="button"
-                                disabled={isRoutingDeferred}
-                                onClick={onRouteNow}
-                                aria-label="Auto-Route"
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0 disabled:opacity-60 ${
-                                    placementDirty || isRoutingDeferred
-                                        ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
-                                        : 'bg-[#222834] hover:bg-[#262E3D] text-[#E2E8F0] hover:text-white'
-                                }`}
-                            >
-                                <span
-                                    className={`material-symbols-outlined text-[15px] ${
-                                        isRoutingDeferred ? 'animate-spin' : ''
-                                    }`}
-                                >
-                                    {isRoutingDeferred ? 'progress_activity' : 'conversion_path'}
-                                </span>
-                            </button>
-                        </InlineTooltip>
-                    </>
-                )}
-
-                {/* Single-component quick inspection actions */}
-                {!isMulti && (
-                    <>
-                        <InlineTooltip
-                            label={dimOthers ? 'Show All Parts' : 'Spotlight Component'}
-                            side="top"
-                        >
-                            <button
-                                type="button"
-                                onClick={onToggleDimOthers}
-                                aria-label="Spotlight"
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0 ${
-                                    dimOthers
-                                        ? 'bg-[#2563EB] text-white'
-                                        : 'bg-[#222834] hover:bg-[#262E3D] text-[#CBD5E1] hover:text-white'
-                                }`}
-                            >
-                                <span className="material-symbols-outlined text-[14px]">flare</span>
-                            </button>
-                        </InlineTooltip>
-                        {canViewSchematic && (
-                            <InlineTooltip label="View in Schematic" side="top">
-                                <button
-                                    type="button"
-                                    onClick={onViewSchematic}
-                                    aria-label="View in Schematic"
-                                    className={btnBase}
-                                >
-                                    <span className="material-symbols-outlined text-[14px]">schema</span>
-                                </button>
-                            </InlineTooltip>
-                        )}
-                        {canViewPcb && (
-                            <InlineTooltip label="View in 2D PCB" side="top">
-                                <button
-                                    type="button"
-                                    onClick={onViewPcb}
-                                    aria-label="View in 2D PCB"
-                                    className={btnBase}
-                                >
-                                    <span className="material-symbols-outlined text-[14px]">layers</span>
-                                </button>
-                            </InlineTooltip>
-                        )}
-                        {onMentionInArc && (
-                            <InlineTooltip label="Mention in Chat" side="top">
-                                <button
-                                    type="button"
-                                    onClick={onMentionInArc}
-                                    aria-label="Mention in Chat"
-                                    className={btnBase}
-                                >
-                                    <span className="material-symbols-outlined text-[14px]">
-                                        alternate_email
-                                    </span>
-                                </button>
-                            </InlineTooltip>
-                        )}
-                    </>
-                )}
-
-                {/* Dismiss */}
-                <InlineTooltip label="Clear selection (Esc)" side="top">
-                    <button
-                        type="button"
-                        onClick={onClearSelection}
-                        aria-label="Clear selection"
-                        className="w-6 h-6 rounded-lg bg-[#222834] hover:bg-[#EF4444] text-[#94A3B8] hover:text-white flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0"
-                    >
-                        <span className="material-symbols-outlined text-[13px]">close</span>
-                    </button>
-                </InlineTooltip>
-            </div>
-        </div>
-    );
-};
+    marker.group.visible = true;
+}

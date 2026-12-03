@@ -282,11 +282,19 @@ fn render_single_schematic_svg(
     let nc_color = if is_dark { "#F59E0B" } else { "#000084" };
 
     let mut paper = "A4".to_string();
+    let file_name = sch_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("schematic.kicad_sch")
+        .to_string();
     let mut title = sch_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Schematic")
         .to_string();
+    let mut tb_date = String::new();
+    let mut tb_rev = String::new();
+    let mut tb_company = String::new();
     let mut lib_map: HashMap<String, LibSymbolGraphics> = HashMap::new();
 
     for node in items.iter().skip(1) {
@@ -299,12 +307,30 @@ fn render_single_schematic_svg(
             Some("title_block") => {
                 if let Some(ti) = list_items(node) {
                     for sub in ti.iter().skip(1) {
-                        if head_name(sub) == Some("title") {
-                            if let Some(t) = arg_str(sub, 1) {
-                                if !t.trim().is_empty() {
-                                    title = t.to_string();
+                        match head_name(sub) {
+                            Some("title") => {
+                                if let Some(t) = arg_str(sub, 1) {
+                                    if !t.trim().is_empty() {
+                                        title = t.to_string();
+                                    }
                                 }
                             }
+                            Some("date") => {
+                                if let Some(v) = arg_str(sub, 1) {
+                                    tb_date = v.to_string();
+                                }
+                            }
+                            Some("rev") => {
+                                if let Some(v) = arg_str(sub, 1) {
+                                    tb_rev = v.to_string();
+                                }
+                            }
+                            Some("company") => {
+                                if let Some(v) = arg_str(sub, 1) {
+                                    tb_company = v.to_string();
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -345,24 +371,132 @@ fn render_single_schematic_svg(
 
     if !exclude_drawing_sheet {
         let m = 10.0;
+        let inner = 12.0;
+        let ow = pw - 2.0 * m;
+        let oh = ph - 2.0 * m;
+        let iw = pw - 2.0 * inner;
+        let ih = ph - 2.0 * inner;
+        let tb_w = 110.0_f64.min(iw * 0.42);
+        let tb_h = 28.0_f64;
+        let tb_x = pw - inner - tb_w;
+        let tb_y = ph - inner - tb_h;
         let _ = writeln!(
             svg,
-            r#"<g stroke="{sheet_border}" stroke-width="0.25" fill="none">
-<rect x="{m:.2}" y="{m:.2}" width="{:.2}" height="{:.2}"/>
-<rect x="{:.2}" y="{:.2}" width="95" height="24"/>
-<text x="{:.2}" y="{:.2}" fill="{val_color}" stroke="none" font-family="sans-serif" font-size="3.4" font-weight="600">{}</text>
-<text x="{:.2}" y="{:.2}" fill="{ref_color}" stroke="none" font-family="sans-serif" font-size="2.2">ARC Standalone ECAD • {paper}</text>
-</g>"#,
-            pw - 2.0 * m,
-            ph - 2.0 * m,
-            pw - m - 95.0,
-            ph - m - 24.0,
-            pw - m - 91.0,
-            ph - m - 14.0,
-            xml_escape(&title),
-            pw - m - 91.0,
-            ph - m - 6.0,
+            r#"<g stroke="{sheet_border}" stroke-width="0.20" fill="none">"#
         );
+        let _ = writeln!(
+            svg,
+            r#"<rect x="{m:.2}" y="{m:.2}" width="{ow:.2}" height="{oh:.2}" stroke-width="0.25"/>"#
+        );
+        let _ = writeln!(
+            svg,
+            r#"<rect x="{inner:.2}" y="{inner:.2}" width="{iw:.2}" height="{ih:.2}" stroke-width="0.20"/>"#
+        );
+        // KiCad-style coordinate reference grid ticks & labels (1..N horizontal, A..Z vertical)
+        let h_cols = ((iw / 50.0).round() as usize).clamp(4, 12);
+        let v_rows = ((ih / 50.0).round() as usize).clamp(4, 8);
+        let col_w = iw / (h_cols as f64);
+        let row_h = ih / (v_rows as f64);
+        for c in 0..h_cols {
+            let x_tick = inner + (c as f64) * col_w;
+            if c > 0 {
+                let _ = writeln!(
+                    svg,
+                    r#"<line x1="{x_tick:.2}" y1="{m:.2}" x2="{x_tick:.2}" y2="{inner:.2}"/><line x1="{x_tick:.2}" y1="{:.2}" x2="{x_tick:.2}" y2="{:.2}"/>"#,
+                    ph - inner,
+                    ph - m
+                );
+            }
+            let cx = x_tick + col_w * 0.5;
+            let num = c + 1;
+            let _ = writeln!(
+                svg,
+                r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">{num}</text><text x="{cx:.2}" y="{:.2}" text-anchor="middle" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">{num}</text>"#,
+                m + 1.5,
+                ph - m - 0.5
+            );
+        }
+        for r in 0..v_rows {
+            let y_tick = inner + (r as f64) * row_h;
+            if r > 0 {
+                let _ = writeln!(
+                    svg,
+                    r#"<line x1="{m:.2}" y1="{y_tick:.2}" x2="{inner:.2}" y2="{y_tick:.2}"/><line x1="{:.2}" y1="{y_tick:.2}" x2="{:.2}" y2="{y_tick:.2}"/>"#,
+                    pw - inner,
+                    pw - m
+                );
+            }
+            let cy = y_tick + row_h * 0.5 + 0.5;
+            let letter = (b'A' + (r as u8)) as char;
+            let _ = writeln!(
+                svg,
+                r#"<text x="{:.2}" y="{cy:.2}" text-anchor="middle" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">{letter}</text><text x="{:.2}" y="{cy:.2}" text-anchor="middle" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">{letter}</text>"#,
+                m + 1.0,
+                pw - m - 1.0
+            );
+        }
+        // Standard KiCad bottom-right Title Block table
+        let _ = writeln!(
+            svg,
+            r#"<rect x="{tb_x:.2}" y="{tb_y:.2}" width="{tb_w:.2}" height="{tb_h:.2}" stroke-width="0.25"/>"#
+        );
+        let r1 = tb_y + 7.5;
+        let r2 = tb_y + 15.0;
+        let r3 = tb_y + 21.5;
+        let _ = writeln!(
+            svg,
+            r#"<line x1="{tb_x:.2}" y1="{r1:.2}" x2="{:.2}" y2="{r1:.2}"/><line x1="{tb_x:.2}" y1="{r2:.2}" x2="{:.2}" y2="{r2:.2}"/><line x1="{tb_x:.2}" y1="{r3:.2}" x2="{:.2}" y2="{r3:.2}"/>"#,
+            tb_x + tb_w,
+            tb_x + tb_w,
+            tb_x + tb_w
+        );
+        let c1 = tb_x + 22.0;
+        let c2 = tb_x + tb_w - 28.0;
+        let _ = writeln!(
+            svg,
+            r#"<line x1="{c1:.2}" y1="{r2:.2}" x2="{c1:.2}" y2="{r3:.2}"/><line x1="{c2:.2}" y1="{r2:.2}" x2="{c2:.2}" y2="{:.2}"/>"#,
+            tb_y + tb_h
+        );
+        let rev_disp = if tb_rev.trim().is_empty() { "A" } else { tb_rev.trim() };
+        let date_disp = tb_date.trim();
+        let comp_disp = tb_company.trim();
+        let _ = writeln!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.6">Title: {}</text>"#,
+            tb_x + 2.0,
+            tb_y + 5.0,
+            xml_escape(&title)
+        );
+        let _ = writeln!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">File: {}</text>"#,
+            tb_x + 2.0,
+            r1 + 4.8,
+            xml_escape(&file_name)
+        );
+        let _ = writeln!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">Size: {}</text><text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">Date: {}</text><text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.4">Rev: {}</text>"#,
+            tb_x + 2.0,
+            r2 + 4.4,
+            xml_escape(&paper),
+            c1 + 2.0,
+            r2 + 4.4,
+            xml_escape(date_disp),
+            c2 + 2.0,
+            r2 + 4.4,
+            xml_escape(rev_disp)
+        );
+        let _ = writeln!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.35">{}</text><text x="{:.2}" y="{:.2}" fill="{sheet_border}" stroke="none" font-family="monospace" font-size="1.35">KiCad E.D.A.</text>"#,
+            tb_x + 2.0,
+            r3 + 4.5,
+            xml_escape(if comp_disp.is_empty() { "Sheet: /" } else { comp_disp }),
+            c2 + 2.0,
+            r3 + 4.5
+        );
+        let _ = writeln!(svg, "</g>");
     }
 
     // Draw sheets (hierarchical boxes)
@@ -373,6 +507,103 @@ fn render_single_schematic_svg(
 
     for node in items.iter().skip(1) {
         match head_name(node) {
+            Some("rectangle") => {
+                let mut x1 = 0.0;
+                let mut y1 = 0.0;
+                let mut x2 = 0.0;
+                let mut y2 = 0.0;
+                let mut sw = 0.20;
+                let mut dashed = false;
+                if let Some(ri) = list_items(node) {
+                    for sub in ri.iter().skip(1) {
+                        match head_name(sub) {
+                            Some("start") => {
+                                x1 = nth_val(sub, 1).and_then(as_f64).unwrap_or(0.0);
+                                y1 = nth_val(sub, 2).and_then(as_f64).unwrap_or(0.0);
+                            }
+                            Some("end") => {
+                                x2 = nth_val(sub, 1).and_then(as_f64).unwrap_or(0.0);
+                                y2 = nth_val(sub, 2).and_then(as_f64).unwrap_or(0.0);
+                            }
+                            Some("stroke") => {
+                                if let Some(sti) = list_items(sub) {
+                                    for ss in sti.iter().skip(1) {
+                                        if head_name(ss) == Some("width") {
+                                            sw = nth_val(ss, 1).and_then(as_f64).unwrap_or(0.20).max(0.12);
+                                        } else if head_name(ss) == Some("type") {
+                                            if matches!(arg_str(ss, 1), Some("dash" | "dot" | "dash_dot" | "dash_dot_dot")) {
+                                                dashed = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let rx = x1.min(x2);
+                let ry = y1.min(y2);
+                let rw = (x2 - x1).abs();
+                let rh = (y2 - y1).abs();
+                if rw > 0.01 && rh > 0.01 {
+                    let dash_attr = if dashed { r#" stroke-dasharray="1.5,1.0""# } else { "" };
+                    let _ = writeln!(
+                        g_sheets,
+                        r#"<rect x="{rx:.3}" y="{ry:.3}" width="{rw:.3}" height="{rh:.3}" fill="none" stroke="{bus_color}" stroke-width="{sw:.2}"{dash_attr}/>"#
+                    );
+                }
+            }
+            Some("polyline") => {
+                if let Some(pi) = list_items(node) {
+                    for sub in pi.iter().skip(1) {
+                        if head_name(sub) == Some("pts") {
+                            let pts = parse_pts(sub);
+                            if pts.len() >= 2 {
+                                let d: String = pts
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, (px, py))| {
+                                        if i == 0 {
+                                            format!("M{px:.3},{py:.3}")
+                                        } else {
+                                            format!("L{px:.3},{py:.3}")
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                let _ = writeln!(
+                                    g_sheets,
+                                    r#"<path d="{d}" fill="none" stroke="{bus_color}" stroke-width="0.22"/>"#
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Some("bus_entry") => {
+                let mut x = 0.0;
+                let mut y = 0.0;
+                let mut dx = 2.54;
+                let mut dy = 2.54;
+                if let Some(bi) = list_items(node) {
+                    for sub in bi.iter().skip(1) {
+                        if head_name(sub) == Some("at") {
+                            x = nth_val(sub, 1).and_then(as_f64).unwrap_or(0.0);
+                            y = nth_val(sub, 2).and_then(as_f64).unwrap_or(0.0);
+                        } else if head_name(sub) == Some("size") {
+                            dx = nth_val(sub, 1).and_then(as_f64).unwrap_or(2.54);
+                            dy = nth_val(sub, 2).and_then(as_f64).unwrap_or(2.54);
+                        }
+                    }
+                }
+                let _ = writeln!(
+                    g_wires,
+                    r#"<line x1="{x:.3}" y1="{y:.3}" x2="{:.3}" y2="{:.3}" stroke="{bus_color}" stroke-width="0.35"/>"#,
+                    x + dx,
+                    y + dy
+                );
+            }
             Some("sheet") => {
                 let mut x = 0.0;
                 let mut y = 0.0;
@@ -730,7 +961,7 @@ pub fn render_schematic_svg_native(
         all_sheets.iter().map(PathBuf::from).collect()
     };
     let opt_key = format!(
-        "native_sch_v1;theme={};no_sheet={};transparent={}",
+        "native_sch_v2;theme={};no_sheet={};transparent={}",
         theme.unwrap_or("default"),
         exclude_drawing_sheet,
         transparent_background

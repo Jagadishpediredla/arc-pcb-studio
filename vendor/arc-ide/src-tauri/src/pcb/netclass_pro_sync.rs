@@ -7,9 +7,10 @@
 use crate::pcb::constraints::{EngineeringConstraintsProfile, NetClassConstraint};
 use crate::pcb::model::PcbSemanticModel;
 use crate::pcb::netclass_rules::{
-    build_default_profile, class_priority, extract_explicit_diff_nets,
-    merge_profile_with_kicad_pro, resolve_board_net_rules, round3,
-    CLASS_DEFAULT, CLASS_POWER_FINE_PITCH, CLASS_USB_DIFF_90R,
+    board_min_copper_pad_edge_gap_mm, build_default_profile, class_priority,
+    extract_explicit_diff_nets, merge_profile_with_kicad_pro, resolve_board_net_rules, round3,
+    CLASS_DEFAULT, CLASS_POWER_FINE_PITCH, CLASS_POWER_HIGH_CURRENT, CLASS_POWER_RAIL,
+    CLASS_USB_DIFF_90R,
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -92,16 +93,37 @@ pub fn merge_net_settings_into_kicad_pro_json(
         diff_assign_nets.sort();
     }
 
-    if !fine_pitch_nets.is_empty() && !existing_names.contains(&CLASS_POWER_FINE_PITCH.to_ascii_uppercase()) {
-        let min_neck_w = fine_pitch_nets.iter().map(|x| x.1).fold(0.35_f64, f64::min);
-        let min_clr = fine_pitch_nets.iter().map(|x| x.2).fold(0.20_f64, f64::max);
+    let board_min_gap = board
+        .map(board_min_copper_pad_edge_gap_mm)
+        .unwrap_or(f64::INFINITY);
+    if board_min_gap.is_finite() && board_min_gap < 0.23 {
+        let safe_def_clr = round3((board_min_gap - 0.05).clamp(0.15, 0.16));
+        for cls_val in classes_vec.iter_mut() {
+            let cname = cls_val.get("name").and_then(Value::as_str).unwrap_or("");
+            if cname.eq_ignore_ascii_case(CLASS_DEFAULT)
+                || cname.eq_ignore_ascii_case(CLASS_POWER_FINE_PITCH)
+            {
+                let cur_clr = cls_val.get("clearance").and_then(Value::as_f64).unwrap_or(0.20);
+                if cur_clr > safe_def_clr + 1e-4 || cur_clr < 0.15 - 1e-4 {
+                    if let Some(obj) = cls_val.as_object_mut() {
+                        obj.insert("clearance".to_string(), json!(safe_def_clr));
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if !fine_pitch_nets.is_empty() {
+        let min_neck_w = fine_pitch_nets.iter().map(|x| x.1).fold(0.30_f64, f64::min).clamp(0.20, 0.30);
+        let min_clr = fine_pitch_nets.iter().map(|x| x.2).fold(0.20_f64, f64::min).clamp(0.15, 0.16);
         let fp_nc = NetClassConstraint {
             name: CLASS_POWER_FINE_PITCH.to_string(),
             description: "Fine-pitch pad-safe power rail neck-down class".to_string(),
             track_width_mm: round3(min_neck_w),
             clearance_mm: round3(min_clr),
-            via_diameter_mm: 0.60,
-            via_drill_mm: 0.30,
+            via_diameter_mm: 0.55,
+            via_drill_mm: 0.25,
             diff_pair_width_mm: None,
             diff_pair_gap_mm: None,
             diff_pair_max_skew_mm: None,
@@ -109,9 +131,21 @@ pub fn merge_net_settings_into_kicad_pro_json(
             max_voltage_volts: 24.0,
             assigned_net_patterns: Vec::new(),
         };
-        classes_vec.push(netclass_to_kicad_pro_json(&fp_nc));
-        existing_names.insert(CLASS_POWER_FINE_PITCH.to_ascii_uppercase());
-        changed = true;
+        if let Some(existing_cls) = classes_vec.iter_mut().find(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .map_or(false, |s| s.eq_ignore_ascii_case(CLASS_POWER_FINE_PITCH))
+        }) {
+            if let Some(obj) = existing_cls.as_object_mut() {
+                obj.insert("track_width".to_string(), json!(round3(min_neck_w)));
+                obj.insert("clearance".to_string(), json!(round3(min_clr)));
+                changed = true;
+            }
+        } else {
+            classes_vec.push(netclass_to_kicad_pro_json(&fp_nc));
+            existing_names.insert(CLASS_POWER_FINE_PITCH.to_ascii_uppercase());
+            changed = true;
+        }
     }
 
     let pats_val = ns.entry("netclass_patterns".to_string()).or_insert_with(|| json!([]));
@@ -135,6 +169,37 @@ pub fn merge_net_settings_into_kicad_pro_json(
         .collect();
     ranked.sort_by_key(|c| class_priority(c));
 
+    let fine_pitch_upper: HashSet<String> = fine_pitch_nets
+        .iter()
+        .map(|(n, _, _)| n.trim().to_ascii_uppercase())
+        .collect();
+
+    if !fine_pitch_upper.is_empty() {
+        let before_len = pats_vec.len();
+        pats_vec.retain(|p| {
+            let pat = p.get("pattern").and_then(Value::as_str).unwrap_or("").trim().to_ascii_uppercase();
+            let cls = p.get("netclass").and_then(Value::as_str).unwrap_or("").trim();
+            if fine_pitch_upper.contains(&pat)
+                && (cls.eq_ignore_ascii_case(CLASS_POWER_RAIL)
+                    || cls.eq_ignore_ascii_case(CLASS_POWER_HIGH_CURRENT))
+            {
+                return false;
+            }
+            true
+        });
+        if pats_vec.len() != before_len {
+            existing_pats = pats_vec
+                .iter()
+                .filter_map(|p| {
+                    let pat = p.get("pattern")?.as_str()?.trim().to_ascii_uppercase();
+                    let cls = p.get("netclass")?.as_str()?.trim().to_ascii_uppercase();
+                    Some((pat, cls))
+                })
+                .collect();
+            changed = true;
+        }
+    }
+
     // Insert exact Power_FinePitch patterns BEFORE broad Power_Rail wildcards so KiCad 9
     // resolves fine-pitch power nets with pad-safe track widths and vias.
     for (net_name, _, _) in fine_pitch_nets.iter().rev() {
@@ -145,11 +210,6 @@ pub fn merge_net_settings_into_kicad_pro_json(
             changed = true;
         }
     }
-
-    let fine_pitch_upper: HashSet<String> = fine_pitch_nets
-        .iter()
-        .map(|(n, _, _)| n.trim().to_ascii_uppercase())
-        .collect();
 
     for nc in ranked {
         for pat in &nc.assigned_net_patterns {
@@ -174,7 +234,13 @@ pub fn merge_net_settings_into_kicad_pro_json(
         }
         let assign_map = assign_val.as_object_mut().unwrap();
         for (net_name, _, _) in &fine_pitch_nets {
-            if !assign_map.contains_key(net_name) {
+            let cur_is_fp = assign_map
+                .get(net_name)
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .map_or(false, |s| s.eq_ignore_ascii_case(CLASS_POWER_FINE_PITCH));
+            if !cur_is_fp {
                 assign_map.insert(net_name.clone(), json!([CLASS_POWER_FINE_PITCH]));
                 changed = true;
             }
@@ -239,7 +305,7 @@ pub fn sync_merged_netclasses_to_pro_files(
                     "board": {
                         "design_settings": {
                             "rules": {
-                                "min_clearance": 0.2,
+                                "min_clearance": 0.15,
                                 "min_copper_edge_clearance": 0.25,
                                 "min_hole_clearance": 0.18,
                                 "min_silk_clearance": 0.1,
@@ -265,7 +331,7 @@ pub fn sync_merged_netclasses_to_pro_files(
                     let rules_val = ds_obj.entry("rules".to_string()).or_insert_with(|| json!({}));
                     if let Some(rules_obj) = rules_val.as_object_mut() {
                         for (k, v) in [
-                            ("min_clearance", 0.2_f64),
+                            ("min_clearance", 0.15_f64),
                             ("min_copper_edge_clearance", 0.25),
                             ("min_hole_clearance", 0.18),
                             ("min_silk_clearance", 0.1),
@@ -279,6 +345,17 @@ pub fn sync_merged_netclasses_to_pro_files(
                             if !rules_obj.contains_key(k) {
                                 rules_obj.insert(k.to_string(), json!(v));
                                 rules_changed = true;
+                            }
+                        }
+                        if let Some(b) = board {
+                            let bgap = board_min_copper_pad_edge_gap_mm(b);
+                            if bgap.is_finite() && bgap < 0.23 {
+                                let safe_min_clr = round3((bgap - 0.05).clamp(0.15, 0.16));
+                                let cur_min_clr = rules_obj.get("min_clearance").and_then(Value::as_f64).unwrap_or(0.20);
+                                if cur_min_clr > safe_min_clr + 1e-4 || cur_min_clr < 0.15 - 1e-4 {
+                                    rules_obj.insert("min_clearance".to_string(), json!(safe_min_clr));
+                                    rules_changed = true;
+                                }
                             }
                         }
                     }
@@ -303,7 +380,7 @@ mod tests {
     use super::*;
     use crate::pcb::model::{FootprintSemantic, NetDef, PadSemantic};
     use crate::pcb::netclass_rules::{
-        wildcard_matches, CLASS_HIGH_VOLTAGE, CLASS_POWER_RAIL,
+        wildcard_matches, CLASS_HIGH_VOLTAGE,
     };
     use std::collections::HashMap;
 

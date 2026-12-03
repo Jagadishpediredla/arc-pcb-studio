@@ -4,7 +4,7 @@
 //! `IndependentConnectivityValidator` and `verify_board_copper_integrity_with_rules`.
 //! Falls back cleanly (`Ok(None)`) to FastRoute on congested multi-net layouts.
 
-use super::incremental_astar::{route_astar_pair, ForeignPad, ObstacleView};
+use super::incremental_astar::{route_astar_pair, AStarRouteConfig, ForeignPad, ObstacleView};
 use crate::pcb::geometry::{point_in_polygon, BoardGeometryEngine, BoundingBox2D};
 use crate::pcb::model::{
     FootprintSemantic, PadSemantic, PcbBoard, Point2D, TrackSegmentSemantic, ViaSemantic,
@@ -198,114 +198,23 @@ pub fn try_route_incremental_board_file(
     let mut routed_net_names: Vec<String> = Vec::new();
 
     for (net_id, net_name) in target_nets {
-        let mut anchors: Vec<Anchor> = Vec::new();
-        let mut pad_reaches: Vec<f64> = Vec::new();
-        let mut min_pad_span = f64::INFINITY;
-
-        for fp in &board.footprints {
-            for pad in &fp.pads {
-                if pad.net_id != net_id || pad.pad_type == "np_thru_hole" { continue; }
-                min_pad_span = min_pad_span.min(pad.width.min(pad.height));
-                pad_reaches.push(pad.width.max(pad.height) * 0.5 + 0.04);
-                anchors.push(Anchor { pos: fp.world_pad_center(pad), layers: pad_copper_layers(pad, fp, &board_layers) });
-            }
+        let Some((net_segs, net_vias)) = route_single_net_adaptive(
+            &mut board,
+            net_id,
+            &board_layers,
+            board_bounds,
+            &all_foreign_pads,
+            net_rules.get(&net_id),
+            net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
+            false,
+        ) else {
+            return Ok(None);
+        };
+        if !net_segs.is_empty() || !net_vias.is_empty() {
+            new_segments.extend(net_segs);
+            new_vias.extend(net_vias);
+            routed_net_names.push(net_name);
         }
-        if anchors.len() < 2 { continue; }
-        let n_pads = anchors.len();
-
-        let mut net_seg_pairs: Vec<(usize, usize)> = Vec::new();
-        for s in board.segments.iter().filter(|s| s.net_id == net_id) {
-            let i0 = anchors.len();
-            anchors.push(Anchor { pos: s.start, layers: vec![s.layer.clone()] });
-            pad_reaches.push(s.width * 0.5 + 0.03);
-            let i1 = anchors.len();
-            anchors.push(Anchor { pos: s.end, layers: vec![s.layer.clone()] });
-            pad_reaches.push(s.width * 0.5 + 0.03);
-            net_seg_pairs.push((i0, i1));
-        }
-        for v in board.vias.iter().filter(|v| v.net_id == net_id) {
-            anchors.push(Anchor { pos: v.pos, layers: board_layers.clone() });
-            pad_reaches.push(v.size * 0.5 + 0.03);
-        }
-        let mut dsu = DisjointSet::new(anchors.len());
-        for (a, b) in net_seg_pairs { dsu.union(a, b); }
-        for i in 0..anchors.len() {
-            for j in (i + 1)..anchors.len() {
-                if dsu.find(i) == dsu.find(j) { continue; }
-                let share = anchors[i].layers.iter().any(|li| anchors[j].layers.iter().any(|lj| li == lj));
-                if share && anchors[i].pos.dist(anchors[j].pos) <= pad_reaches[i].max(pad_reaches[j]) {
-                    dsu.union(i, j);
-                }
-            }
-        }
-        for z in board.zones.iter().filter(|z| !z.is_keepout && z.net_id == net_id && !z.filled_polygons.is_empty()) {
-            for poly in &z.filled_polygons {
-                let mut first_hit: Option<usize> = None;
-                for (ai, anc) in anchors.iter().enumerate() {
-                    if anc.layers.iter().any(|l| l == &z.layer) && point_in_polygon(anc.pos, poly) {
-                        if let Some(fh) = first_hit { dsu.union(fh, ai); } else { first_hit = Some(ai); }
-                    }
-                }
-            }
-        }
-
-        let rule = net_rules.get(&net_id);
-        let raw_width = rule.map(|r| r.track_width_mm).unwrap_or(0.20);
-        let max_safe_w = if min_pad_span.is_finite() { min_pad_span.max(0.15) } else { 0.35 };
-        let trace_width = raw_width.clamp(0.15, max_safe_w.min(0.45));
-        let clearance = net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm).max(MIN_COPPER_CLEARANCE_MM + 0.01);
-        let via_size = rule.map(|r| r.via_diameter_mm).unwrap_or(0.55).clamp(0.45, 0.75);
-        let via_drill = rule.map(|r| r.via_drill_mm).unwrap_or(0.30).clamp(0.20, 0.40);
-
-        let mut net_routed_any = false;
-        loop {
-            let mut clusters: HashMap<usize, Vec<usize>> = HashMap::new();
-            for pi in 0..n_pads { clusters.entry(dsu.find(pi)).or_default().push(pi); }
-            if clusters.len() <= 1 { break; }
-            let mut full_clusters: HashMap<usize, Vec<usize>> = clusters.keys().map(|&r| (r, Vec::new())).collect();
-            for ai in 0..anchors.len() {
-                if let Some(vec) = full_clusters.get_mut(&dsu.find(ai)) { vec.push(ai); }
-            }
-            let roots: Vec<usize> = full_clusters.keys().copied().collect();
-            let mut best_pair: Option<(f64, usize, usize, usize, usize)> = None;
-            for i in 0..roots.len() {
-                for j in (i + 1)..roots.len() {
-                    for &a1 in &full_clusters[&roots[i]] {
-                        for &a2 in &full_clusters[&roots[j]] {
-                            let same_l = anchors[a1].layers.iter().any(|l| anchors[a2].layers.contains(l));
-                            let d = anchors[a1].pos.dist(anchors[a2].pos) + if same_l { 0.0 } else { 2.0 };
-                            if best_pair.map_or(true, |(bd, ..)| d < bd) {
-                                best_pair = Some((d, roots[i], roots[j], a1, a2));
-                            }
-                        }
-                    }
-                }
-            }
-            let Some((_, r_a, r_b, idx_a, idx_b)) = best_pair else { return Ok(None); };
-            let (pa, pb) = (anchors[idx_a].pos, anchors[idx_b].pos);
-            let window = BoundingBox2D {
-                min_x: pa.x.min(pb.x) - 8.0, min_y: pa.y.min(pb.y) - 8.0,
-                max_x: pa.x.max(pb.x) + 8.0, max_y: pa.y.max(pb.y) + 8.0,
-            };
-            let obs = ObstacleView::build(board_bounds, window, net_id, &all_foreign_pads, &board.segments, &board.vias, &board);
-            let routed = route_astar_pair(pa, pb, &anchors[idx_a].layers, &anchors[idx_b].layers, &board_layers, trace_width, via_size, clearance, 0.20, board_layers.len() > 1, &obs)
-                .or_else(|| route_astar_pair(pa, pb, &anchors[idx_a].layers, &anchors[idx_b].layers, &board_layers, trace_width, via_size, clearance, 0.10, board_layers.len() > 1, &obs));
-            let Some((segs, via_pts)) = routed else { return Ok(None); };
-
-            for (s_p0, s_p1, layer) in segs {
-                let seg = TrackSegmentSemantic { uuid: uuid::Uuid::new_v4().to_string(), start: s_p0, end: s_p1, width: trace_width, layer, net_id };
-                board.segments.push(seg.clone());
-                new_segments.push(seg);
-            }
-            for vp in via_pts {
-                let via = ViaSemantic { uuid: uuid::Uuid::new_v4().to_string(), pos: vp, size: via_size, drill: via_drill, layers: ("F.Cu".to_string(), "B.Cu".to_string()), net_id, is_tented: false };
-                board.vias.push(via.clone());
-                new_vias.push(via);
-            }
-            dsu.union(r_a, r_b);
-            net_routed_any = true;
-        }
-        if net_routed_any { routed_net_names.push(net_name); }
     }
 
     let conn = IndependentConnectivityValidator::validate(&board);
@@ -313,11 +222,13 @@ pub fn try_route_incremental_board_file(
         return Ok(None);
     }
     let audit = verify_board_copper_integrity_with_rules(&board, Some(&net_clr_map));
-    if audit.short_count > 0 || audit.pad_short_count > 0 { return Ok(None); }
-    let dirty_fault = audit.violations.iter().any(|v| {
-        v.kind == "keepout" || (v.kind != "unrouted" && (dirty_set.contains(&canonical_net_upper(&v.net_a)) || dirty_set.contains(&canonical_net_upper(&v.net_b))))
+    let dirty_short_or_fault = audit.violations.iter().any(|v| {
+        let touches_dirty = dirty_set.contains(&canonical_net_upper(&v.net_a))
+            || dirty_set.contains(&canonical_net_upper(&v.net_b));
+        if !touches_dirty { return false; }
+        v.kind == "short_circuit" || v.kind == "keepout" || v.kind == "clearance"
     });
-    if dirty_fault { return Ok(None); }
+    if dirty_short_or_fault { return Ok(None); }
 
     append_copper_sexpr(&mut ast, &new_segments, &new_vias)?;
     let parent = board_path.parent().unwrap_or_else(|| Path::new("."));
@@ -329,6 +240,335 @@ pub fn try_route_incremental_board_file(
     Ok(Some(PureRustIncrementalResult {
         routed_segments: new_segments.len(),
         routed_vias: new_vias.len(),
+        routed_nets: routed_net_names,
+        elapsed_ms: t0.elapsed().as_millis() as u64,
+    }))
+}
+
+/// Routes all disconnected clusters of a single net using our 3-tier adaptive multi-layer A* ladder
+/// (standard -> fine-pitch neck-down + aggressive layer hopping -> full-board 0.15mm escape)
+/// with Steiner-tree anchor growth so multi-pin nets tap cleanly into existing trunks.
+fn route_single_net_adaptive(
+    board: &mut PcbBoard,
+    net_id: u32,
+    board_layers: &[String],
+    board_bounds: BoundingBox2D,
+    all_foreign_pads: &[ForeignPad],
+    rule: Option<&crate::pcb::netclass_rules::ResolvedNetRule>,
+    base_clearance: f64,
+    allow_partial_commit: bool,
+) -> Option<(Vec<TrackSegmentSemantic>, Vec<ViaSemantic>)> {
+    let mut anchors: Vec<Anchor> = Vec::new();
+    let mut pad_reaches: Vec<f64> = Vec::new();
+    let mut min_pad_span = f64::INFINITY;
+
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            if pad.net_id != net_id || pad.pad_type == "np_thru_hole" { continue; }
+            min_pad_span = min_pad_span.min(pad.width.min(pad.height));
+            pad_reaches.push(pad.width.max(pad.height) * 0.5 + 0.04);
+            anchors.push(Anchor { pos: fp.world_pad_center(pad), layers: pad_copper_layers(pad, fp, board_layers) });
+        }
+    }
+    if anchors.len() < 2 { return Some((Vec::new(), Vec::new())); }
+    let n_pads = anchors.len();
+
+    let mut net_seg_pairs: Vec<(usize, usize)> = Vec::new();
+    for s in board.segments.iter().filter(|s| s.net_id == net_id) {
+        let i0 = anchors.len();
+        anchors.push(Anchor { pos: s.start, layers: vec![s.layer.clone()] });
+        pad_reaches.push(s.width * 0.5 + 0.03);
+        let i1 = anchors.len();
+        anchors.push(Anchor { pos: s.end, layers: vec![s.layer.clone()] });
+        pad_reaches.push(s.width * 0.5 + 0.03);
+        net_seg_pairs.push((i0, i1));
+    }
+    for v in board.vias.iter().filter(|v| v.net_id == net_id) {
+        anchors.push(Anchor { pos: v.pos, layers: board_layers.to_vec() });
+        pad_reaches.push(v.size * 0.5 + 0.03);
+    }
+    let mut dsu = DisjointSet::new(anchors.len());
+    for (a, b) in net_seg_pairs { dsu.union(a, b); }
+    for i in 0..anchors.len() {
+        for j in (i + 1)..anchors.len() {
+            if dsu.find(i) == dsu.find(j) { continue; }
+            let share = anchors[i].layers.iter().any(|li| anchors[j].layers.iter().any(|lj| li == lj));
+            if share && anchors[i].pos.dist(anchors[j].pos) <= pad_reaches[i].max(pad_reaches[j]) {
+                dsu.union(i, j);
+            }
+        }
+    }
+    for z in board.zones.iter().filter(|z| !z.is_keepout && z.net_id == net_id && !z.filled_polygons.is_empty()) {
+        for poly in &z.filled_polygons {
+            let mut first_hit: Option<usize> = None;
+            for (ai, anc) in anchors.iter().enumerate() {
+                if anc.layers.iter().any(|l| l == &z.layer) && point_in_polygon(anc.pos, poly) {
+                    if let Some(fh) = first_hit { dsu.union(fh, ai); } else { first_hit = Some(ai); }
+                }
+            }
+        }
+    }
+
+    let raw_width = rule.map(|r| r.track_width_mm).unwrap_or(0.20);
+    let neck_width = rule.map(|r| r.neckdown_width_mm).unwrap_or(0.18);
+    let max_safe_w = if min_pad_span.is_finite() { min_pad_span.max(0.15) } else { 0.35 };
+    let trace_width = raw_width.clamp(0.15, max_safe_w.min(0.45));
+    let clearance = base_clearance.max(MIN_COPPER_CLEARANCE_MM + 0.008);
+    let via_size = rule.map(|r| r.via_diameter_mm).unwrap_or(0.55).clamp(0.45, 0.70);
+    let via_drill = rule.map(|r| r.via_drill_mm).unwrap_or(0.25).clamp(0.20, 0.35);
+
+    let tiers: [(f64, f64, f64, f64, f64, AStarRouteConfig); 3] = [
+        (
+            trace_width,
+            via_size,
+            via_drill,
+            clearance,
+            10.0,
+            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 12_000, allow_90_turns: false, via_cost_mm: 2.4 },
+        ),
+        (
+            neck_width.min(0.20).max(0.15),
+            via_size.min(0.50).max(0.45),
+            via_drill.min(0.25).max(0.20),
+            clearance.min(0.158).max(0.154),
+            24.0,
+            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 30_000, allow_90_turns: true, via_cost_mm: 1.5 },
+        ),
+        (
+            0.15,
+            0.45,
+            0.20,
+            0.152,
+            1_000.0, // full board
+            AStarRouteConfig { step_mm: 0.125, allow_vias: board_layers.len() > 1, max_expansions: 50_000, allow_90_turns: true, via_cost_mm: 1.3 },
+        ),
+    ];
+
+    let mut net_segs: Vec<TrackSegmentSemantic> = Vec::new();
+    let mut net_vias: Vec<ViaSemantic> = Vec::new();
+    let mut failed_pairs: HashSet<(usize, usize)> = HashSet::new();
+
+    loop {
+        let mut clusters: HashMap<usize, Vec<usize>> = HashMap::new();
+        for pi in 0..n_pads { clusters.entry(dsu.find(pi)).or_default().push(pi); }
+        if clusters.len() <= 1 { break; }
+        let mut full_clusters: HashMap<usize, Vec<usize>> = clusters.keys().map(|&r| (r, Vec::new())).collect();
+        for ai in 0..anchors.len() {
+            if let Some(vec) = full_clusters.get_mut(&dsu.find(ai)) { vec.push(ai); }
+        }
+        let roots: Vec<usize> = full_clusters.keys().copied().collect();
+        let mut cand_pairs: Vec<(f64, usize, usize, usize, usize)> = Vec::new();
+        for i in 0..roots.len() {
+            for j in (i + 1)..roots.len() {
+                let (ri, rj) = (roots[i], roots[j]);
+                if failed_pairs.contains(&(ri.min(rj), ri.max(rj))) { continue; }
+                let mut local_best: Option<(f64, usize, usize)> = None;
+                for &a1 in &full_clusters[&ri] {
+                    for &a2 in &full_clusters[&rj] {
+                        let same_l = anchors[a1].layers.iter().any(|l| anchors[a2].layers.contains(l));
+                        let d = anchors[a1].pos.dist(anchors[a2].pos) + if same_l { 0.0 } else { 1.5 };
+                        if local_best.map_or(true, |(bd, ..)| d < bd) {
+                            local_best = Some((d, a1, a2));
+                        }
+                    }
+                }
+                if let Some((d, a1, a2)) = local_best {
+                    cand_pairs.push((d, ri, rj, a1, a2));
+                }
+            }
+        }
+        if cand_pairs.is_empty() {
+            return if allow_partial_commit { Some((net_segs, net_vias)) } else { None };
+        }
+        cand_pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut connected_any = false;
+        'cand_loop: for &(_, r_a, r_b, idx_a, idx_b) in cand_pairs.iter().take(6) {
+            // Collect up to 3 alternative anchor pairs between these two clusters
+            let mut alt_pairs: Vec<(f64, usize, usize)> = vec![(0.0, idx_a, idx_b)];
+            for &a1 in full_clusters[&r_a].iter().take(12) {
+                for &a2 in full_clusters[&r_b].iter().take(12) {
+                    if a1 == idx_a && a2 == idx_b { continue; }
+                    alt_pairs.push((anchors[a1].pos.dist(anchors[a2].pos), a1, a2));
+                }
+            }
+            alt_pairs[1..].sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            alt_pairs.truncate(3);
+
+            for &(tw, vs, vd, clr, pad_win, cfg) in &tiers {
+                for &(_, a1, a2) in &alt_pairs {
+                    let (pa, pb) = (anchors[a1].pos, anchors[a2].pos);
+                    let window = if pad_win >= 500.0 {
+                        board_bounds
+                    } else {
+                        BoundingBox2D {
+                            min_x: pa.x.min(pb.x) - pad_win, min_y: pa.y.min(pb.y) - pad_win,
+                            max_x: pa.x.max(pb.x) + pad_win, max_y: pa.y.max(pb.y) + pad_win,
+                        }
+                    };
+                    let obs = ObstacleView::build(board_bounds, window, net_id, all_foreign_pads, &board.segments, &board.vias, board);
+                    if let Some((segs, via_pts)) = route_astar_pair(
+                        pa, pb, &anchors[a1].layers, &anchors[a2].layers, board_layers,
+                        tw, vs, clr, cfg, &obs,
+                    ) {
+                        for (s_p0, s_p1, layer) in segs {
+                            if s_p0.dist(s_p1) < 0.002 { continue; }
+                            let seg = TrackSegmentSemantic {
+                                uuid: uuid::Uuid::new_v4().to_string(),
+                                start: s_p0, end: s_p1, width: tw, layer: layer.clone(), net_id,
+                            };
+                            board.segments.push(seg.clone());
+                            net_segs.push(seg);
+                            // Grow Steiner anchors so subsequent pins can tap directly into this trunk
+                            let new_idx = anchors.len();
+                            anchors.push(Anchor { pos: s_p1, layers: vec![layer] });
+                            dsu.parent.push(new_idx);
+                            dsu.union(r_a, new_idx);
+                        }
+                        for vp in via_pts {
+                            let via = ViaSemantic {
+                                uuid: uuid::Uuid::new_v4().to_string(),
+                                pos: vp, size: vs, drill: vd,
+                                layers: ("F.Cu".to_string(), "B.Cu".to_string()),
+                                net_id, is_tented: false,
+                            };
+                            board.vias.push(via.clone());
+                            net_vias.push(via);
+                            let new_idx = anchors.len();
+                            anchors.push(Anchor { pos: vp, layers: board_layers.to_vec() });
+                            dsu.parent.push(new_idx);
+                            dsu.union(r_a, new_idx);
+                        }
+                        dsu.union(r_a, r_b);
+                        connected_any = true;
+                        break 'cand_loop;
+                    }
+                }
+            }
+            failed_pairs.insert((r_a.min(r_b), r_a.max(r_b)));
+        }
+        if !connected_any {
+            return if allow_partial_commit { Some((net_segs, net_vias)) } else { None };
+        }
+    }
+    Some((net_segs, net_vias))
+}
+
+/// Pure-Rust adaptive multi-layer A* airwire rescue pass.
+/// Discovers all remaining unrouted airwires on `board_path`, sorts shortest-first, and routes
+/// each net with atomic per-net short/clearance verification (never discarding valid routes if
+/// another net still requires ECO relief).
+pub fn rescue_unrouted_airwires_on_board_file(
+    board_path: &Path,
+    source_for_rules: &Path,
+    eff_clearance_mm: f64,
+) -> Result<Option<PureRustIncrementalResult>, String> {
+    let t0 = Instant::now();
+    let raw = fs::read_to_string(board_path).map_err(|e| format!("Read PCB failed: {e}"))?;
+    let mut ast = parse_sexpr(&raw).map_err(|e| format!("Parse PCB failed: {e}"))?;
+    let mut board = PcbBoard::from_ast(&ast)?;
+
+    let init_conn = IndependentConnectivityValidator::validate(&board);
+    if init_conn.unrouted_airwires.is_empty() {
+        return Ok(None);
+    }
+
+    // Group unrouted nets and sort shortest-airwire-first
+    let mut net_min_dist: HashMap<u32, (f64, String)> = HashMap::new();
+    for aw in &init_conn.unrouted_airwires {
+        let d = aw.from_pos.dist(aw.to_pos);
+        let entry = net_min_dist.entry(aw.net_id).or_insert((d, aw.net_name.clone()));
+        if d < entry.0 { entry.0 = d; }
+    }
+    let mut target_nets: Vec<(f64, u32, String)> = net_min_dist
+        .into_iter()
+        .filter(|(nid, _)| *nid > 0)
+        .map(|(nid, (d, name))| (d, nid, name))
+        .collect();
+    target_nets.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let (profile, pro_json) = load_merged_profile_for_board(source_for_rules, None);
+    let empty_diff = HashSet::new();
+    let net_rules = resolve_board_net_rules(&board, &profile, pro_json.as_ref(), &empty_diff);
+    let mut net_clr_map: HashMap<u32, f64> = HashMap::with_capacity(net_rules.len());
+    for (&nid, rule) in &net_rules {
+        net_clr_map.insert(nid, rule.clearance_mm.clamp(MIN_COPPER_CLEARANCE_MM, 0.50));
+    }
+
+    let board_layers = collect_copper_layers(&board);
+    let board_bounds = board_routing_bounds(&board);
+    let mut all_foreign_pads: Vec<ForeignPad> = Vec::new();
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            if pad.pad_type == "np_thru_hole" { continue; }
+            let c = fp.world_pad_center(pad);
+            let rad = (-pad.rotation).to_radians();
+            let pw = pad.width * rad.cos().abs() + pad.height * rad.sin().abs();
+            let ph = pad.width * rad.sin().abs() + pad.height * rad.cos().abs();
+            let is_tht = pad.pad_type == "thru_hole" || pad.layers.iter().any(|l| l == "*.Cu");
+            all_foreign_pads.push(ForeignPad {
+                net_id: pad.net_id, center: c, width: pad.width, height: pad.height,
+                rotation: pad.rotation, shape: pad.shape.clone(), is_tht,
+                layers: pad_copper_layers(pad, fp, &board_layers),
+                bbox: BoundingBox2D { min_x: c.x - pw * 0.5, max_x: c.x + pw * 0.5, min_y: c.y - ph * 0.5, max_y: c.y + ph * 0.5 },
+            });
+        }
+    }
+
+    let mut committed_segs: Vec<TrackSegmentSemantic> = Vec::new();
+    let mut committed_vias: Vec<ViaSemantic> = Vec::new();
+    let mut routed_net_names: Vec<String> = Vec::new();
+    let budget = std::time::Duration::from_secs(12);
+
+    for (_, net_id, net_name) in target_nets {
+        if t0.elapsed() >= budget { break; }
+        let segs_mark = board.segments.len();
+        let vias_mark = board.vias.len();
+        if let Some((n_segs, n_vias)) = route_single_net_adaptive(
+            &mut board,
+            net_id,
+            &board_layers,
+            board_bounds,
+            &all_foreign_pads,
+            net_rules.get(&net_id),
+            net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
+            true,
+        ) {
+            if n_segs.is_empty() && n_vias.is_empty() { continue; }
+            let nu = canonical_net_upper(&net_name);
+            let audit = verify_board_copper_integrity_with_rules(&board, Some(&net_clr_map));
+            let net_has_fault = audit.violations.iter().any(|v| {
+                let touches = canonical_net_upper(&v.net_a) == nu || canonical_net_upper(&v.net_b) == nu;
+                touches && (v.kind == "short_circuit" || v.kind == "keepout" || v.kind == "clearance")
+            });
+            if net_has_fault {
+                board.segments.truncate(segs_mark);
+                board.vias.truncate(vias_mark);
+            } else {
+                committed_segs.extend(n_segs);
+                committed_vias.extend(n_vias);
+                routed_net_names.push(net_name);
+            }
+        } else {
+            board.segments.truncate(segs_mark);
+            board.vias.truncate(vias_mark);
+        }
+    }
+
+    if committed_segs.is_empty() && committed_vias.is_empty() {
+        return Ok(None);
+    }
+
+    append_copper_sexpr(&mut ast, &committed_segs, &committed_vias)?;
+    let parent = board_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    tmp.write_all(ast.serialize_pretty(0).as_bytes()).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(board_path).map_err(|e| e.to_string())?;
+
+    Ok(Some(PureRustIncrementalResult {
+        routed_segments: committed_segs.len(),
+        routed_vias: committed_vias.len(),
         routed_nets: routed_net_names,
         elapsed_ms: t0.elapsed().as_millis() as u64,
     }))

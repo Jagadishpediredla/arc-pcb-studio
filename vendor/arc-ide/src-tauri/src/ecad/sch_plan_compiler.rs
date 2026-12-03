@@ -3,8 +3,8 @@
 //! placement + routing, runs label optimization, and asserts net connectivity checks.
 
 use super::sch_block_engine::{
-    build_block_with_fallback, BlockBuildResult, BlockBuildSpec, SchematicCompileOptions,
-    SchematicConnectionCheck,
+    build_block_with_fallback, BlockBuildResult, BlockBuildSpec, HierarchicalSheetBuildSpec,
+    SchematicCompileOptions, SchematicConnectionCheck,
 };
 use super::sch_sheet_planner::find_existing_block_bounds_exact;
 use std::collections::{BTreeMap, BTreeSet};
@@ -432,6 +432,103 @@ fn compile_single_sheet_plan(
     Ok(receipts)
 }
 
+fn auto_paginate_blocks_into_sheets(
+    blocks: &[BlockBuildSpec],
+    paper: Option<&str>,
+    has_checks: bool,
+    path_exists: bool,
+) -> Option<Vec<HierarchicalSheetBuildSpec>> {
+    if has_checks || path_exists || blocks.len() < 2 {
+        return None;
+    }
+    let trimmed_paper = paper.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(p) = trimmed_paper {
+        if p.eq_ignore_ascii_case("A2")
+            || p.eq_ignore_ascii_case("A1")
+            || p.eq_ignore_ascii_case("A0")
+        {
+            return None;
+        }
+    }
+    let has_manual_layout = blocks.iter().any(|b| {
+        b.bounds.is_some()
+            || b.preserve_layout
+            || b.components.iter().any(|c| c.at_mm.is_some())
+    });
+    if has_manual_layout {
+        return None;
+    }
+    let is_a4 = trimmed_paper
+        .map(|p| p.eq_ignore_ascii_case("A4"))
+        .unwrap_or(false);
+    let max_blocks_per_sheet: usize = if is_a4 { 2 } else { 6 };
+    let max_comps_per_sheet: usize = if is_a4 { 18 } else { 42 };
+    let total_comps: usize = blocks.iter().map(|b| b.components.len()).sum();
+    if blocks.len() <= max_blocks_per_sheet && total_comps <= max_comps_per_sheet {
+        return None;
+    }
+
+    let mut pages: Vec<Vec<BlockBuildSpec>> = Vec::new();
+    let mut cur_page: Vec<BlockBuildSpec> = Vec::new();
+    let mut cur_comps: usize = 0;
+
+    for blk in blocks {
+        let c_cnt = blk.components.len();
+        let would_overflow = !cur_page.is_empty()
+            && (cur_page.len() >= max_blocks_per_sheet || cur_comps + c_cnt > max_comps_per_sheet);
+        if would_overflow {
+            pages.push(std::mem::take(&mut cur_page));
+            cur_comps = 0;
+        }
+        let mut cloned = blk.clone();
+        cloned.row = None;
+        cur_page.push(cloned);
+        cur_comps += c_cnt;
+    }
+    if !cur_page.is_empty() {
+        pages.push(cur_page);
+    }
+    if pages.len() < 2 {
+        return None;
+    }
+
+    let sheet_paper = if is_a4 { "A4" } else { "A3" }.to_string();
+    let mut out_sheets = Vec::with_capacity(pages.len());
+    for (idx, page_blocks) in pages.into_iter().enumerate() {
+        let lead = page_blocks
+            .first()
+            .and_then(|b| b.title.as_deref().or(b.block_id.as_deref()))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or("Circuit");
+        let slug: String = lead
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+            .trim_matches('_')
+            .chars()
+            .take(28)
+            .collect();
+        let slug_clean = if slug.is_empty() {
+            "page".to_string()
+        } else {
+            slug
+        };
+        let sheet_name = format!("Sheet {} - {}", idx + 1, lead);
+        let filename = format!("sheet_{}_{}.kicad_sch", idx + 1, slug_clean);
+        out_sheets.push(HierarchicalSheetBuildSpec {
+            name: sheet_name,
+            filename,
+            row: None,
+            paper: Some(sheet_paper.clone()),
+            ports: Vec::new(),
+            blocks: page_blocks,
+        });
+    }
+    Some(out_sheets)
+}
+
 pub(super) fn compile_schematic_plan_impl(
     path: &Path,
     symbols: &Path,
@@ -442,6 +539,29 @@ pub(super) fn compile_schematic_plan_impl(
     }
 
     if opts.sheets.is_empty() {
+        if let Some(auto_sheets) = auto_paginate_blocks_into_sheets(
+            &opts.blocks,
+            opts.paper.as_deref(),
+            !opts.checks.is_empty(),
+            path.exists(),
+        ) {
+            let root_paper = opts
+                .paper
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("A3")
+                .to_string();
+            let paginated_opts = SchematicCompileOptions {
+                paper: Some(root_paper),
+                title: opts.title.clone(),
+                blocks: Vec::new(),
+                sheets: auto_sheets,
+                compact_frames: opts.compact_frames,
+                checks: Vec::new(),
+            };
+            return compile_schematic_plan_impl(path, symbols, &paginated_opts);
+        }
         return compile_single_sheet_plan(
             path,
             symbols,

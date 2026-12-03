@@ -3,8 +3,10 @@ import {
     readStorageString,
     removeStorageKeys,
     writeStorageJson,
+    writeStorageString,
 } from '../../services/storage/workspaceStorage';
 import {
+    EcadActiveTab,
     RecentEcadFile,
     SavedEcadSession,
     StartupEcadResolution,
@@ -12,6 +14,7 @@ import {
 
 const ECAD_LAST_PROJECT_KEY = 'arc:ecad_last_project_v1';
 const ECAD_WORKSPACE_SESSIONS_KEY = 'arc:ecad_workspace_sessions_v1';
+const ECAD_ACTIVE_TAB_KEY = 'arc:ecad_active_tab_v1';
 const ECAD_RECENT_FILES_KEY = 'arc:ecad_recent_files_v1';
 
 export function normalizeFsPath(p: unknown): string {
@@ -116,19 +119,43 @@ function getWorkspaceExplicitSession(workspaceRoot: string): SavedEcadSession | 
     return null;
 }
 
+export function isValidEcadTab(value: unknown): value is EcadActiveTab {
+    return value === 'schematic' || value === 'pcb_2d' || value === 'pcb_3d';
+}
+
+export function getLastActiveEcadTab(workspaceRoot?: string): EcadActiveTab {
+    if (typeof window === 'undefined') return 'schematic';
+    const effectiveWs = (workspaceRoot || readStorageString('projectPath')).trim();
+    const saved = getSavedEcadSession(effectiveWs || undefined);
+    if (saved && isValidEcadTab(saved.activeTab)) {
+        return saved.activeTab;
+    }
+    const raw = readStorageString(ECAD_ACTIVE_TAB_KEY, '');
+    if (isValidEcadTab(raw)) return raw;
+    return 'schematic';
+}
+
+export function saveLastActiveEcadTab(tab: EcadActiveTab): void {
+    if (typeof window === 'undefined' || !isValidEcadTab(tab)) return;
+    writeStorageString(ECAD_ACTIVE_TAB_KEY, tab);
+}
+
 export function saveEcadSession(patch: Partial<SavedEcadSession> & { path?: string; projectRoot?: string }): void {
     if (typeof window === 'undefined') return;
-    const prev = getSavedEcadSession();
+    if (patch.activeTab && isValidEcadTab(patch.activeTab)) {
+        saveLastActiveEcadTab(patch.activeTab);
+    }
+    const activeWorkspace = (readStorageString('projectPath') || patch.projectRoot || '').trim();
+    const prev = getSavedEcadSession(activeWorkspace || undefined);
     const nextPath = patch.path ?? prev?.path;
     if (!isValidKicadSessionPath(nextPath)) return;
     const validPath = nextPath!.trim();
     const next: SavedEcadSession = {
         path: validPath,
-        activeTab: patch.activeTab ?? prev?.activeTab ?? 'schematic',
+        activeTab: patch.activeTab ?? prev?.activeTab ?? getLastActiveEcadTab(activeWorkspace || undefined),
         activeSheetIndex: patch.activeSheetIndex ?? prev?.activeSheetIndex ?? 0,
     };
     writeStorageJson(ECAD_LAST_PROJECT_KEY, next);
-    const activeWorkspace = (readStorageString('projectPath') || patch.projectRoot || '').trim();
     if (activeWorkspace) {
         const wsMap = readStorageJson<Record<string, SavedEcadSession>>(ECAD_WORKSPACE_SESSIONS_KEY, {});
         wsMap[normalizeFsPath(activeWorkspace)] = next;

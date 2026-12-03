@@ -205,33 +205,61 @@ pub(crate) fn is_state_legal(
     keepouts: &[BoundingBox2D],
 ) -> bool {
     let fp = &model.footprints[st.fp_idx];
-    let raw = courtyard_box(st.x, st.y, st.rot, fp);
     if !is_footprint_on_board_edge(fp, st.cluster, st.x, st.y, st.rot, &st.layer, bbox, margin) {
         return false;
     }
-    if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
-        return false;
+    if !keepouts.is_empty() {
+        let raw = courtyard_box(st.x, st.y, st.rot, fp);
+        if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
+            return false;
+        }
     }
-    let eff_gap = if st.has_tht || is_perimeter_component(st.cluster) { gap.max(0.85) } else { gap };
+    let st_tht_or_perim = st.has_tht || is_perimeter_component(st.cluster);
+    let big_gap = gap.max(0.85);
+    let eff_gap = if st_tht_or_perim { big_gap } else { gap };
+    // Hoist candidate's own inflated boxes & conservative reach radius ONCE before scanning `all`
+    // (eliminates 95%+ redundant trig & silkscreen box work on distant footprints across all 14 passes).
+    let st_lbl_eff = label_unit_inflated_box(st.x, st.y, st.rot, &st.layer, fp, eff_gap);
+    let st_lbl_big = if (big_gap - eff_gap).abs() > 1e-6 {
+        label_unit_inflated_box(st.x, st.y, st.rot, &st.layer, fp, big_gap)
+    } else {
+        st_lbl_eff
+    };
+    let st_phys_eff = inflated_box(st.x, st.y, st.rot, fp, eff_gap);
+    let st_phys_big = if (big_gap - eff_gap).abs() > 1e-6 {
+        inflated_box(st.x, st.y, st.rot, fp, big_gap)
+    } else {
+        st_phys_eff
+    };
+    let st_reach = 0.72 * fp.courtyard_width.max(fp.courtyard_length).max(1.0)
+        + fp.courtyard_offset_x.abs()
+        + fp.courtyard_offset_y.abs()
+        + big_gap
+        + 1.8;
+
     !all.iter().enumerate().any(|(k, ex)| {
         if k == skip_idx { return false; }
         let same_side = ex.layer == st.layer;
-        let shares = same_side || ex.has_tht || st.has_tht;
-        if !shares { return false; }
+        if !same_side && !ex.has_tht && !st.has_tht { return false; }
         let ex_fp = &model.footprints[ex.fp_idx];
-        let pair_gap = eff_gap.max(if ex.has_tht || is_perimeter_component(ex.cluster) { gap.max(0.85) } else { gap });
+        let ex_reach = 0.72 * ex_fp.courtyard_width.max(ex_fp.courtyard_length).max(1.0)
+            + ex_fp.courtyard_offset_x.abs()
+            + ex_fp.courtyard_offset_y.abs()
+            + 1.8;
+        let max_d = st_reach + ex_reach;
+        if (st.x - ex.x).abs() > max_d || (st.y - ex.y).abs() > max_d {
+            return false;
+        }
+        let ex_big = ex.has_tht || is_perimeter_component(ex.cluster);
+        let pair_gap = if st_tht_or_perim || ex_big { big_gap } else { eff_gap };
         let (padded_a, padded_b) = if same_side {
-            (
-                label_unit_inflated_box(st.x, st.y, st.rot, &st.layer, fp, pair_gap),
-                label_unit_inflated_box(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap),
-            )
+            let a = if ex_big && !st_tht_or_perim { st_lbl_big } else { st_lbl_eff };
+            (a, label_unit_inflated_box(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap))
         } else {
-            (
-                inflated_box(st.x, st.y, st.rot, fp, pair_gap),
-                inflated_box(ex.x, ex.y, ex.rot, ex_fp, pair_gap),
-            )
+            let a = if ex_big && !st_tht_or_perim { st_phys_big } else { st_phys_eff };
+            (a, inflated_box(ex.x, ex.y, ex.rot, ex_fp, pair_gap))
         };
-        padded_a.overlap_area(&padded_b).2 > 0.005
+        bb_overlaps(&padded_a, &padded_b)
     })
 }
 
@@ -247,21 +275,35 @@ pub(crate) fn is_physical_state_legal(
     keepouts: &[BoundingBox2D],
 ) -> bool {
     let fp = &model.footprints[st.fp_idx];
-    let raw = courtyard_box(st.x, st.y, st.rot, fp);
     if !is_footprint_on_board_edge(fp, st.cluster, st.x, st.y, st.rot, &st.layer, bbox, margin) {
         return false;
     }
-    if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
-        return false;
+    if !keepouts.is_empty() {
+        let raw = courtyard_box(st.x, st.y, st.rot, fp);
+        if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
+            return false;
+        }
     }
+    let st_box = inflated_box(st.x, st.y, st.rot, fp, gap);
+    let st_reach = 0.72 * fp.courtyard_width.max(fp.courtyard_length).max(1.0)
+        + fp.courtyard_offset_x.abs()
+        + fp.courtyard_offset_y.abs()
+        + gap
+        + 0.8;
     !all.iter().enumerate().any(|(k, ex)| {
         if k == skip_idx { return false; }
         let shares = ex.layer == st.layer || ex.has_tht || st.has_tht;
         if !shares { return false; }
         let ex_fp = &model.footprints[ex.fp_idx];
-        inflated_box(st.x, st.y, st.rot, fp, gap)
-            .overlap_area(&inflated_box(ex.x, ex.y, ex.rot, ex_fp, gap))
-            .2 > 0.005
+        let ex_reach = 0.72 * ex_fp.courtyard_width.max(ex_fp.courtyard_length).max(1.0)
+            + ex_fp.courtyard_offset_x.abs()
+            + ex_fp.courtyard_offset_y.abs()
+            + 0.8;
+        let max_d = st_reach + ex_reach;
+        if (st.x - ex.x).abs() > max_d || (st.y - ex.y).abs() > max_d {
+            return false;
+        }
+        bb_overlaps(&st_box, &inflated_box(ex.x, ex.y, ex.rot, ex_fp, gap))
     })
 }
 
@@ -390,7 +432,7 @@ pub(crate) fn find_free_slot(
                 }
             }
         }
-        let sweep = step_grid.max(0.65);
+        let sweep = step_grid.max(if pre.len() >= 60 { 1.35 } else if pre.len() >= 30 { 0.95 } else { 0.65 });
         let mut y = snap_inside(s_min_oy, s_min_oy, s_max_oy, sweep);
         while y <= s_max_oy + 1e-4 {
             let mut x = snap_inside(s_min_ox, s_min_ox, s_max_ox, sweep);
@@ -423,10 +465,12 @@ pub(crate) fn find_free_slot(
     };
 
     if t_min_ox <= t_max_ox && t_min_oy <= t_max_oy {
-        let tight_sweep = if bbox.width() * bbox.height() < 1800.0 {
-            0.40_f64.max(step_grid)
+        let tight_sweep = if pre.len() >= 60 {
+            1.15_f64.max(step_grid)
+        } else if bbox.width() * bbox.height() < 1800.0 {
+            0.45_f64.max(step_grid)
         } else {
-            0.55_f64.max(step_grid)
+            0.75_f64.max(step_grid)
         };
         let mut ty = snap_inside(t_min_oy, t_min_oy, t_max_oy, tight_sweep);
         while ty <= t_max_oy + 1e-4 {

@@ -41,9 +41,7 @@ export function computeCadGridTiers(gridStepMm: number): {
 
 const VERTEX_SHADER = /* glsl */ `
 varying vec3 vWorldPos;
-varying vec2 vBoardUv;
 void main() {
-    vBoardUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     gl_Position = projectionMatrix * viewMatrix * wp;
@@ -58,7 +56,6 @@ uniform float uMajorStepMm;
 uniform float uMacroStepMm;
 uniform float uOpacityScale;
 varying vec3 vWorldPos;
-varying vec2 vBoardUv;
 
 float gridLineAlpha(vec2 coordMm, float stepMm, float lineWidthPx, float minCellPx, float fullCellPx) {
     vec2 scaled = coordMm / max(stepMm, 1e-4);
@@ -89,7 +86,6 @@ float gridDotAlpha(vec2 coordMm, float stepMm, float minCellPx, float fullCellPx
 }
 
 void main() {
-    if (vBoardUv.x < 0.002 || vBoardUv.x > 0.998 || vBoardUv.y < 0.002 || vBoardUv.y > 0.998) discard;
     vec2 safeScale = vec2(
         abs(uBoardScale.x) > 1e-7 ? uBoardScale.x : 0.001,
         abs(uBoardScale.y) > 1e-7 ? uBoardScale.y : 0.001

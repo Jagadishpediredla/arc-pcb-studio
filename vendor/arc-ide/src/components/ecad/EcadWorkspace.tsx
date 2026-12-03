@@ -8,6 +8,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
     clearSavedEcadSession,
     findBestKicadFileInMap,
+    getLastActiveEcadTab,
     resolveStartupEcadCandidate,
     useEcadStore,
 } from '../../stores/ecadStore';
@@ -125,11 +126,11 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
     const [pendingDeleteFile, setPendingDeleteFile] = useState<{ path: string; name: string } | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const [deleteError, setDeleteError] = useState<string | null>(null);
-    const [visitedTabs, setVisitedTabs] = useState<{ schematic: boolean; pcb_2d: boolean; pcb_3d: boolean }>({
-        schematic: true,
-        pcb_2d: false,
-        pcb_3d: false,
-    });
+    const [visitedTabs, setVisitedTabs] = useState<{ schematic: boolean; pcb_2d: boolean; pcb_3d: boolean }>(() => ({
+        schematic: activeTab === 'schematic' || splitView,
+        pcb_2d: activeTab === 'pcb_2d' || splitView,
+        pcb_3d: activeTab === 'pcb_3d',
+    }));
 
     useEffect(() => {
         if (!isActive || (!validationModal && !pcbAuditOpen)) return;
@@ -211,8 +212,14 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
 
         void (async () => {
             try {
+                const rememberedTab =
+                    startupResolution.savedSession?.activeTab ??
+                    getLastActiveEcadTab(workspaceProjectPath || undefined);
+                if (rememberedTab && useEcadStore.getState().activeTab !== rememberedTab) {
+                    useEcadStore.setState({ activeTab: rememberedTab });
+                }
                 const info = await openProject(candidate, {
-                    preferredTab: startupResolution.savedSession?.activeTab,
+                    preferredTab: rememberedTab,
                     preferredSheetIndex: startupResolution.savedSession?.activeSheetIndex,
                     silent: startupResolution.silentFallback,
                 });
@@ -343,7 +350,22 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
                             startupResolution.hasKnownProject ||
                             startupResolution.waitForFiles) &&
                         !lastError ? (
-                            <EcadLoadingOverlay label="Circuit" kind="circuit" />
+                            <EcadLoadingOverlay
+                                label={
+                                    activeTab === 'pcb_3d'
+                                        ? '3D Model'
+                                        : activeTab === 'pcb_2d'
+                                          ? 'PCB Layout'
+                                          : 'Schematic'
+                                }
+                                kind={
+                                    activeTab === 'pcb_3d'
+                                        ? '3d'
+                                        : activeTab === 'pcb_2d'
+                                          ? 'pcb'
+                                          : 'schematic'
+                                }
+                            />
                         ) : (
                             <div className="flex-1 flex flex-col items-center justify-center gap-5 bg-panel p-6 overflow-y-auto select-none">
                                 <div
@@ -502,7 +524,7 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
                                                         : 'hidden'
                                                 }
                                             >
-                                                <React.Suspense fallback={<div className="flex-1 bg-[#12151D]" />}><Pcb2DViewer fitSignal={fitSignal} isActive={isActive && showPcb2d} /></React.Suspense>
+                                                <React.Suspense fallback={<EcadLoadingOverlay label="PCB Layout" kind="pcb" />}><Pcb2DViewer fitSignal={fitSignal} isActive={isActive && showPcb2d} /></React.Suspense>
                                             </div>
                                         )}
                                         {visitedTabs.pcb_3d && (
@@ -510,7 +532,7 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
                                                 data-ecad-tab="pcb_3d"
                                                 className={showPcb3d ? 'flex flex-1 min-w-0 h-full' : 'hidden'}
                                             >
-                                                <React.Suspense fallback={<div className="flex-1 bg-[#12151D]" />}><Pcb3DViewer fitSignal={fitSignal} isActive={isActive && showPcb3d} /></React.Suspense>
+                                                <React.Suspense fallback={<EcadLoadingOverlay label="3D Model" kind="3d" />}><Pcb3DViewer fitSignal={fitSignal} isActive={isActive && showPcb3d} /></React.Suspense>
                                             </div>
                                         )}
                                     </>

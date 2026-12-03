@@ -2533,6 +2533,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 ) : (isLoadingLayers ||
                       isRendering ||
                       isDetectingProject ||
+                      (!pcb2dResult && Boolean(project?.pcb_path)) ||
                       (layerAssetsRef.current.size === 0 &&
                           Object.keys(pcb2dResult?.named_layers || {}).length > 0)) &&
                   !hasVisibleContent ? (

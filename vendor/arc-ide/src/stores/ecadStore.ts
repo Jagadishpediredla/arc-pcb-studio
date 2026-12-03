@@ -1,12 +1,15 @@
 import { createEcadPcb3dPlacementActions } from "./ecad/ecadPcb3dPlacementActions";
 import { create } from 'zustand';
 import { isTauriRuntime, tauriInvoke } from '../services/ipc/tauriClient';
-import { EcadNetlistData, EcadStoreState, Pcb2dRotationDeg, Pcb2dSideMode, PcbLayerPresetId, PcbPlacementDensityMode, PcbPlacementSideMode } from './ecad/ecadTypes';
+import { EcadActiveTab, EcadNetlistData, EcadStoreState, Pcb2dRotationDeg, Pcb2dSideMode, PcbLayerPresetId, PcbPlacementDensityMode, PcbPlacementSideMode } from './ecad/ecadTypes';
 import {
     clearSavedEcadSession,
     clearSavedRecentEcadFiles,
+    getLastActiveEcadTab,
+    getSavedEcadSession,
     getSavedRecentEcadFiles,
     normalizeFsPath,
+    saveLastActiveEcadTab,
     purgeDeletedPathsFromSavedSessions,
     removeSavedRecentEcadFile,
     saveEcadSession,
@@ -23,6 +26,7 @@ export {
     clearSavedEcadSession,
     clearSavedRecentEcadFiles,
     findBestKicadFileInMap,
+    getLastActiveEcadTab,
     getSavedEcadSession,
     getSavedRecentEcadFiles,
     isPathInsideWorkspace,
@@ -54,6 +58,17 @@ function getInitialPlacementDensityMode(): PcbPlacementDensityMode {
     return 'balanced';
 }
 
+function getInitialActiveTab(): EcadActiveTab {
+    return getLastActiveEcadTab();
+}
+
+function getInitialActiveSheetIndex(): number {
+    const saved = getSavedEcadSession(readStorageString('projectPath') || undefined);
+    return typeof saved?.activeSheetIndex === 'number' && saved.activeSheetIndex >= 0
+        ? saved.activeSheetIndex
+        : 0;
+}
+
 let recentFileCheck: Promise<void> | undefined;
 
 export const useEcadStore = create<EcadStoreState>((set, get) => ({
@@ -65,8 +80,8 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
 
     project: null,
     netlist: null,
-    activeTab: 'schematic',
-    activeSheetIndex: 0,
+    activeTab: getInitialActiveTab(),
+    activeSheetIndex: getInitialActiveSheetIndex(),
     inspectorTab: 'components',
     isInspectorOpen: false,
     isLayerPanelOpen: false,
@@ -272,6 +287,7 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
                 : {}),
         }));
         const state = get();
+        saveLastActiveEcadTab(tab);
         saveEcadSession({ activeTab: tab, projectRoot: state.project?.project_root });
         if (tab === 'schematic' && state.schematicSvgs.length === 0 && state.project?.root_sch_path) {
             void state.renderSchematic();

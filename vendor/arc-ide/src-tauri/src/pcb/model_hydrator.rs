@@ -258,6 +258,10 @@ impl PcbSemanticModel {
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_else(|| vec!["F.Cu".to_string(), "F.Mask".to_string()]);
+                    let has_copper = pad_layers.iter().any(|l| l.ends_with(".Cu") || l == "*.Cu");
+                    if !has_copper && number.trim().is_empty() && net_id == 0 && drill.unwrap_or(0.0) <= 0.0 && pad_type != "np_thru_hole" {
+                        continue;
+                    }
                     pads.push(PadSemantic {
                         number,
                         pad_type,

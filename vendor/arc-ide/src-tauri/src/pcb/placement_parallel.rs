@@ -124,10 +124,17 @@ fn run_deterministic_staged_branch(
     let studio_rep = select_best_studio_candidate(
         model, &mut st, bbox, margin, grid, gap, allow_double_sided, keepouts,
     );
-    let _ = optimize_decoupling_loops_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
-    let _ = pack_passives_to_pin_sides_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
     if studio_rep.tiers_formed > 0 || studio_rep.power_column_parts > 0 {
-        unplaced = legalize_strict(model, &mut st, bbox, margin, grid, gap, allow_double_sided, keepouts);
+        let _ = optimize_decoupling_loops_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
+        let _ = pack_passives_to_pin_sides_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
+        let needs_studio_leg = st.iter().any(|s| {
+            !crate::pcb::placement_rules::footprint_fits_board_bounds(
+                &model.footprints[s.fp_idx], s.cluster, s.x, s.y, s.rot, &s.layer, bbox, margin,
+            )
+        }) || count_obb_collisions(model, &st, 0.05) > 0;
+        if needs_studio_leg {
+            unplaced = legalize_strict(model, &mut st, bbox, margin, grid, gap, allow_double_sided, keepouts);
+        }
     }
     crate::ecad::pipeline_profiler::record_span(3, "s7_studio_and_pack", "rust_parallel", true, t_s7_studio, None);
     // Pass 2: Multi-stage bidirectional back-propagation (Passive-Halo -> ICs, 2D Grid Pocket Fill,

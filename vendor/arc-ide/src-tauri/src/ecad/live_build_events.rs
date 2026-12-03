@@ -121,6 +121,9 @@ thread_local! {
     static ACTIVE_APP_HANDLE: RefCell<Option<AppHandle>> = const { RefCell::new(None) };
 }
 
+static LAST_LIVE_BOARD_STATE: Mutex<(Option<LiveBoardRect>, Option<Vec<LiveFootprintItem>>)> =
+    Mutex::new((None, None));
+
 pub struct LiveBuildScope {
     prev: Option<AppHandle>,
 }
@@ -223,7 +226,9 @@ fn make_live_fp(fp: &crate::pcb::model::FootprintSemantic, x: f64, y: f64, rot: 
         y: cy,
         origin_x: x,
         origin_y: y,
-        rotation_deg: rot,
+        // LiveFootprintItem.rotation_deg uses KiCad CCW degrees to match PcbFootprintMeta.rotation
+        // and Three.js +Y rotation across all 3D viewers/animators (internal `rot` is Y-down CW).
+        rotation_deg: (-rot).rem_euclid(360.0),
         width: w,
         height: h,
         body_height: estimate_body_height_mm(&cluster, w, h, fp.body_height),
@@ -264,12 +269,16 @@ pub fn emit_board_snapshot_from_file(
         (None, None)
     };
 
+    let board_rect = board_rect_from_model(&model);
+    if let Ok(mut st) = LAST_LIVE_BOARD_STATE.lock() {
+        *st = (Some(board_rect.clone()), Some(footprints.clone()));
+    }
     let _ = handle.emit(LIVE_SCENE_EVENT, PcbLiveBuildSnapshot {
         phase: phase.to_string(),
         stage,
         total_stages: PIPELINE_TOTAL_STAGES,
         label: label.to_string(),
-        board: Some(board_rect_from_model(&model)),
+        board: Some(board_rect),
         footprints: Some(footprints),
         traces,
         vias,
@@ -294,12 +303,16 @@ pub(crate) fn emit_placement_state_snapshot(
         .collect();
 
     emit_progress(Some(&handle), 3, label);
+    let board_rect = board_rect_from_model(model);
+    if let Ok(mut st) = LAST_LIVE_BOARD_STATE.lock() {
+        *st = (Some(board_rect.clone()), Some(footprints.clone()));
+    }
     let _ = handle.emit(LIVE_SCENE_EVENT, PcbLiveBuildSnapshot {
         phase: phase.to_string(),
         stage: 3,
         total_stages: PIPELINE_TOTAL_STAGES,
         label: label.to_string(),
-        board: Some(board_rect_from_model(model)),
+        board: Some(board_rect),
         footprints: Some(footprints),
         traces: None,
         vias: None,
@@ -439,14 +452,18 @@ pub fn current_fastroute_observer() -> Option<Observer> {
         let _ = should_emit_scene;
 
         let (traces, vias) = extract_fastroute_copper(board);
+        let (cached_board, cached_fps) = LAST_LIVE_BOARD_STATE
+            .lock()
+            .map(|st| (st.0.clone(), if is_boundary { st.1.clone() } else { None }))
+            .unwrap_or((None, None));
         emit_progress(Some(&handle), 4, &label);
         let _ = handle.emit(LIVE_SCENE_EVENT, PcbLiveBuildSnapshot {
             phase: if is_boundary { "routing_stage" } else { "routing_pass" }.to_string(),
             stage: 4,
             total_stages: PIPELINE_TOTAL_STAGES,
             label,
-            board: None,
-            footprints: None,
+            board: cached_board,
+            footprints: cached_fps,
             traces: Some(traces),
             vias: Some(vias),
             router_stats: Some(stats),

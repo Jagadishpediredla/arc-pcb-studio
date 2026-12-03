@@ -411,9 +411,10 @@ def inject_netclasses_into_board(pcb_path, board):
         if isinstance(cls.get("track_width"), (int, float)) and cls["track_width"] > 0:
             nc.SetTrackWidth(int(float(cls["track_width"]) * scale))
         if isinstance(cls.get("clearance"), (int, float)) and cls["clearance"] > 0:
-            # Add +0.012mm (+12000 nm) quantization safety guard to in-memory DSN export only
-            # so 45-deg traces & vias never land 5-10um below KiCad DRC netclass clearance.
-            nc.SetClearance(int((float(cls["clearance"]) + 0.012) * scale))
+            # Add +0.008mm (+8000 nm) quantization safety guard to in-memory DSN export only
+            # so 45-deg traces & vias stay >= KiCad DRC netclass clearance without encroaching
+            # on 0.5mm-pitch QFN pad-to-exposed-pad copper gaps (0.200mm).
+            nc.SetClearance(int((float(cls["clearance"]) + 0.008) * scale))
         if isinstance(cls.get("via_diameter"), (int, float)) and cls["via_diameter"] > 0:
             nc.SetViaDiameter(int(float(cls["via_diameter"]) * scale))
         if isinstance(cls.get("via_drill"), (int, float)) and cls["via_drill"] > 0:

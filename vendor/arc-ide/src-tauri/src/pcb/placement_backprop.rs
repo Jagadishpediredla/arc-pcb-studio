@@ -68,7 +68,15 @@ pub fn backprop_2d_shelf_sizing(
     }
 
     let corner_span = if hole_count > 0 { (hole_dia + margin + 0.4).max(5.5) } else { margin + 0.8 };
-    let req_interior_area = interior_inflated / (top_density_target * 1.24).clamp(0.48, 0.76);
+    let total_pads: usize = model.footprints.iter().map(|f| f.pads.len()).sum();
+    let eff_shelf_density = if model.footprints.len() >= 75 || total_pads >= 240 {
+        (top_density_target * 0.96).clamp(0.36, 0.43)
+    } else if model.footprints.len() >= 45 || total_pads >= 140 {
+        (top_density_target * 1.08).clamp(0.42, 0.52)
+    } else {
+        (top_density_target * 1.24).clamp(0.48, 0.76)
+    };
+    let req_interior_area = interior_inflated / eff_shelf_density;
     let top_shelf_w = 2.0 * corner_span + rf_w + top_conn_w + 1.6;
     let bot_shelf_w = 2.0 * corner_span + bot_btn_w + 1.4;
     let base_w = top_shelf_w
@@ -526,19 +534,27 @@ pub(crate) fn run_two_pass_stage_backpropagation(
                 );
             }
         }
+        let total_pads: usize = model.footprints.iter().map(|f| f.pads.len()).sum();
+        let via_channel_gap = if model.footprints.len() >= 75 || total_pads >= 240 {
+            gap.max(0.72)
+        } else if model.footprints.len() >= 45 || total_pads >= 140 {
+            gap.max(0.58)
+        } else {
+            gap
+        };
         if t_bp.elapsed() < bp_budget {
             round_moves += crate::pcb::placement_space_opt::compact_inter_component_gaps(
-                model, states, bbox, margin, grid, gap, keepouts, density,
+                model, states, bbox, margin, grid, via_channel_gap, keepouts, density,
             );
         }
         if t_bp.elapsed() < bp_budget {
-            round_moves += backprop_interior_to_perimeter_anchors(model, states, bbox, margin, grid, gap, keepouts);
+            round_moves += backprop_interior_to_perimeter_anchors(model, states, bbox, margin, grid, via_channel_gap, keepouts);
         }
         if t_bp.elapsed() < bp_budget && round < 2 && density != crate::pcb::placement_profile::PlacementDensityMode::Relaxed {
-            round_moves += backprop_squeeze_2d_envelope(model, states, bbox, margin, grid, gap, keepouts);
+            round_moves += backprop_squeeze_2d_envelope(model, states, bbox, margin, grid, via_channel_gap, keepouts);
             if t_bp.elapsed() < bp_budget {
                 round_moves += crate::pcb::placement_pack_2d::compact_interior_rectangles_2d(
-                    model, states, bbox, margin, grid, gap, keepouts, density,
+                    model, states, bbox, margin, grid, via_channel_gap, keepouts, density,
                 );
             }
         }
@@ -557,13 +573,29 @@ pub fn compute_post_placement_backprop_board_size(
     gap: f64,
     density: crate::pcb::placement_profile::PlacementDensityMode,
 ) -> Option<(f64, f64)> {
-    let p = crate::pcb::placement_pocket_grid::propose_pocket_aware_board_shrink(model, margin, gap, density);
-    let l = crate::pcb::placement_space_opt::compute_tight_backprop_board_size(model, margin, gap, density);
-    let k = crate::pcb::placement_pack_2d::compute_tight_rectangle_packed_board_size(model, margin, gap, density);
-    [p, l, k]
+    let total_pads: usize = model.footprints.iter().map(|f| f.pads.len()).sum();
+    let eff_gap = if model.footprints.len() >= 75 || total_pads >= 240 {
+        gap.max(0.72)
+    } else if model.footprints.len() >= 45 || total_pads >= 140 {
+        gap.max(0.58)
+    } else {
+        gap
+    };
+    let p = crate::pcb::placement_pocket_grid::propose_pocket_aware_board_shrink(model, margin, eff_gap, density);
+    let l = crate::pcb::placement_space_opt::compute_tight_backprop_board_size(model, margin, eff_gap, density);
+    let k = crate::pcb::placement_pack_2d::compute_tight_rectangle_packed_board_size(model, margin, eff_gap, density);
+    let cand = [p, l, k]
         .into_iter()
         .flatten()
-        .min_by(|&(aw, ah), &(bw, bh)| (aw * ah).total_cmp(&(bw * bh)))
+        .min_by(|&(aw, ah), &(bw, bh)| (aw * ah).total_cmp(&(bw * bh)))?;
+    if model.footprints.len() >= 75 || total_pads >= 240 {
+        let bb = BoardGeometryEngine::audit_board_outline(model).bounding_box;
+        let min_w = (bb.width() * 0.93).ceil();
+        let min_h = (bb.height() * 0.93).ceil();
+        Some((cand.0.max(min_w), cand.1.max(min_h)))
+    } else {
+        Some(cand)
+    }
 }
 
 /// Expands a mid-project `delta_refs` set to include 1-hop elastically movable passive/auxiliary

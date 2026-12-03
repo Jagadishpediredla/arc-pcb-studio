@@ -344,10 +344,18 @@ pub(crate) fn compute_tight_rectangle_packed_board_size(
         return None;
     }
 
+    let total_pads: usize = model.footprints.iter().map(|f| f.pads.len()).sum();
+    let via_extra = if model.footprints.len() >= 75 || total_pads >= 240 {
+        4.5
+    } else if model.footprints.len() >= 45 || total_pads >= 140 {
+        2.0
+    } else {
+        0.0
+    };
     let (slack_w, slack_h) = match density {
-        PlacementDensityMode::Compact => (1.5, 1.5),
-        PlacementDensityMode::Balanced => (2.5, 2.5),
-        PlacementDensityMode::Relaxed => (5.0, 5.0),
+        PlacementDensityMode::Compact => (1.5 + via_extra, 1.5 + via_extra),
+        PlacementDensityMode::Balanced => (2.5 + via_extra, 2.5 + via_extra),
+        PlacementDensityMode::Relaxed => (5.0 + via_extra, 5.0 + via_extra),
     };
     let corner_keep = if hole_count > 0 { (hole_dia + margin + 0.5).max(5.5) } else { margin + 0.8 };
     let occ_w = (int_max_x - int_min_x).max(12.0);

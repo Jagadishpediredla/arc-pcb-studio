@@ -303,21 +303,62 @@ pub fn resolve_net_class_for_name<'a>(
         .unwrap_or(&profile.net_classes[0])
 }
 
-fn compute_net_pad_geometry(board: &PcbSemanticModel) -> HashMap<u32, (f64, f64)> {
-    let mut stats: HashMap<u32, (f64, f64)> = HashMap::new();
+fn pad_is_copper(pad: &crate::pcb::model::PadSemantic) -> bool {
+    pad.layers.is_empty() || pad.layers.iter().any(|l| l.ends_with(".Cu") || l == "*.Cu")
+}
+
+fn pad_half_extents(pad: &crate::pcb::model::PadSemantic) -> (f64, f64) {
+    let rad = pad.rotation.to_radians();
+    let (c, s) = (rad.cos().abs(), rad.sin().abs());
+    (0.5 * (pad.width * c + pad.height * s), 0.5 * (pad.width * s + pad.height * c))
+}
+
+fn pad_edge_gap_mm(a: &crate::pcb::model::PadSemantic, b: &crate::pcb::model::PadSemantic) -> f64 {
+    let (hwa, hha) = pad_half_extents(a);
+    let (hwb, hhb) = pad_half_extents(b);
+    let dx = ((a.rel_x - b.rel_x).abs() - (hwa + hwb)).max(0.0);
+    let dy = ((a.rel_y - b.rel_y).abs() - (hha + hhb)).max(0.0);
+    dx.hypot(dy)
+}
+
+/// Returns the tightest edge-to-edge copper gap between different-net pads across all footprints on the board.
+pub fn board_min_copper_pad_edge_gap_mm(board: &PcbSemanticModel) -> f64 {
+    let mut best = f64::INFINITY;
+    for fp in &board.footprints {
+        for (i, a) in fp.pads.iter().enumerate() {
+            if !pad_is_copper(a) { continue; }
+            for (j, b) in fp.pads.iter().enumerate().skip(i + 1) {
+                if !pad_is_copper(b) { continue; }
+                if a.net_id != 0 && a.net_id == b.net_id { continue; }
+                let g = pad_edge_gap_mm(a, b);
+                if g > 1e-4 && g < best {
+                    best = g;
+                }
+            }
+        }
+    }
+    best
+}
+
+fn compute_net_pad_geometry(board: &PcbSemanticModel) -> HashMap<u32, (f64, f64, f64)> {
+    let mut stats: HashMap<u32, (f64, f64, f64)> = HashMap::new();
     for fp in &board.footprints {
         for (i, pad) in fp.pads.iter().enumerate() {
-            if pad.net_id == 0 { continue; }
+            if pad.net_id == 0 || !pad_is_copper(pad) { continue; }
             let dim = pad.width.min(pad.height).max(0.05);
             let mut min_pitch = f64::INFINITY;
+            let mut min_edge_gap = f64::INFINITY;
             for (j, other) in fp.pads.iter().enumerate() {
-                if i == j || other.net_id == pad.net_id { continue; }
+                if i == j || other.net_id == pad.net_id || !pad_is_copper(other) { continue; }
                 let d = (pad.rel_x - other.rel_x).hypot(pad.rel_y - other.rel_y);
                 if d > 1e-4 && d < min_pitch { min_pitch = d; }
+                let g = pad_edge_gap_mm(pad, other);
+                if g > 1e-4 && g < min_edge_gap { min_edge_gap = g; }
             }
-            let e = stats.entry(pad.net_id).or_insert((f64::INFINITY, f64::INFINITY));
+            let e = stats.entry(pad.net_id).or_insert((f64::INFINITY, f64::INFINITY, f64::INFINITY));
             e.0 = e.0.min(dim);
             e.1 = e.1.min(min_pitch);
+            e.2 = e.2.min(min_edge_gap);
         }
     }
     stats
@@ -387,8 +428,19 @@ pub fn resolve_board_net_rules(
             }
         }
 
-        let (min_pad_dim, min_pitch) = pad_geom.get(&net_id).copied().unwrap_or((f64::INFINITY, f64::INFINITY));
-        let eff_clr = nc.clearance_mm.max(floors.min_clearance_mm);
+        let (min_pad_dim, min_pitch, min_edge_gap) = pad_geom
+            .get(&net_id)
+            .copied()
+            .unwrap_or((f64::INFINITY, f64::INFINITY, f64::INFINITY));
+        let base_clr = nc.clearance_mm.max(floors.min_clearance_mm);
+        // If a footprint's physical pad-to-pad or pad-to-thermal-pad edge gap is tighter than
+        // the netclass clearance (e.g. 0.5mm-pitch QFN-48 with 0.20mm pad-to-EP gap), adapt the
+        // effective clearance down to stay strictly manufacturable (>= 0.127mm) without locking out pins.
+        let eff_clr = if min_edge_gap.is_finite() && min_edge_gap < base_clr + 0.025 {
+            (min_edge_gap - 0.05).clamp(0.15, base_clr)
+        } else {
+            base_clr
+        };
         // Geometric max track width that can exit a pad of width `min_pad_dim` at center-to-center
         // `min_pitch` without violating `eff_clr` against the nearest neighboring different-net pad.
         let max_clearance_safe_w = if min_pitch.is_finite() && min_pad_dim.is_finite() {
@@ -399,8 +451,10 @@ pub fn resolve_board_net_rules(
         let min_safe_floor = floors.min_track_width_mm.max(0.20);
         let ultra_fine_pitch = is_power
             && target_w > min_safe_floor
-            && (max_clearance_safe_w < target_w + 0.05 || (min_pad_dim < 0.45 && min_pitch < 1.0));
-        let needs_neckdown = min_pad_dim < 0.45 && target_w > min_safe_floor;
+            && (max_clearance_safe_w < target_w + 0.05
+                || (min_pad_dim < 0.65 && min_pitch < 1.30)
+                || (min_edge_gap.is_finite() && min_edge_gap < 0.30));
+        let needs_neckdown = min_pad_dim < 0.55 && target_w > min_safe_floor;
         let neck_w = if ultra_fine_pitch {
             max_clearance_safe_w
                 .min(min_pad_dim.max(min_safe_floor))
@@ -411,7 +465,12 @@ pub fn resolve_board_net_rules(
             target_w
         };
 
-        let effective_class = if ultra_fine_pitch && !assignments.contains_key(&net.name) {
+        let explicit_non_power = assignments.get(&net.name).map_or(false, |c| {
+            !c.eq_ignore_ascii_case(CLASS_POWER_RAIL)
+                && !c.eq_ignore_ascii_case(CLASS_POWER_HIGH_CURRENT)
+                && !c.eq_ignore_ascii_case(CLASS_POWER_FINE_PITCH)
+        });
+        let effective_class = if ultra_fine_pitch && !explicit_non_power {
             CLASS_POWER_FINE_PITCH.to_string()
         } else {
             nc.name.clone()
@@ -423,9 +482,17 @@ pub fn resolve_board_net_rules(
             class_name: effective_class,
             track_width_mm: round3(target_w.max(floors.min_track_width_mm)),
             neckdown_width_mm: round3(neck_w),
-            clearance_mm: round3(nc.clearance_mm.max(floors.min_clearance_mm)),
-            via_diameter_mm: round3(nc.via_diameter_mm.max(floors.min_via_diameter_mm)),
-            via_drill_mm: round3(nc.via_drill_mm.max(floors.min_via_drill_mm)),
+            clearance_mm: round3(eff_clr),
+            via_diameter_mm: round3(if ultra_fine_pitch {
+                nc.via_diameter_mm.min(0.55).max(floors.min_via_diameter_mm)
+            } else {
+                nc.via_diameter_mm.max(floors.min_via_diameter_mm)
+            }),
+            via_drill_mm: round3(if ultra_fine_pitch {
+                nc.via_drill_mm.min(0.25).max(floors.min_via_drill_mm)
+            } else {
+                nc.via_drill_mm.max(floors.min_via_drill_mm)
+            }),
             diff_pair_width_mm: nc.diff_pair_width_mm,
             diff_pair_gap_mm: nc.diff_pair_gap_mm,
             diff_pair_max_skew_mm: nc.diff_pair_max_skew_mm,

@@ -19,7 +19,24 @@ pub fn is_physical_edge_port(fp: &FootprintSemantic) -> bool {
     let r = fp.reference.to_uppercase();
     let v = fp.value.to_uppercase();
     let lib = fp.library_link.to_uppercase();
-    if r.starts_with("TP") || r.starts_with('H') || r.starts_with("MH") || r.starts_with("FID") {
+    if r.starts_with("TP")
+        || r.starts_with('H')
+        || r.starts_with("MH")
+        || r.starts_with("FID")
+        || r.starts_with('D')
+        || r.starts_with('R')
+        || r.starts_with('C')
+        || r.starts_with('L')
+        || r.starts_with('Q')
+        || r.starts_with('F')
+        || r.starts_with('Y')
+        || r.starts_with('X')
+        || r.starts_with("BZ")
+        || lib.contains("DIODE")
+        || lib.contains("D_SMA")
+        || lib.contains("D_SMB")
+        || lib.contains("D_SMC")
+    {
         return false;
     }
     if fp.pads.len() <= 1 && !lib.contains("ANT") && !v.contains("ANT") {
@@ -41,7 +58,7 @@ pub fn is_physical_edge_port(fp: &FootprintSemantic) -> bool {
         || lib.contains("DISPLAY")
         || lib.contains("OLED")
         || lib.contains("LCD")
-        || lib.contains("SMA")
+        || (lib.contains("SMA") && !lib.contains("DIODE") && !lib.contains("D_SMA") && !v.contains("SMAJ") && !v.contains("SMBJ"))
         || lib.contains("UFL")
         || r.starts_with("USB");
 

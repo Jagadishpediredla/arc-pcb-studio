@@ -428,16 +428,13 @@ fn strip_net_ids_from_pcb_file(
     Ok(removed)
 }
 
-fn prune_board_file_to_blast_plan(
-    board_path: &Path,
+pub(crate) fn prune_ast_to_blast_plan(
+    ast: &mut crate::pcb::sexpr::SExprNode,
     blast: &super::dsn_patch::IncrementalCopperBlastPlan,
 ) -> Result<(), String> {
     if blast.pruned_segments_count == 0 && blast.pruned_vias_count == 0 {
         return Ok(());
     }
-    let raw = fs::read_to_string(board_path)
-        .map_err(|e| format!("Failed reading PCB for incremental copper prune: {e}"))?;
-    let mut ast = parse_sexpr(&raw).map_err(|e| e.to_string())?;
     let Some(items) = ast.children_mut() else {
         return Err("PCB root is not an S-expression list".into());
     };
@@ -514,6 +511,20 @@ fn prune_board_file_to_blast_plan(
         }
     });
 
+    Ok(())
+}
+
+fn prune_board_file_to_blast_plan(
+    board_path: &Path,
+    blast: &super::dsn_patch::IncrementalCopperBlastPlan,
+) -> Result<(), String> {
+    if blast.pruned_segments_count == 0 && blast.pruned_vias_count == 0 {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(board_path)
+        .map_err(|e| format!("Failed reading PCB for incremental copper prune: {e}"))?;
+    let mut ast = parse_sexpr(&raw).map_err(|e| e.to_string())?;
+    prune_ast_to_blast_plan(&mut ast, blast)?;
     let parent = board_path.parent().unwrap_or_else(|| Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     use std::io::Write;
@@ -867,11 +878,18 @@ pub fn run_in_memory_copper_polish(
     }
     timings.teardrops_ms = t_td.elapsed().as_millis() as u64;
 
+    let before_zero_len = board.segments.len();
+    board.segments.retain(|seg| seg.start.dist(seg.end) >= 1e-3);
+    if board.segments.len() != before_zero_len {
+        dirty = true;
+    }
+
     let t_write = Instant::now();
     if dirty {
         if let Some(items) = ast.children_mut() {
             items.retain(|n| n.tag_name() != Some("segment"));
             for seg in &board.segments {
+                if seg.start.dist(seg.end) < 1e-3 { continue; }
                 let seg_str = format!(
                     r#"(segment (start {:.4} {:.4}) (end {:.4} {:.4}) (width {:.4}) (layer "{}") (net {}) (uuid "{}"))"#,
                     seg.start.x, seg.start.y, seg.end.x, seg.end.y, seg.width, seg.layer, seg.net_id,
@@ -915,17 +933,12 @@ fn build_board_net_clearance_map(
     let rules = crate::pcb::netclass_rules::resolve_board_net_rules(board, &profile, pro_json.as_ref(), &empty_diff);
     let mut map = std::collections::HashMap::with_capacity(rules.len());
     for (&nid, rule) in &rules {
-        map.insert(nid, rule.clearance_mm.clamp(0.127, 0.50));
+        map.insert(nid, rule.clearance_mm.clamp(0.15, 0.50));
     }
     map
 }
 
 fn resolve_effective_clearance_mm(board_path: &Path, params: &Value) -> f64 {
-    let param_clr = params
-        .get("clearance_mm")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(0.20);
     let (profile, _pro_json) =
         crate::pcb::netclass_pro_sync::load_merged_profile_for_board(board_path, Some(params));
     let def_clr = profile
@@ -934,14 +947,14 @@ fn resolve_effective_clearance_mm(board_path: &Path, params: &Value) -> f64 {
         .find(|c| c.name.eq_ignore_ascii_case(crate::pcb::netclass_rules::CLASS_DEFAULT))
         .or_else(|| profile.net_classes.first())
         .map(|c| c.clearance_mm)
-        .unwrap_or(0.20);
-    let power_clr = profile
-        .net_classes
-        .iter()
-        .filter(|c| c.clearance_mm <= 0.30)
-        .map(|c| c.clearance_mm)
-        .fold(def_clr, f64::max);
-    param_clr.max(power_clr).max(0.20)
+        .unwrap_or(0.15)
+        .clamp(0.15, 0.30);
+    let param_clr = params
+        .get("clearance_mm")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(def_clr);
+    param_clr.max(def_clr).clamp(0.15, 0.30)
 }
 
 /// Single-net routing via the sole embedded in-process Rust FastRoute engine (`fast-router-rs`).
@@ -1598,6 +1611,9 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             if !has_wire_fault || audit_cur.pad_short_count > 0 {
                 break;
             }
+            if !is_incremental_run && audit_cur.short_count == 0 && audit_cur.unrouted_count > 32 {
+                break;
+            }
 
             let mut expanded_route_set: std::collections::BTreeSet<String> = if is_incremental_run {
                 route_nets
@@ -1899,6 +1915,56 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             }
         }
         heal_ms = heal_t0.elapsed().as_millis() as u64;
+    }
+
+    // Tier-2 Pure-Rust Adaptive Multi-Layer A* Airwire Rescue: if FastRoute + corridor heal
+    // still left ANY unrouted airwires with zero shorts, weave them across all copper layers
+    // with adaptive neck-down and Steiner-tree trunk tapping.
+    if candidate.is_file()
+        && rust_copper_audit
+            .as_ref()
+            .map(|a| a.short_count == 0 && a.pad_short_count == 0 && a.unrouted_count > 0)
+            .unwrap_or(false)
+    {
+        if let Ok(backup_bytes) = fs::read(&candidate) {
+            let prev_score = rust_copper_audit
+                .as_ref()
+                .map(|r| (r.short_count, r.pad_short_count, r.unrouted_count, r.clearance_error_count))
+                .unwrap_or((usize::MAX, usize::MAX, usize::MAX, usize::MAX));
+            let t_astar = Instant::now();
+            if let Ok(Some(resc)) = super::incremental_router::rescue_unrouted_airwires_on_board_file(
+                &candidate,
+                &source,
+                eff_clearance,
+            ) {
+                let next_audit = inspect_candidate_copper(&candidate);
+                let next_score = next_audit
+                    .as_ref()
+                    .map(|r| (r.short_count, r.pad_short_count, r.unrouted_count, r.clearance_error_count))
+                    .unwrap_or((usize::MAX, usize::MAX, usize::MAX, usize::MAX));
+                if next_score.0 == 0 && next_score.1 == 0 && next_score <= prev_score {
+                    rust_copper_audit = next_audit;
+                    recovery_retry_ran = true;
+                    super::pipeline_profiler::record_span(
+                        4,
+                        "router_astar_airwire_rescue",
+                        "rust_native",
+                        false,
+                        t_astar,
+                        Some(format!(
+                            "nets={} segs={} vias={} unr={}->{}",
+                            resc.routed_nets.len(),
+                            resc.routed_segments,
+                            resc.routed_vias,
+                            prev_score.2,
+                            next_score.2
+                        )),
+                    );
+                } else {
+                    let _ = fs::write(&candidate, &backup_bytes);
+                }
+            }
+        }
     }
 
     let mut rust_short_count = rust_copper_audit.as_ref().map(|a| a.short_count).unwrap_or(0);

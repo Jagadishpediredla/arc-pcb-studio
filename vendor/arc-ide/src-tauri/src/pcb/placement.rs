@@ -477,7 +477,12 @@ impl DeterministicPlacer {
             let mut seed_best_e = evaluate_energy_staged(
                 model, &cur, bbox, margin, gap, keepouts, proximity, block_map, &ctx, final_weights,
             );
+            let t_sa_seed = Instant::now();
+            let sa_seed_budget = std::time::Duration::from_millis(2200);
             for step in 0..steps {
+                if step >= 80 && step % 16 == 0 && t_sa_seed.elapsed() >= sa_seed_budget {
+                    break;
+                }
                 let in_stage1 = step < stage1_end;
                 let (active_bbox, active_w, frac, temp) = if in_stage1 {
                     let s1_frac = 1.0 - (step as f64 / stage1_end.max(1) as f64);

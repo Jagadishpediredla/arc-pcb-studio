@@ -163,7 +163,7 @@ pub(crate) fn optimize_decoupling_loops_with_groups(
     };
 
     let t_dec = std::time::Instant::now();
-    let dec_budget = std::time::Duration::from_millis(2500);
+    let dec_budget = std::time::Duration::from_millis(1200);
     for cap_si in cap_order {
         if t_dec.elapsed() >= dec_budget {
             break;

@@ -118,7 +118,7 @@ export const SchematicViewer: React.FC<SchematicViewerProps> = ({ fitSignal, isA
     const activeSvgPath = schematicSvgs[safeSheetIdx] || null;
     const activeSheetPath = resolveActiveSchPath(project, activeSvgPath, safeSheetIdx);
     const { paperMm, blocks } = useSchematicBlocks(activeSheetPath, lastRevision);
-    const [showGrid, setShowGrid] = useState(() => localStorage.getItem('arc-schematic-grid') === 'on');
+    const [showGrid, setShowGrid] = useState(() => localStorage.getItem('arc-schematic-grid') !== 'off');
     const [gridStepMm, setGridStepMm] = useState<number>(() => {
         const parsed = Number(localStorage.getItem('arc-schematic-grid-step'));
         return Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 10 ? parsed : KICAD_SCHEMATIC_GRID_MM;

@@ -241,8 +241,10 @@ export function applyLiveFootprintPosesTo3dScene(params: { moves: readonly Pcb3d
         const nextDzWorld = (nextCenterMm.cy - initCenterMm.cy) * boardToWorld.scaleZ;
         const stepDx = nextDxWorld - prevDxWorld;
         const stepDz = nextDzWorld - prevDzWorld;
-        const totalRotRad = ((move.rotation - pose.initRot) * Math.PI) / 180;
-        const stepRotRad = ((move.rotation - pose.curRot) * Math.PI) / 180;
+        const totalDeltaDeg = ((((move.rotation - pose.initRot) % 360) + 540) % 360) - 180;
+        const stepDeltaDeg = ((((move.rotation - pose.curRot) % 360) + 540) % 360) - 180;
+        const totalRotRad = (totalDeltaDeg * Math.PI) / 180;
+        const stepRotRad = (stepDeltaDeg * Math.PI) / 180;
         const flippedStep = isFlipped !== wasFlipped;
         if (dyn) {
             const targetX = dyn.center.x + nextDxWorld;

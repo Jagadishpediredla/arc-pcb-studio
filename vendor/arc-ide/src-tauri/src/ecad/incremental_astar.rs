@@ -101,7 +101,15 @@ impl<'a> ObstacleView<'a> {
             })
             .collect();
         let keepouts = board.zones.iter().filter(|z| z.is_keepout && z.outline_pts.len() >= 3).collect();
-        Self { bounds: board_bounds, pads, segs, vias, keepouts }
+        // Clamp search bounds to the intersection of board_bounds and the obstacle pre-filter window
+        // so A* can never step outside `window` into un-indexed foreign copper.
+        let search_bounds = BoundingBox2D {
+            min_x: board_bounds.min_x.max(window.min_x),
+            min_y: board_bounds.min_y.max(window.min_y),
+            max_x: board_bounds.max_x.min(window.max_x),
+            max_y: board_bounds.max_y.min(window.max_y),
+        };
+        Self { bounds: search_bounds, pads, segs, vias, keepouts }
     }
 
     fn point_in_bounds(&self, p: Point2D, margin: f64) -> bool {
@@ -203,6 +211,15 @@ const DIRS: [(i32, i32, f64); 8] = [
     (-1, 0, 1.0), (-1, -1, std::f64::consts::SQRT_2), (0, -1, 1.0), (1, -1, std::f64::consts::SQRT_2),
 ];
 
+#[derive(Clone, Copy)]
+pub(crate) struct AStarRouteConfig {
+    pub step_mm: f64,
+    pub allow_vias: bool,
+    pub max_expansions: usize,
+    pub allow_90_turns: bool,
+    pub via_cost_mm: f64,
+}
+
 pub(crate) fn route_astar_pair(
     start: Point2D,
     goal: Point2D,
@@ -212,10 +229,11 @@ pub(crate) fn route_astar_pair(
     width: f64,
     via_size: f64,
     clr: f64,
-    step_mm: f64,
-    allow_vias: bool,
+    cfg: AStarRouteConfig,
     obs: &ObstacleView<'_>,
 ) -> Option<(Vec<(Point2D, Point2D, String)>, Vec<Point2D>)> {
+    let step_mm = cfg.step_mm;
+    let allow_vias = cfg.allow_vias;
     let start_l_idx: Vec<usize> = start_layers.iter().filter_map(|l| board_layers.iter().position(|bl| bl == l)).collect();
     let goal_l_set: HashSet<usize> = goal_layers.iter().filter_map(|l| board_layers.iter().position(|bl| bl == l)).collect();
     if start_l_idx.is_empty() || goal_l_set.is_empty() { return None; }
@@ -223,39 +241,71 @@ pub(crate) fn route_astar_pair(
     for &li in &start_l_idx {
         if goal_l_set.contains(&li) {
             if let Some(pts) = try_direct_dogleg(start, goal, &board_layers[li], width, clr, obs) {
-                let segs = pts.windows(2).filter(|w| w[0].dist(w[1]) >= 0.002).map(|w| (w[0], w[1], board_layers[li].clone())).collect();
-                return Some((segs, Vec::new()));
+                let segs: Vec<_> = pts.windows(2).filter(|w| w[0].dist(w[1]) >= 0.002).map(|w| (w[0], w[1], board_layers[li].clone())).collect();
+                if !segs.is_empty() || start.dist(goal) < 0.002 {
+                    return Some((segs, Vec::new()));
+                }
             }
         }
     }
 
-    let gx0 = (start.x / step_mm).round() as i32;
-    let gy0 = (start.y / step_mm).round() as i32;
-    let goal_gx = (goal.x / step_mm).round() as i32;
-    let goal_gy = (goal.y / step_mm).round() as i32;
+    // Fast 1-via L-bridge attempt across any layer pair when direct same-layer path is blocked
+    if allow_vias && board_layers.len() > 1 {
+        let mid_cands = [
+            Point2D { x: goal.x, y: start.y },
+            Point2D { x: start.x, y: goal.y },
+            Point2D { x: (start.x + goal.x) * 0.5, y: (start.y + goal.y) * 0.5 },
+        ];
+        for vp in mid_cands {
+            if vp.dist(start) < 0.15 || vp.dist(goal) < 0.15 { continue; }
+            if !obs.via_clear(vp, via_size, clr) { continue; }
+            for &ls in &start_l_idx {
+                if let Some(pts1) = try_direct_dogleg(start, vp, &board_layers[ls], width, clr, obs) {
+                    for &lg in &goal_l_set {
+                        if lg == ls { continue; }
+                        if let Some(pts2) = try_direct_dogleg(vp, goal, &board_layers[lg], width, clr, obs) {
+                            let mut segs: Vec<(Point2D, Point2D, String)> = Vec::new();
+                            for w in pts1.windows(2) {
+                                if w[0].dist(w[1]) >= 0.002 { segs.push((w[0], w[1], board_layers[ls].clone())); }
+                            }
+                            for w in pts2.windows(2) {
+                                if w[0].dist(w[1]) >= 0.002 { segs.push((w[0], w[1], board_layers[lg].clone())); }
+                            }
+                            return Some((segs, vec![vp]));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    let mut nodes: Vec<AStarNode> = Vec::with_capacity(1024);
+    // Anchor grid at `start` (0, 0) so fine-pitch pad exits stay strictly axis-aligned (zero angular jog)
+    let goal_gx = ((goal.x - start.x) / step_mm).round() as i32;
+    let goal_gy = ((goal.y - start.y) / step_mm).round() as i32;
+
+    let mut nodes: Vec<AStarNode> = Vec::with_capacity(2048);
     let mut heap: BinaryHeap<AStarEntry> = BinaryHeap::new();
-    let mut best_g: HashMap<(i32, i32, usize, u8), f64> = HashMap::with_capacity(1024);
+    let mut best_g: HashMap<(i32, i32, usize, u8), f64> = HashMap::with_capacity(2048);
 
     for &li in &start_l_idx {
         let idx = nodes.len();
-        nodes.push(AStarNode { gx: gx0, gy: gy0, layer_idx: li, dir: 8, pos: start, parent: None });
-        best_g.insert((gx0, gy0, li, 8), 0.0);
+        nodes.push(AStarNode { gx: 0, gy: 0, layer_idx: li, dir: 8, pos: start, parent: None });
+        best_g.insert((0, 0, li, 8), 0.0);
         heap.push(AStarEntry { f_mm: start.dist(goal), g_mm: 0.0, idx });
     }
 
     let mut expansions = 0usize;
     let mut goal_tail: Option<(usize, Vec<Point2D>, String)> = None;
+    let heuristic_w = if cfg.max_expansions > 20_000 { 1.25 } else { 1.15 };
 
     while let Some(top) = heap.pop() {
         expansions += 1;
-        if expansions > 10_000 { break; }
+        if expansions > cfg.max_expansions { break; }
         let cur = nodes[top.idx].clone();
         if top.g_mm > *best_g.get(&(cur.gx, cur.gy, cur.layer_idx, cur.dir)).unwrap_or(&f64::INFINITY) + 1e-6 { continue; }
         let cur_layer = &board_layers[cur.layer_idx];
         if goal_l_set.contains(&cur.layer_idx) {
-            if cur.pos.dist(goal) <= step_mm * 2.5 {
+            if cur.pos.dist(goal) <= step_mm * 3.0 {
                 if let Some(pts) = try_direct_dogleg(cur.pos, goal, cur_layer, width, clr, obs) {
                     goal_tail = Some((top.idx, pts, cur_layer.clone()));
                     break;
@@ -270,35 +320,46 @@ pub(crate) fn route_astar_pair(
 
         for (d_idx, &(dx, dy, len_mul)) in DIRS.iter().enumerate() {
             let du = d_idx as u8;
+            let mut turn_pen = 0.0;
             if cur.dir != 8 {
-                let diff = (cur.dir as i8 - du as i8).abs();
-                if diff > 1 && diff < 7 { continue; }
+                let raw_diff = (cur.dir as i8 - du as i8).abs();
+                let diff = raw_diff.min(8 - raw_diff);
+                if diff == 4 { continue; } // never 180-deg reverse
+                if !cfg.allow_90_turns && diff > 1 { continue; }
+                if cfg.allow_90_turns && diff > 2 { continue; } // never acute <90-deg turns
+                if diff == 1 {
+                    turn_pen = 0.25 * step_mm;
+                } else if diff == 2 {
+                    turn_pen = 0.65 * step_mm;
+                }
             }
             let nx = cur.gx + dx;
             let ny = cur.gy + dy;
-            let npos = Point2D { x: nx as f64 * step_mm, y: ny as f64 * step_mm };
+            let npos = Point2D {
+                x: start.x + nx as f64 * step_mm,
+                y: start.y + ny as f64 * step_mm,
+            };
             if !obs.seg_clear(cur.pos, npos, cur_layer, width, clr) { continue; }
-            let bend_pen = if cur.dir != 8 && cur.dir != du { 0.28 * step_mm } else { 0.0 };
-            let ng = top.g_mm + len_mul * step_mm + bend_pen;
+            let ng = top.g_mm + len_mul * step_mm + turn_pen;
             let key = (nx, ny, cur.layer_idx, du);
             if ng + 1e-6 < *best_g.get(&key).unwrap_or(&f64::INFINITY) {
                 best_g.insert(key, ng);
                 let nidx = nodes.len();
                 nodes.push(AStarNode { gx: nx, gy: ny, layer_idx: cur.layer_idx, dir: du, pos: npos, parent: Some(top.idx) });
-                heap.push(AStarEntry { f_mm: ng + npos.dist(goal) * 1.15, g_mm: ng, idx: nidx });
+                heap.push(AStarEntry { f_mm: ng + npos.dist(goal) * heuristic_w, g_mm: ng, idx: nidx });
             }
         }
 
         if allow_vias && board_layers.len() > 1 && cur.parent.is_some() && obs.via_clear(cur.pos, via_size, clr) {
             for li in 0..board_layers.len() {
                 if li == cur.layer_idx { continue; }
-                let ng = top.g_mm + 2.8;
+                let ng = top.g_mm + cfg.via_cost_mm;
                 let key = (cur.gx, cur.gy, li, 8);
                 if ng + 1e-6 < *best_g.get(&key).unwrap_or(&f64::INFINITY) {
                     best_g.insert(key, ng);
                     let nidx = nodes.len();
                     nodes.push(AStarNode { gx: cur.gx, gy: cur.gy, layer_idx: li, dir: 8, pos: cur.pos, parent: Some(top.idx) });
-                    heap.push(AStarEntry { f_mm: ng + cur.pos.dist(goal) * 1.15, g_mm: ng, idx: nidx });
+                    heap.push(AStarEntry { f_mm: ng + cur.pos.dist(goal) * heuristic_w, g_mm: ng, idx: nidx });
                 }
             }
         }

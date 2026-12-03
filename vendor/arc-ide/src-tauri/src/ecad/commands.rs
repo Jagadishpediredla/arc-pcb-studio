@@ -233,26 +233,66 @@ pub async fn ecad_render_schematic(
     exclude_drawing_sheet: Option<bool>,
     force: Option<bool>,
 ) -> Result<EcadRenderResult, String> {
-    let job = create_job(&state.jobs, &app, "sch_svg", &root_sch_path, "");
-    let pr = project_root.clone();
-    let rsch = root_sch_path.clone();
-    let sh = sheets.clone();
-    let th = theme.clone();
+    let install_opt = resolve_active_install(&state).await.ok();
     let eds = exclude_drawing_sheet.unwrap_or(false);
     let frc = force.unwrap_or(false);
-    let result = tokio::task::spawn_blocking(move || {
-        super::native_standalone::svg_render::render_schematic_svg_native(
-            Path::new(&pr),
-            Path::new(&rsch),
-            &sh,
-            th.as_deref(),
+
+    if let Some(ref install) = install_opt {
+        if !frc {
+            let ver = install.version.clone();
+            let pr = project_root.clone();
+            let rsch = root_sch_path.clone();
+            let sh = sheets.clone();
+            let th = theme.clone();
+            if let Ok(Ok(Some(hit))) = tokio::task::spawn_blocking(move || {
+                try_cached_schematic_svg(&ver, Path::new(&pr), Path::new(&rsch), &sh, th.as_deref(), eds, true)
+            })
+            .await
+            {
+                return Ok(hit);
+            }
+        }
+    }
+
+    let job = create_job(&state.jobs, &app, "sch_svg", &root_sch_path, "");
+    let result = if let Some(install) = install_opt {
+        let _permit = state
+            .cli_semaphore
+            .acquire()
+            .await
+            .map_err(|e| e.to_string())?;
+        render_schematic_svg_with_options(
+            &install.kicad_cli_path,
+            &install.version,
+            Path::new(&project_root),
+            Path::new(&root_sch_path),
+            &sheets,
+            theme.as_deref(),
             eds,
             true,
             frc,
         )
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+        .await
+    } else {
+        let pr = project_root.clone();
+        let rsch = root_sch_path.clone();
+        let sh = sheets.clone();
+        let th = theme.clone();
+        tokio::task::spawn_blocking(move || {
+            super::native_standalone::svg_render::render_schematic_svg_native(
+                Path::new(&pr),
+                Path::new(&rsch),
+                &sh,
+                th.as_deref(),
+                eds,
+                true,
+                frc,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    };
+
     match &result {
         Ok(r) => { let _ = complete_job_ok(&state.jobs, &app, &job.job_id, r.artifact_paths.clone()); }
         Err(e) => { let _ = complete_job_err(&state.jobs, &app, &job.job_id, e.clone()); }
@@ -271,25 +311,64 @@ pub async fn ecad_render_pcb_2d(
     theme: Option<String>,
     force: Option<bool>,
 ) -> Result<EcadRenderResult, String> {
-    let job = create_job(&state.jobs, &app, "pcb_svg", &pcb_path, "");
-    let pr = project_root.clone();
-    let pp = pcb_path.clone();
-    let ly = layers.clone();
+    let install_opt = resolve_active_install(&state).await.ok();
     let mir = mirror.unwrap_or(false);
-    let th = theme.clone();
     let frc = force.unwrap_or(false);
-    let result = tokio::task::spawn_blocking(move || {
-        super::native_standalone::svg_render::render_pcb_2d_svg_native(
-            Path::new(&pr),
-            Path::new(&pp),
-            &ly,
+
+    if let Some(ref install) = install_opt {
+        if !frc {
+            let ver = install.version.clone();
+            let pr = project_root.clone();
+            let pp = pcb_path.clone();
+            let ly = layers.clone();
+            let th = theme.clone();
+            if let Ok(Ok(Some(hit))) = tokio::task::spawn_blocking(move || {
+                try_cached_pcb_2d_svg(&ver, Path::new(&pr), Path::new(&pp), &ly, mir, th.as_deref())
+            })
+            .await
+            {
+                return Ok(hit);
+            }
+        }
+    }
+
+    let job = create_job(&state.jobs, &app, "pcb_svg", &pcb_path, "");
+    let result = if let Some(install) = install_opt {
+        let _permit = state
+            .cli_semaphore
+            .acquire()
+            .await
+            .map_err(|e| e.to_string())?;
+        render_pcb_2d_svg_with_options(
+            &install.kicad_cli_path,
+            &install.version,
+            Path::new(&project_root),
+            Path::new(&pcb_path),
+            &layers,
             mir,
-            th.as_deref(),
+            theme.as_deref(),
             frc,
         )
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+        .await
+    } else {
+        let pr = project_root.clone();
+        let pp = pcb_path.clone();
+        let ly = layers.clone();
+        let th = theme.clone();
+        tokio::task::spawn_blocking(move || {
+            super::native_standalone::svg_render::render_pcb_2d_svg_native(
+                Path::new(&pr),
+                Path::new(&pp),
+                &ly,
+                mir,
+                th.as_deref(),
+                frc,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    };
+
     match &result {
         Ok(r) => { let _ = complete_job_ok(&state.jobs, &app, &job.job_id, r.artifact_paths.clone()); }
         Err(e) => { let _ = complete_job_err(&state.jobs, &app, &job.job_id, e.clone()); }
@@ -368,10 +447,22 @@ pub async fn ecad_render_pcb_3d(
 
 #[command]
 pub async fn ecad_get_components_and_nets(
-    _state: State<'_, EcadState>,
-    _project_root: String,
+    state: State<'_, EcadState>,
+    project_root: String,
     root_sch_path: String,
 ) -> Result<EcadNetlistData, String> {
+    if let Ok(install) = resolve_active_install(&state).await {
+        let _permit = state
+            .cli_semaphore
+            .acquire()
+            .await
+            .map_err(|e| e.to_string())?;
+        let cache_dir = super::cache::project_cache_dir(Path::new(&project_root))?;
+        let xml_path = cache_dir.join("netlist_latest.xml");
+        if let Ok(nl) = extract_netlist(&install.kicad_cli_path, Path::new(&root_sch_path), &xml_path).await {
+            return Ok(nl);
+        }
+    }
     tokio::task::spawn_blocking(move || {
         super::native_standalone::netlist_erc::extract_netlist_native(Path::new(&root_sch_path))
     })
