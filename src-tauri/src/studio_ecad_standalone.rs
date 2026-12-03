@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use serde::Deserialize;
+use tauri::Manager;
 use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 
 use crate::ecad::install::{
@@ -133,6 +134,99 @@ async fn render_pcb_3d_standalone(
     .map_err(InvokeError::from)
 }
 
+
+#[derive(Deserialize, Default)]
+struct LoadSampleProjectArgs {
+    #[serde(default, alias = "sampleName", alias = "sample_name")]
+    sample_name: Option<String>,
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst)
+        .map_err(|e| format!("Failed to create directory {}: {}", dst.display(), e))?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| format!("Failed to read directory {}: {}", src.display(), e))?;
+    for entry in entries.flatten() {
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else if src_path.is_file() {
+            std::fs::copy(&src_path, &dst_path).map_err(|e| {
+                format!(
+                    "Failed to copy {} to {}: {}",
+                    src_path.display(),
+                    dst_path.display(),
+                    e
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolves a bundled read-only sample project and copies it into a writable user folder
+/// (`~/.arc/pcb-studio-projects/<name>`) so installed apps under Program Files / /Applications
+/// never fail with read-only Access Denied errors and never require external `git` CLI.
+fn load_sample_project_standalone(
+    resource_dir: Option<PathBuf>,
+    sample_name: Option<String>,
+) -> Result<String, String> {
+    let raw_name = sample_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("industrial_plc_hub");
+    let safe_name: String = raw_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if safe_name.is_empty() {
+        return Err("Invalid sample project name".to_string());
+    }
+    let pro_file_name = format!("{}.kicad_pro", safe_name);
+
+    let writable_root = dirs::home_dir()
+        .map(|h| h.join(".arc").join("pcb-studio-projects").join(&safe_name))
+        .or_else(|| dirs::data_local_dir().map(|d| d.join("arc-circuit").join("projects").join(&safe_name)))
+        .ok_or_else(|| "Could not resolve writable user projects directory".to_string())?;
+    let writable_pro = writable_root.join(&pro_file_name);
+    if writable_pro.is_file() {
+        return Ok(writable_pro.to_string_lossy().to_string());
+    }
+
+    let mut source_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(res_dir) = resource_dir {
+        source_dirs.push(res_dir.join("_up_").join("examples").join(&safe_name));
+        source_dirs.push(res_dir.join("examples").join(&safe_name));
+        source_dirs.push(res_dir.join(&safe_name));
+    }
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            source_dirs.push(exe_dir.join("_up_").join("examples").join(&safe_name));
+            source_dirs.push(exe_dir.join("examples").join(&safe_name));
+            source_dirs.push(exe_dir.join("resources").join("examples").join(&safe_name));
+            source_dirs.push(exe_dir.join("resources").join(&safe_name));
+        }
+    }
+    source_dirs.push(PathBuf::from("examples").join(&safe_name));
+    source_dirs.push(PathBuf::from("../examples").join(&safe_name));
+
+    for src_dir in source_dirs {
+        if src_dir.join(&pro_file_name).is_file() {
+            copy_dir_recursive(&src_dir, &writable_root)?;
+            if writable_pro.is_file() {
+                return Ok(writable_pro.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    Err(format!(
+        "Bundled sample project '{}' not found in application resources.",
+        safe_name
+    ))
+}
+
 /// Intercepts KiCad-CLI-dependent ECAD commands at the Tauri IPC router boundary so
 /// ARC Circuit runs 100% standalone using pure Rust without colliding with `ecad::commands`
 /// `#[macro_export]` symbols in `arc-ide`.
@@ -169,6 +263,17 @@ pub fn try_handle_invoke(invoke: Invoke) -> Result<(), Invoke> {
                 .and_then(|args| reveal_path_in_os(&args.path))
             {
                 Ok(()) => invoke.resolver.resolve(()),
+                Err(err) => invoke.resolver.reject(err),
+            }
+            Ok(())
+        }
+        "ecad_load_sample_project" => {
+            let resource_dir = invoke.message.webview().app_handle().path().resource_dir().ok();
+            let sample_name = parse_json_args::<LoadSampleProjectArgs>(invoke.message.payload())
+                .map(|a| a.sample_name)
+                .unwrap_or(None);
+            match load_sample_project_standalone(resource_dir, sample_name) {
+                Ok(path) => invoke.resolver.resolve(path),
                 Err(err) => invoke.resolver.reject(err),
             }
             Ok(())
