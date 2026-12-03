@@ -1,3 +1,5 @@
+export type { SlashItemDef } from '@arc-ide-direct/components/Chat/input/SlashMenuPopup';
+
 import React, { useEffect } from 'react';
 
 interface DisabledSlashProps {
