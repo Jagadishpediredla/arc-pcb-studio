@@ -156,4 +156,201 @@ patchFile(
   'cdpTransport: isolate ARC Circuit CDP port 9425 & dev port 1425'
 );
 
+
+// 8. ecadBatchHelpers.ts & ecadTools.ts: Accept both nested step.params and flat step fields (e.g. width_mm/height_mm)
+patchFile(
+  'src/services/ecad/ecadBatchHelpers.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      'const stepParams = { ...(step?.params || {}) };',
+      'const { action: _stepAct, params: _nestedStepParams, ...flatStepParams } = (step || {}) as Record<string, any>;\n        const stepParams = { ...flatStepParams, ...(_nestedStepParams || {}) };'
+    );
+    return out;
+  },
+  'ecadBatchHelpers: merge flat step fields with nested params'
+);
+
+patchFile(
+  'src/services/tools/executor/handlers/ecadTools.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      "            const rawParams = args?.params || {};\n            if (args?.action === 'sync_from_schematic' && !rawParams.bypass_gate) {",
+      "            const { pcb_path: _pp, action: _act, params: _np, silent: _sl, steps: _st, stop_on_error: _soe, ...flatPcbArgs } = (args || {}) as Record<string, any>;\n            const rawParams = { ...flatPcbArgs, ...(args?.params || {}) };\n            if (args?.action === 'sync_from_schematic' && !rawParams.bypass_gate) {"
+    );
+    return out;
+  },
+  'ecadTools: merge flat ecad_edit_pcb args with nested params'
+);
+
+// 9. passGrouper.ts: Stable per-pass thought key + never re-expand finished pre-tool thoughts after tool completion
+patchFile(
+  'src/components/Chat/node/passGrouper.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      'key: nextKey(`thought-${pIdx}-${i}-${part.order ?? i}`),',
+      'key: nextKey(`thought-pass-${pIdx}`),'
+    );
+    out = out.replace(
+      "const hasRunningToolInPass = pass.tools.some((t) => t.status === 'running' || t.status === 'pending');",
+      'const hasAnyToolInPass = pass.tools.length > 0;'
+    );
+    out = out.replace(
+      'const isActiveThought = !hasVisibleText && !hasRunningToolInPass && thIdx === pass.thoughts.length - 1;',
+      'const isActiveThought = !hasVisibleText && !hasAnyToolInPass && thIdx === pass.thoughts.length - 1;'
+    );
+    return out;
+  },
+  'passGrouper: stable thought keys & prevent post-tool re-expand blink'
+);
+
+// 10. ThinkingProcess.tsx: Remove fade-in blink on mount + fix inner streaming scroll lock/cleanup
+patchFile(
+  'src/components/Chat/ThinkingProcess.tsx',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      'className="mb-1 w-full animate-in fade-in slide-in-from-top-1 duration-500 pl-0.5"',
+      'className="mb-1 w-full pl-0.5 [overflow-anchor:none]"'
+    );
+    out = out.replace(
+      `    // Throttled non-blocking auto-scroll to bottom while streaming
+    const lastScrollTimeRef = useRef<number>(0);
+    useEffect(() => {
+        if (!isStreaming || !isExpanded || !scrollContainerRef.current) return;
+
+        const now = performance.now();
+        if (now - lastScrollTimeRef.current < 100) return; // Throttle to max 10fps to prevent layout thrashing
+        lastScrollTimeRef.current = now;
+
+        const frameId = requestAnimationFrame(() => {
+            const el = scrollContainerRef.current;
+            if (!el) return;
+            // Only auto-scroll if user is already near bottom (within 80px)
+            const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            if (isNearBottom) {
+                el.scrollTop = el.scrollHeight;
+            }
+        });
+        return () => cancelAnimationFrame(frameId);
+    }, [text, isStreaming, isExpanded]);`,
+      `    // Stable non-flickering inner auto-scroll while streaming reasoning
+    const isInnerNearBottomRef = useRef<boolean>(true);
+    const innerScrollRafRef = useRef<number | null>(null);
+    useEffect(() => {
+        return () => {
+            if (innerScrollRafRef.current !== null) {
+                cancelAnimationFrame(innerScrollRafRef.current);
+                innerScrollRafRef.current = null;
+            }
+        };
+    }, []);
+    useEffect(() => {
+        if (!isStreaming || !isExpanded || !isInnerNearBottomRef.current) return;
+        if (innerScrollRafRef.current !== null) return;
+        innerScrollRafRef.current = requestAnimationFrame(() => {
+            innerScrollRafRef.current = null;
+            const el = scrollContainerRef.current;
+            if (!el || !isInnerNearBottomRef.current) return;
+            el.scrollTop = el.scrollHeight;
+        });
+    }, [text, isStreaming, isExpanded]);`
+    );
+    out = out.replace(
+      'className="custom-scrollbar max-h-[220px] overflow-y-auto font-display text-[11px] leading-relaxed text-slate-400/70 italic border-none pl-3 ml-0.5 bg-card/40 rounded-lg p-2"',
+      `onScroll={(e) => {
+                            const el = e.currentTarget;
+                            isInnerNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+                        }}
+                        className="custom-scrollbar max-h-[220px] overflow-y-auto overscroll-contain [overflow-anchor:none] font-display text-[11px] leading-relaxed text-slate-400/70 italic border-none pl-3 ml-0.5 bg-card/40 rounded-lg p-2"`
+    );
+    return out;
+  },
+  'ThinkingProcess: eliminate fade-in blink & stabilize inner auto-scroll'
+);
+
+// 11. ChatSidebar.tsx: Disable browser CSS scroll anchoring on chat scroll container
+patchFile(
+  'src/components/Chat/ChatSidebar.tsx',
+  (src) =>
+    src.replace(
+      "style={{ scrollBehavior: 'auto', overflowAnchor: isAnyEmptyState ? 'none' : 'auto' }}",
+      "style={{ scrollBehavior: 'auto', overflowAnchor: 'none' }}"
+    ),
+  'ChatSidebar: disable browser scroll-anchoring oscillation'
+);
+
+// 12. ChatMessageListViewport.tsx: Remove contentVisibility height-snap & disable sentinel scroll-anchoring
+patchFile(
+  'src/components/Chat/viewport/ChatMessageListViewport.tsx',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      `                                style={
+                                    !isEffectivelyLast && !msg.isStreaming
+                                        ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
+                                        : undefined
+                                }`,
+      '                                style={{ overflowAnchor: \x27none\x27 }}'
+    );
+    out = out.replace(
+      "style={{ overflowAnchor: 'auto' }}",
+      "style={{ overflowAnchor: 'none' }}"
+    );
+    return out;
+  },
+  'ChatMessageListViewport: remove contentVisibility height snaps'
+);
+
+// 13. useChatScrollManager.ts: Eliminate ResizeObserver chase oscillation & false userScrollingUp on height shrink
+patchFile(
+  'src/components/Chat/hooks/useChatScrollManager.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      '    const lastScrollTopRef = useRef<number>(0);',
+      '    const lastScrollTopRef = useRef<number>(0);\n    const lastScrollHeightRef = useRef<number>(0);'
+    );
+    out = out.replace(
+      '        if (!immediate && !isAtBottomRef.current) return;\n        container.scrollTop = container.scrollHeight;',
+      '        if (!immediate && !isAtBottomRef.current) return;\n        programmaticScrollUntilRef.current = performance.now() + 120;\n        container.scrollTop = container.scrollHeight;'
+    );
+    out = out.replace(
+      '        isAtBottomRef.current = true;\n        setIsAtBottom(true);\n        setIsScrolledUp(false);\n        container.scrollTop = container.scrollHeight;',
+      '        isAtBottomRef.current = true;\n        setIsAtBottom(true);\n        setIsScrolledUp(false);\n        programmaticScrollUntilRef.current = performance.now() + 200;\n        container.scrollTop = container.scrollHeight;'
+    );
+    out = out.replace(
+      `        const prevScrollTop = lastScrollTopRef.current;
+        lastScrollTopRef.current = scrollTop;
+
+        const isProgrammatic = performance.now() < programmaticScrollUntilRef.current;
+        const userScrollingUp = !isProgrammatic && scrollTop < prevScrollTop - 2;`,
+      `        const prevScrollTop = lastScrollTopRef.current;
+        const prevScrollHeight = lastScrollHeightRef.current;
+        lastScrollTopRef.current = scrollTop;
+        lastScrollHeightRef.current = scrollHeight;
+
+        const isProgrammatic = performance.now() < programmaticScrollUntilRef.current;
+        const contentShrank = prevScrollHeight > 0 && scrollHeight < prevScrollHeight - 1;
+        const userScrollingUp = !isProgrammatic && !contentShrank && scrollTop < prevScrollTop - 2;`
+    );
+    out = out.replace(
+      `            programmaticScrollUntilRef.current = performance.now() + 90;
+            // Instant snap on huge jumps (initial load / image pop); silky damped glide while streaming
+            if (delta > 360 || delta < 1.5) {
+                el.scrollTop = targetTop;
+            } else {
+                el.scrollTop += Math.max(1.5, delta * 0.32);
+                pendingRaf = requestAnimationFrame(updateScroll);
+            }`,
+      `            programmaticScrollUntilRef.current = performance.now() + 120;
+            el.scrollTop = targetTop;`
+    );
+    return out;
+  },
+  'useChatScrollManager: direct bottom pin & ignore scrollHeight shrink'
+);
+
 console.log('ARC Circuit studio patches complete.');

@@ -158,11 +158,7 @@ export const ChatMessageListViewport: React.FC<ChatMessageListViewportProps> = R
                             <div
                                 key={msg.id || `fallback-${idx}`}
                                 className={(msg.isError || (idx < total - 1 && history[idx + 1]?.isError)) ? 'mb-0' : 'mb-2'}
-                                style={
-                                    !isEffectivelyLast && !msg.isStreaming
-                                        ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
-                                        : undefined
-                                }
+                                style={{ overflowAnchor: 'none' }}
                             >
                                 <ChatNode
                                     sidebarId={sidebarId}
@@ -201,7 +197,7 @@ export const ChatMessageListViewport: React.FC<ChatMessageListViewportProps> = R
                 />
             )}
 
-            <div ref={messagesEndRef} className="h-4 w-full shrink-0" style={{ overflowAnchor: 'auto' }} />
+            <div ref={messagesEndRef} className="h-4 w-full shrink-0" style={{ overflowAnchor: 'none' }} />
         </>
     );
 });

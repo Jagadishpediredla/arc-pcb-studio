@@ -19,6 +19,7 @@ export function useChatScrollManager({
     const scrollAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
     const scrollHideTimerRef = useRef<NodeJS.Timeout | null>(null);
     const lastScrollTopRef = useRef<number>(0);
+    const lastScrollHeightRef = useRef<number>(0);
     const isAtBottomRef = useRef<boolean>(true);
     const hasScrolledInitiallyRef = useRef<boolean>(false);
     const programmaticScrollUntilRef = useRef<number>(0);
@@ -32,6 +33,7 @@ export function useChatScrollManager({
         if (!container) return;
         if (!historyRef.current || historyRef.current.length === 0) return;
         if (!immediate && !isAtBottomRef.current) return;
+        programmaticScrollUntilRef.current = performance.now() + 120;
         container.scrollTop = container.scrollHeight;
     }, [historyRef]);
 
@@ -41,6 +43,7 @@ export function useChatScrollManager({
         isAtBottomRef.current = true;
         setIsAtBottom(true);
         setIsScrolledUp(false);
+        programmaticScrollUntilRef.current = performance.now() + 200;
         container.scrollTop = container.scrollHeight;
         requestAnimationFrame(() => {
             if (chatContainerRef.current) {
@@ -72,10 +75,13 @@ export function useChatScrollManager({
         const { scrollTop, scrollHeight, clientHeight } = target;
         const distFromBottom = scrollHeight - clientHeight - scrollTop;
         const prevScrollTop = lastScrollTopRef.current;
+        const prevScrollHeight = lastScrollHeightRef.current;
         lastScrollTopRef.current = scrollTop;
+        lastScrollHeightRef.current = scrollHeight;
 
         const isProgrammatic = performance.now() < programmaticScrollUntilRef.current;
-        const userScrollingUp = !isProgrammatic && scrollTop < prevScrollTop - 2;
+        const contentShrank = prevScrollHeight > 0 && scrollHeight < prevScrollHeight - 1;
+        const userScrollingUp = !isProgrammatic && !contentShrank && scrollTop < prevScrollTop - 2;
         // Generous tolerance during damped smooth-chase streaming; yield instantly on upward user scroll
         const atBottom = userScrollingUp
             ? distFromBottom < 24
@@ -250,14 +256,8 @@ export function useChatScrollManager({
             const delta = targetTop - el.scrollTop;
             if (delta <= 0.5) return;
 
-            programmaticScrollUntilRef.current = performance.now() + 90;
-            // Instant snap on huge jumps (initial load / image pop); silky damped glide while streaming
-            if (delta > 360 || delta < 1.5) {
-                el.scrollTop = targetTop;
-            } else {
-                el.scrollTop += Math.max(1.5, delta * 0.32);
-                pendingRaf = requestAnimationFrame(updateScroll);
-            }
+            programmaticScrollUntilRef.current = performance.now() + 120;
+            el.scrollTop = targetTop;
         };
 
         const observer = new ResizeObserver(() => {

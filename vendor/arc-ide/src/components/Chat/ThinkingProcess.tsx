@@ -26,25 +26,26 @@ export const ThinkingProcess: React.FC<ThinkingProcessProps> = ({
     const [manualOverride, setManualOverride] = useState(false);
     const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-    // Throttled non-blocking auto-scroll to bottom while streaming
-    const lastScrollTimeRef = useRef<number>(0);
+    // Stable non-flickering inner auto-scroll while streaming reasoning
+    const isInnerNearBottomRef = useRef<boolean>(true);
+    const innerScrollRafRef = useRef<number | null>(null);
     useEffect(() => {
-        if (!isStreaming || !isExpanded || !scrollContainerRef.current) return;
-
-        const now = performance.now();
-        if (now - lastScrollTimeRef.current < 100) return; // Throttle to max 10fps to prevent layout thrashing
-        lastScrollTimeRef.current = now;
-
-        const frameId = requestAnimationFrame(() => {
-            const el = scrollContainerRef.current;
-            if (!el) return;
-            // Only auto-scroll if user is already near bottom (within 80px)
-            const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            if (isNearBottom) {
-                el.scrollTop = el.scrollHeight;
+        return () => {
+            if (innerScrollRafRef.current !== null) {
+                cancelAnimationFrame(innerScrollRafRef.current);
+                innerScrollRafRef.current = null;
             }
+        };
+    }, []);
+    useEffect(() => {
+        if (!isStreaming || !isExpanded || !isInnerNearBottomRef.current) return;
+        if (innerScrollRafRef.current !== null) return;
+        innerScrollRafRef.current = requestAnimationFrame(() => {
+            innerScrollRafRef.current = null;
+            const el = scrollContainerRef.current;
+            if (!el || !isInnerNearBottomRef.current) return;
+            el.scrollTop = el.scrollHeight;
         });
-        return () => cancelAnimationFrame(frameId);
     }, [text, isStreaming, isExpanded]);
 
     // Auto-expand whenever thinking starts or new tokens stream in
@@ -93,7 +94,7 @@ export const ThinkingProcess: React.FC<ThinkingProcessProps> = ({
     }
 
     return (
-        <div className="mb-1 w-full animate-in fade-in slide-in-from-top-1 duration-500 pl-0.5">
+        <div className="mb-1 w-full pl-0.5 [overflow-anchor:none]">
             {/* Minimal Toggle Label */}
             <div className="flex items-center gap-2 group/thinking select-none">
                 <button
@@ -127,7 +128,11 @@ export const ThinkingProcess: React.FC<ThinkingProcessProps> = ({
                 <div className="w-full py-0">
                     <div 
                         ref={scrollContainerRef}
-                        className="custom-scrollbar max-h-[220px] overflow-y-auto font-display text-[11px] leading-relaxed text-slate-400/70 italic border-none pl-3 ml-0.5 bg-card/40 rounded-lg p-2"
+                        onScroll={(e) => {
+                            const el = e.currentTarget;
+                            isInnerNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+                        }}
+                        className="custom-scrollbar max-h-[220px] overflow-y-auto overscroll-contain [overflow-anchor:none] font-display text-[11px] leading-relaxed text-slate-400/70 italic border-none pl-3 ml-0.5 bg-card/40 rounded-lg p-2"
                         style={{ border: 'none' }}
                     >
                         {isStreaming && !finished ? (

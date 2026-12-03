@@ -1189,7 +1189,8 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
                 }
                 return batchOut;
             }
-            const rawParams = args?.params || {};
+            const { pcb_path: _pp, action: _act, params: _np, silent: _sl, steps: _st, stop_on_error: _soe, ...flatPcbArgs } = (args || {}) as Record<string, any>;
+            const rawParams = { ...flatPcbArgs, ...(args?.params || {}) };
             if (args?.action === 'sync_from_schematic' && !rawParams.bypass_gate) {
                 let cachedErc: any = null;
                 if (typeof window !== 'undefined') {

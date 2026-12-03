@@ -208,15 +208,9 @@ fn build_edge_cuts_nodes(
 }
 
 pub fn set_board_size_native(pcb_path: &Path, params: &Value) -> Result<Value, String> {
-    let w = params
-        .get("width_mm")
-        .or_else(|| params.get("width"))
-        .and_then(Value::as_f64)
+    let w = params.get("width_mm").or_else(|| params.get("width")).and_then(Value::as_f64)
         .ok_or_else(|| "set_board_size requires numeric 'width_mm'".to_string())?;
-    let h = params
-        .get("height_mm")
-        .or_else(|| params.get("height"))
-        .and_then(Value::as_f64)
+    let h = params.get("height_mm").or_else(|| params.get("height")).and_then(Value::as_f64)
         .ok_or_else(|| "set_board_size requires numeric 'height_mm'".to_string())?;
     if w < 5.0 || h < 5.0 || w > 1000.0 || h > 1000.0 {
         return Err(format!("Board size {}x{} mm is out of range (5..1000 mm)", w, h));
@@ -326,16 +320,25 @@ pub fn execute_standalone_pcb_edit(
             let ops = params
                 .get("operations")
                 .or_else(|| params.get("ops"))
+                .or_else(|| params.get("steps"))
                 .and_then(Value::as_array)
-                .ok_or_else(|| "batch requires an 'operations' array".to_string())?;
+                .ok_or_else(|| "batch requires an 'operations' or 'steps' array".to_string())?;
             let mut results = Vec::with_capacity(ops.len());
             for op in ops {
                 let sub_action = op
                     .get("action")
                     .and_then(Value::as_str)
                     .ok_or_else(|| "Each batch operation requires 'action'".to_string())?;
-                let sub_params = op.get("params").cloned().unwrap_or_else(|| json!({}));
-                let res = execute_standalone_pcb_edit(pcb_path, sub_action, &sub_params)?;
+                let mut merged = serde_json::Map::new();
+                if let Some(obj) = op.as_object() {
+                    for (k, v) in obj {
+                        if k != "action" && k != "params" { merged.insert(k.clone(), v.clone()); }
+                    }
+                }
+                if let Some(nested) = op.get("params").and_then(Value::as_object) {
+                    for (k, v) in nested { merged.insert(k.clone(), v.clone()); }
+                }
+                let res = execute_standalone_pcb_edit(pcb_path, sub_action, &Value::Object(merged))?;
                 results.push(json!({ "action": sub_action, "result": res }));
             }
             Ok(json!({ "ok": true, "count": results.len(), "results": results }))
@@ -362,21 +365,14 @@ pub fn execute_standalone_pcb_edit(
         }
         "rotate_component" => {
             let (raw, board) = load_board(pcb_path)?;
-            let reference = params
-                .get("reference")
-                .or_else(|| params.get("ref"))
-                .and_then(Value::as_str)
+            let reference = params.get("reference").or_else(|| params.get("ref")).and_then(Value::as_str)
                 .ok_or_else(|| "rotate_component requires 'reference' (or 'ref')".to_string())?;
             let current = board
                 .footprints
                 .iter()
                 .find(|fp| fp.reference.eq_ignore_ascii_case(reference))
                 .ok_or_else(|| format!("Component '{}' not found on PCB", reference))?;
-            let angle = params
-                .get("angle")
-                .or_else(|| params.get("rotation"))
-                .and_then(Value::as_f64)
-                .unwrap_or(90.0);
+            let angle = params.get("angle").or_else(|| params.get("rotation")).and_then(Value::as_f64).unwrap_or(90.0);
             let relative = params.get("relative").and_then(Value::as_bool).unwrap_or(false);
             let new_rot = if relative {
                 normalize_deg(current.kicad_ccw_rotation_deg() + angle)
@@ -394,29 +390,12 @@ pub fn execute_standalone_pcb_edit(
         }
         "flip_component" | "flip_footprint" => {
             let (raw, board) = load_board(pcb_path)?;
-            let reference = params
-                .get("reference")
-                .or_else(|| params.get("ref"))
-                .and_then(Value::as_str)
+            let reference = params.get("reference").or_else(|| params.get("ref")).and_then(Value::as_str)
                 .ok_or_else(|| "flip_component requires 'reference' (or 'ref')".to_string())?;
-            let current = board
-                .footprints
-                .iter()
-                .find(|fp| fp.reference.eq_ignore_ascii_case(reference))
+            let current = board.footprints.iter().find(|fp| fp.reference.eq_ignore_ascii_case(reference))
                 .ok_or_else(|| format!("Component '{}' not found on PCB", reference))?;
-            let target_side = normalize_side(
-                params
-                    .get("side")
-                    .or_else(|| params.get("layer"))
-                    .and_then(Value::as_str),
-            )
-            .unwrap_or_else(|| {
-                if current.layer.eq_ignore_ascii_case("B.Cu") {
-                    "top".to_string()
-                } else {
-                    "bottom".to_string()
-                }
-            });
+            let target_side = normalize_side(params.get("side").or_else(|| params.get("layer")).and_then(Value::as_str))
+                .unwrap_or_else(|| if current.layer.eq_ignore_ascii_case("B.Cu") { "top".into() } else { "bottom".into() });
             let req = FootprintTransformRequest {
                 reference: current.reference.clone(),
                 x: current.x,
@@ -503,10 +482,7 @@ pub fn execute_standalone_pcb_edit(
             execute_production_pcb_action(pcb_path, "pour_empty_space_gnd_flood", &p)
         }
         "sync_pcb_json" => {
-            let json_path = params
-                .get("json_path")
-                .and_then(Value::as_str)
-                .map(PathBuf::from)
+            let json_path = params.get("json_path").and_then(Value::as_str).map(PathBuf::from)
                 .unwrap_or_else(|| pcb_json_path_for_pcb(pcb_path));
             let auto_place = params.get("auto_place").and_then(Value::as_bool).unwrap_or(false);
             let autoroute = params.get("autoroute").and_then(Value::as_bool).unwrap_or(false);

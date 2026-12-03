@@ -151,7 +151,7 @@ export function groupMessagePartsIntoPasses({
 
             if (part.type === 'thought') {
                 appendThought(pass.thoughts, {
-                    key: nextKey(`thought-${pIdx}-${i}-${part.order ?? i}`),
+                    key: nextKey(`thought-pass-${pIdx}`),
                     text: part.content || '',
                     duration: typeof part.duration === 'number' ? part.duration : 0,
                     isStreaming: !isDone && isLastPart,
@@ -290,7 +290,7 @@ export function groupMessagePartsIntoPasses({
     passes.forEach((pass, idx) => {
         pass.passNumber = idx + 1;
         const isLastPass = idx === passes.length - 1;
-        const hasRunningToolInPass = pass.tools.some((t) => t.status === 'running' || t.status === 'pending');
+        const hasAnyToolInPass = pass.tools.length > 0;
 
         if (!isLastPass || isDone) {
             pass.thoughts.forEach((th) => {
@@ -304,7 +304,7 @@ export function groupMessagePartsIntoPasses({
             // Latest active pass while streaming
             const hasVisibleText = pass.texts.length > 0;
             pass.thoughts.forEach((th, thIdx) => {
-                const isActiveThought = !hasVisibleText && !hasRunningToolInPass && thIdx === pass.thoughts.length - 1;
+                const isActiveThought = !hasVisibleText && !hasAnyToolInPass && thIdx === pass.thoughts.length - 1;
                 th.isStreaming = isActiveThought;
                 th.finished = !isActiveThought;
             });

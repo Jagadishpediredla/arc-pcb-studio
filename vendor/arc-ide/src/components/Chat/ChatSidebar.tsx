@@ -306,7 +306,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = React.memo(({
                     className={`absolute inset-0 flex flex-col overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] custom-scrollbar px-4 pt-4 text-text-primary chat-scroll-container vignette-chat ${
                         isHeroEmptyState ? 'pb-6' : isAnyEmptyState ? 'pb-24' : 'pb-28'
                     }`}
-                    style={{ scrollBehavior: 'auto', overflowAnchor: isAnyEmptyState ? 'none' : 'auto' }}
+                    style={{ scrollBehavior: 'auto', overflowAnchor: 'none' }}
                 >
                     <ChatMessageListViewport
                         sidebarId={sidebarId}
