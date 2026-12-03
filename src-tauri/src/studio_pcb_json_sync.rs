@@ -268,7 +268,7 @@ pub fn export_artifacts_native(args: &Value) -> Result<Value, String> {
             let res = render_pcb_3d_glb_native(&root, Path::new(pcb), true)?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
-        "gerber" | "gerbers" | "drill" | "fab" | "fab_package" => {
+        "gerber" | "gerbers" | "drill" | "fab" | "fab_package" | "bom_csv" | "pos_csv" => {
             let pcb = pcb_opt.ok_or("Missing 'pcb_path' for Gerber/fab export")?;
             let out_dir = args.get("output_dir").and_then(Value::as_str).map(PathBuf::from);
             let res = export_fabrication_package_native(

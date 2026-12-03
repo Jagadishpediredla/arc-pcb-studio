@@ -84,7 +84,7 @@ export const StudioCircuitPane: React.FC<StudioCircuitPaneProps> = React.memo(
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 w-full flex flex-col relative overflow-hidden">
+        <div data-tile-id="circuit" className="flex-1 min-h-0 w-full flex flex-col relative overflow-hidden">
           <EcadWorkspace isActive={true} />
         </div>
       </div>

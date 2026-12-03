@@ -111,8 +111,8 @@ fn build_transform_from_item(
         .find(|fp| fp.reference.eq_ignore_ascii_case(reference))
         .ok_or_else(|| format!("Component '{}' not found on PCB", reference))?;
 
-    let dx = item.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
-    let dy = item.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
+    let dx = item.get("dx").or_else(|| item.get("dx_mm")).and_then(Value::as_f64).unwrap_or(0.0);
+    let dy = item.get("dy").or_else(|| item.get("dy_mm")).and_then(Value::as_f64).unwrap_or(0.0);
     let x = item
         .get("x")
         .or_else(|| item.get("x_mm"))
@@ -340,7 +340,7 @@ pub fn execute_standalone_pcb_edit(
             }
             Ok(json!({ "ok": true, "count": results.len(), "results": results }))
         }
-        "move_component" => {
+        "move_component" | "move_rotate_footprint" | "nudge_footprint" => {
             let (raw, board) = load_board(pcb_path)?;
             let req = build_transform_from_item(&board, params)?;
             let keep_vias = params.get("keep_vias").and_then(Value::as_bool).unwrap_or(false);
@@ -392,7 +392,7 @@ pub fn execute_standalone_pcb_edit(
             };
             apply_transforms_and_save(pcb_path, &raw, &[req], false)
         }
-        "flip_component" => {
+        "flip_component" | "flip_footprint" => {
             let (raw, board) = load_board(pcb_path)?;
             let reference = params
                 .get("reference")
@@ -425,6 +425,72 @@ pub fn execute_standalone_pcb_edit(
                 side: Some(target_side),
             };
             apply_transforms_and_save(pcb_path, &raw, &[req], false)
+        }
+        "list_footprints" => {
+            let (_, board) = load_board(pcb_path)?;
+            let fps: Vec<Value> = board.footprints.iter().map(|fp| json!({
+                "ref": fp.reference,
+                "value": fp.value,
+                "footprint": fp.library_link,
+                "x": (fp.x * 1000.0).round() / 1000.0,
+                "y": (fp.y * 1000.0).round() / 1000.0,
+                "rot": fp.kicad_ccw_rotation_deg(),
+                "layer": fp.layer,
+                "pad_count": fp.pads.len(),
+            })).collect();
+            Ok(json!({ "ok": true, "count": fps.len(), "footprints": fps }))
+        }
+        "align_footprints" => {
+            let (raw, board) = load_board(pcb_path)?;
+            let refs: Vec<String> = params.get("refs").and_then(Value::as_array)
+                .ok_or("align_footprints requires 'refs' array")?
+                .iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            if refs.is_empty() { return Err("align_footprints requires at least 1 ref".into()); }
+            let axis = params.get("axis").and_then(Value::as_str).unwrap_or("x").to_ascii_lowercase();
+            let mut found = Vec::new();
+            for r in &refs {
+                if let Some(fp) = board.footprints.iter().find(|f| f.reference.eq_ignore_ascii_case(r)) {
+                    found.push(fp);
+                }
+            }
+            if found.is_empty() { return Err("No matching footprints found for align_footprints".into()); }
+            let anchor_x = params.get("x_mm").or_else(|| params.get("x")).and_then(Value::as_f64).unwrap_or(found[0].x);
+            let anchor_y = params.get("y_mm").or_else(|| params.get("y")).and_then(Value::as_f64).unwrap_or(found[0].y);
+            let spacing = params.get("spacing_mm").and_then(Value::as_f64);
+            let reqs: Vec<FootprintTransformRequest> = found.iter().enumerate().map(|(i, fp)| {
+                let (nx, ny) = if axis == "y" {
+                    (anchor_x, spacing.map(|s| anchor_y + s * (i as f64)).unwrap_or(fp.y))
+                } else {
+                    (spacing.map(|s| anchor_x + s * (i as f64)).unwrap_or(fp.x), anchor_y)
+                };
+                FootprintTransformRequest { reference: fp.reference.clone(), x: nx, y: ny, rotation: fp.kicad_ccw_rotation_deg(), side: None }
+            }).collect();
+            apply_transforms_and_save(pcb_path, &raw, &reqs, false)
+        }
+        "delete_traces" => {
+            let raw = fs::read_to_string(pcb_path).map_err(|e| e.to_string())?;
+            let mut ast = parse_sexpr(&raw).map_err(|e| e.to_string())?;
+            let net_filter = params.get("net_name").and_then(Value::as_str).map(|s| s.to_ascii_lowercase());
+            let include_vias = params.get("include_vias").and_then(Value::as_bool).unwrap_or(true);
+            let mut removed = 0usize;
+            if let Some(children) = ast.children_mut() {
+                let before = children.len();
+                children.retain(|node| {
+                    let tag = node.tag_name().unwrap_or("");
+                    let is_copper = tag == "segment" || tag == "arc" || (include_vias && tag == "via");
+                    if !is_copper { return true; }
+                    if let Some(ref nf) = net_filter {
+                        let s = node.serialize_pretty(0).to_ascii_lowercase();
+                        !s.contains(nf)
+                    } else {
+                        false
+                    }
+                });
+                removed = before.saturating_sub(children.len());
+            }
+            atomic_write_sexpr(pcb_path, &ast)?;
+            refresh_pcb_json_if_present(pcb_path);
+            Ok(json!({ "ok": true, "engine": "rust_sexpr_traces", "removed_count": removed }))
         }
         "set_board_size" => set_board_size_native(pcb_path, params),
         "set_copper_layers" => set_copper_layers_native(pcb_path, params),
