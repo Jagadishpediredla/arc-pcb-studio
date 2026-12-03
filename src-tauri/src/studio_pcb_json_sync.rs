@@ -1,10 +1,11 @@
+//! Pure-Rust standalone `pcb.json` (`arc-pcb-v1`) linter and sync engine for ARC Circuit.
+//! Mirrors `ecad::pcb_json::lint_and_sync_pcb_json` while guaranteeing zero fallback to
+//! KiCad Python `pcbnew` for `set_board_size`, footprint transforms, or copper pours.
+
 use crate::ecad::native_standalone::fab_export::export_fabrication_package_native;
 use crate::ecad::native_standalone::glb_render::render_pcb_3d_glb_native;
 use crate::ecad::native_standalone::netlist_erc::extract_netlist_native;
 use crate::ecad::native_standalone::svg_render::{render_pcb_2d_svg_native, render_schematic_svg_native};
-//! Pure-Rust standalone `pcb.json` (`arc-pcb-v1`) linter and sync engine for ARC Circuit.
-//! Mirrors `ecad::pcb_json::lint_and_sync_pcb_json` while guaranteeing zero fallback to
-//! KiCad Python `pcbnew` for `set_board_size`, footprint transforms, or copper pours.
 
 use crate::ecad::mcp_pcb::pcb_edit;
 use crate::ecad::mcp_pcb_production::execute_production_pcb_action;
