@@ -49,7 +49,9 @@ const RUST_COPY_ITEMS = [
   'src-tauri/src/app_migrations.rs',
   'src-tauri/crates/fr-dsn',
   'src-tauri/crates/fr-engine',
+  'src-tauri/crates/fr-geom',
   'src-tauri/crates/fr-io',
+  'src-tauri/crates/fr-jcompat',
   'src-tauri/crates/fr-settings',
 ];
 
