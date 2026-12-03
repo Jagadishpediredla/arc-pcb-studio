@@ -85,8 +85,12 @@ export default function App() {
       activeSheet: ecadProject.sheets[ecadSheetIndex] ?? ecadProject.root_sch_path ?? null,
       selectedRef: ecadSelectedRef,
       selectedNet: ecadSelectedNet,
-      ercViolations: ecadErcReport?.violations?.length ?? 0,
-      drcViolations: ecadDrcReport?.violations?.length ?? 0,
+      ercStatus: ecadErcReport
+        ? `${ecadErcReport.passed ? 'PASS' : 'FAIL'} (${ecadErcReport.error_count}E/${ecadErcReport.warning_count}W)`
+        : 'not_run',
+      drcStatus: ecadDrcReport
+        ? `${ecadDrcReport.passed ? 'PASS' : 'FAIL'} (${ecadDrcReport.error_count}E/${ecadDrcReport.warning_count}W)`
+        : 'not_run',
     };
   }, [
     ecadProject,
@@ -100,9 +104,15 @@ export default function App() {
 
   const picoUiState = useMemo(
     () => ({
-      activeView: 'circuit' as const,
-      activeFile: ecadProject?.root_sch_path || ecadProject?.pcb_path || null,
-      openTabs: ecadProject?.sheets || [],
+      activeView: 'circuit',
+      activeFile: ecadProject?.root_sch_path || ecadProject?.pcb_path || '',
+      selectedBoard: '',
+      selectedBoardFQBN: '',
+      runTarget: 'cloud' as const,
+      isTerminalOpen: false,
+      selectedWidgetId: null,
+      connectedPort: null,
+      baudRate: 115200,
       ecadContext,
     }),
     [ecadProject, ecadContext]
