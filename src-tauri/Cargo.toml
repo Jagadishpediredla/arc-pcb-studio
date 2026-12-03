@@ -60,6 +60,9 @@ fr-engine = { path = "../vendor/arc-ide/src-tauri/crates/fr-engine" }
 fr-io = { path = "../vendor/arc-ide/src-tauri/crates/fr-io" }
 fr-settings = { path = "../vendor/arc-ide/src-tauri/crates/fr-settings" }
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

@@ -135,6 +135,18 @@ async fn render_pcb_3d_standalone(
 }
 
 
+#[derive(Deserialize)]
+struct LintAndSyncPcbJsonArgs {
+    #[serde(alias = "json_path", rename = "jsonPath")]
+    json_path: String,
+    #[serde(default, alias = "auto_place", rename = "autoPlace")]
+    auto_place: Option<bool>,
+    #[serde(default)]
+    autoroute: Option<bool>,
+    #[serde(default, alias = "run_verify", rename = "runVerify")]
+    run_verify: Option<bool>,
+}
+
 #[derive(Deserialize, Default)]
 struct LoadSampleProjectArgs {
     #[serde(default, alias = "sampleName", alias = "sample_name")]
@@ -251,10 +263,10 @@ pub fn try_handle_invoke(invoke: Invoke) -> Result<(), Invoke> {
         }
         "ecad_prepare_kicad_mcp_env" => {
             invoke.resolver.resolve(KiCadMcpEnvSpec {
-                command: String::new(),
+                command: "builtin:arc-kicad-mcp".to_string(),
                 args: Vec::new(),
                 env: HashMap::new(),
-                mcp_json_updated: false,
+                mcp_json_updated: true,
             });
             Ok(())
         }
@@ -274,6 +286,31 @@ pub fn try_handle_invoke(invoke: Invoke) -> Result<(), Invoke> {
                 .unwrap_or(None);
             match load_sample_project_standalone(resource_dir, sample_name) {
                 Ok(path) => invoke.resolver.resolve(path),
+                Err(err) => invoke.resolver.reject(err),
+            }
+            Ok(())
+        }
+        "ecad_lint_and_sync_pcb_json" => {
+            match parse_json_args::<LintAndSyncPcbJsonArgs>(invoke.message.payload()) {
+                Ok(args) => {
+                    let jp = args.json_path;
+                    let ap = args.auto_place.unwrap_or(false);
+                    let ar = args.autoroute.unwrap_or(false);
+                    let rv = args.run_verify.unwrap_or(false);
+                    invoke.resolver.respond_async(async move {
+                        tokio::task::spawn_blocking(move || {
+                            let p = Path::new(&jp);
+                            let res = crate::studio_pcb_json_sync::sync_pcb_json_standalone(p, ap, ar, rv)?;
+                            if let Some(dir) = if p.is_dir() { Some(p) } else { p.parent() } {
+                                let _ = crate::ecad::vcs::record_domain_snapshot(dir, crate::ecad::vcs::EcadVcsDomain::Pcb, "Synced PCB & pcb.json");
+                            }
+                            Ok::<_, String>(res)
+                        })
+                        .await
+                        .map_err(|e| InvokeError::from(e.to_string()))?
+                        .map_err(InvokeError::from)
+                    });
+                }
                 Err(err) => invoke.resolver.reject(err),
             }
             Ok(())

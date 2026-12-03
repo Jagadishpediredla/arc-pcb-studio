@@ -6,6 +6,10 @@ pub mod cli_paths;
 pub mod studio_browser;
 mod studio_commands;
 pub mod studio_ecad_standalone;
+pub mod studio_kicad_mcp;
+pub mod studio_pcb_json_sync;
+pub mod studio_pcb_ops;
+pub mod studio_viewport_capture;
 pub use studio_commands::file_tools;
 
 #[path = "../../vendor/arc-ide/src-tauri/src/ecad/mod.rs"]
@@ -277,6 +281,14 @@ pub fn run() {
             studio_browser::embedded_browser_close_tab,
             studio_browser::fetch_cdp_targets,
             studio_browser::probe_pdf_headers,
+            studio_viewport_capture::capture_ide_viewport,
+            studio_kicad_mcp::mcp_start_server,
+            studio_kicad_mcp::mcp_stop_server,
+            studio_kicad_mcp::mcp_list_tools,
+            studio_kicad_mcp::mcp_refresh_tools,
+            studio_kicad_mcp::mcp_restart_server,
+            studio_kicad_mcp::mcp_get_server_health,
+            studio_kicad_mcp::mcp_call_tool,
             artifact_commands::artifact_create_session,
             artifact_commands::artifact_list_sessions,
             artifact_commands::artifact_list,
