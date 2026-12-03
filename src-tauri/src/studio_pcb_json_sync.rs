@@ -7,7 +7,10 @@ use crate::ecad::native_standalone::glb_render::render_pcb_3d_glb_native;
 use crate::ecad::native_standalone::netlist_erc::extract_netlist_native;
 use crate::ecad::native_standalone::svg_render::{render_pcb_2d_svg_native, render_schematic_svg_native};
 
+use crate::ecad::incremental_router::rescue_unrouted_airwires_on_board_file;
 use crate::ecad::mcp_pcb::pcb_edit;
+use crate::pcb::sexpr::parse_sexpr;
+use crate::pcb::validator_connectivity::IndependentConnectivityValidator;
 use crate::ecad::mcp_pcb_production::execute_production_pcb_action;
 use crate::ecad::pcb_json::schema::{PcbJsonDoc, PcbJsonSyncResult};
 use crate::ecad::pcb_json::{decompile_pcb_to_pcb_json_with_router, lint_pcb_json};
@@ -296,3 +299,64 @@ pub fn export_artifacts_native(args: &Value) -> Result<Value, String> {
     }
 }
 
+
+/// Pure-Rust standalone PCB autorouter for ARC Circuit (zero KiCad Python dependency).
+/// Tries upstream `pcb_edit("autoroute")` first when KiCad is present, and seamlessly falls
+/// back to ARC's in-process multi-layer adaptive A* router (`rescue_unrouted_airwires_on_board_file`)
+/// with independent connectivity verification.
+pub fn autoroute_standalone(pcb_path: &Path, params: &Value) -> Result<Value, String> {
+    if let Ok(v) = pcb_edit(pcb_path, "autoroute", params) {
+        return Ok(v);
+    }
+    let t0 = std::time::Instant::now();
+    let preserve = params.get("preserve_existing_routes").and_then(Value::as_bool).unwrap_or(false);
+    let clearance_mm = params.get("clearance_mm").and_then(Value::as_f64).unwrap_or(0.20).clamp(0.15, 0.50);
+
+    if !preserve {
+        let raw = fs::read_to_string(pcb_path)
+            .map_err(|e| format!("Failed reading '{}': {e}", pcb_path.display()))?;
+        let mut ast = parse_sexpr(&raw).map_err(|e| format!("Invalid .kicad_pcb S-expr: {e}"))?;
+        if let Some(children) = ast.children_mut() {
+            children.retain(|n| !matches!(n.tag_name().unwrap_or(""), "segment" | "arc" | "via"));
+        }
+        atomic_write_text(pcb_path, &ast.serialize_pretty(0))?;
+    }
+
+    let mut total_segs = 0usize;
+    let mut total_vias = 0usize;
+    let mut routed_nets: Vec<String> = Vec::new();
+    for pass in 0..2 {
+        let eff_clr = if pass == 0 { clearance_mm } else { (clearance_mm * 0.85).max(0.15) };
+        match rescue_unrouted_airwires_on_board_file(pcb_path, pcb_path, eff_clr)? {
+            Some(res) => {
+                total_segs += res.routed_segments;
+                total_vias += res.routed_vias;
+                for n in res.routed_nets {
+                    if !routed_nets.contains(&n) { routed_nets.push(n); }
+                }
+            }
+            None => break,
+        }
+    }
+
+    let (_, board) = load_board(pcb_path)?;
+    let conn = IndependentConnectivityValidator::validate(&board);
+    let unrouted = conn.unrouted_airwires.len();
+    let json_path = crate::ecad::pcb_json::schema::pcb_json_path_for_pcb(pcb_path);
+    if json_path.exists() {
+        let _ = decompile_pcb_to_pcb_json_with_router(pcb_path, Some("rust-standalone-astar"));
+    }
+
+    Ok(json!({
+        "ok": unrouted == 0,
+        "engine": "rust-standalone-astar",
+        "pcb_path": pcb_path.to_string_lossy(),
+        "routed_segments": total_segs,
+        "routed_vias": total_vias,
+        "routed_nets": routed_nets,
+        "unrouted_airwires": unrouted,
+        "total_segments_on_board": board.segments.len(),
+        "total_vias_on_board": board.vias.len(),
+        "elapsed_ms": t0.elapsed().as_millis() as u64,
+    }))
+}

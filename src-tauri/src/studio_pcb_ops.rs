@@ -15,7 +15,7 @@ use crate::pcb::sexpr::{parse_sexpr, SExprNode};
 use crate::pcb::transform_engine::{
     apply_atomic_footprint_transforms_to_pcb_text, FootprintTransformRequest,
 };
-use crate::studio_pcb_json_sync::sync_pcb_json_standalone;
+use crate::studio_pcb_json_sync::{autoroute_standalone, sync_pcb_json_standalone};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -471,6 +471,7 @@ pub fn execute_standalone_pcb_edit(
             refresh_pcb_json_if_present(pcb_path);
             Ok(json!({ "ok": true, "engine": "rust_sexpr_traces", "removed_count": removed }))
         }
+        "autoroute" | "auto_route" | "autoroute_board" => autoroute_standalone(pcb_path, params),
         "set_board_size" => set_board_size_native(pcb_path, params),
         "set_copper_layers" => set_copper_layers_native(pcb_path, params),
         "set_design_rules" => set_design_rules_native(pcb_path, params),
