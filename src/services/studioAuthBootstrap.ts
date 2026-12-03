@@ -92,6 +92,12 @@ export function bootstrapArcCircuitAuth(): void {
     localStorage.setItem('arc_stt_engine', 'cloud');
     localStorage.setItem('arc_tts_engine', 'cloud');
     localStorage.setItem('arc_ecad_kicad_tag_dismissed', '1');
+    if (!localStorage.getItem('arc_circuit_isolated_v1')) {
+      localStorage.removeItem('arc:active_chat_boot_cache_v1');
+      localStorage.removeItem('arc_active_sid_global::__pico__');
+      localStorage.removeItem('arc_active_chat_id_global::__pico__');
+      localStorage.setItem('arc_circuit_isolated_v1', '1');
+    }
   } catch {
     // Ignore storage unavailability
   }
