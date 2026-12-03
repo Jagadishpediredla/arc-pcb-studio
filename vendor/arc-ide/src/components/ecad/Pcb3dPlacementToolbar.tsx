@@ -404,13 +404,8 @@ export const Pcb3dPlacementToolbar: React.FC<Pcb3dPlacementToolbarProps> = ({
                                             <span className="font-mono font-semibold text-white whitespace-nowrap">
                                                 {selectedComponentInfo.reference}
                                             </span>
-                                            {selectedComponentInfo.footprint && (
-                                                <span className="text-[#CBD5E1] font-mono text-[10px] max-w-[130px] truncate">
-                                                    {selectedComponentInfo.footprint}
-                                                </span>
-                                            )}
                                             {selectedComponentInfo.value && (
-                                                <span className="text-[#94A3B8] max-w-[90px] truncate">
+                                                <span className="text-[#CBD5E1] max-w-[120px] truncate">
                                                     {selectedComponentInfo.value}
                                                 </span>
                                             )}

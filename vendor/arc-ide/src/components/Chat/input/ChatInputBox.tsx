@@ -242,7 +242,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                                 : isShoppee
                                 ? 'Search components, compare specs, build BOM...'
                                 : isPico
-                                ? 'Command Pico, / for actions...'
+                                ? 'Ask Pico...'
                                 : 'Command ARC, @ to mention, / for actions'}
                         </span>
                     </div>

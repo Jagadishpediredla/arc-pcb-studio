@@ -443,7 +443,7 @@ export function batchStaticPcbMeshes(
         globalBoardBox.union(worldBox);
 
         const meshName = obj.name || obj.parent?.name || '';
-        const isCompSilk = /_silk$/i.test(meshName);
+        const isCompSilk = /_silk(screen)?$/i.test(meshName.replace(/_\d+$/, ''));
         const refName = findComponentRefName(obj, root, knownRefsUpper);
         if (refName && !isCompSilk) {
             const existing = componentBoxes.get(refName);
@@ -633,7 +633,7 @@ export function batchStaticPcbMeshes(
 
     // Populate per-component transformed geometry lists and determine Top/Bottom side for every component
     for (const entry of allEntries) {
-        if (!entry.refName || /_silk$/i.test(entry.meshName)) continue;
+        if (!entry.refName || /_silk(screen)?$/i.test(entry.meshName.replace(/_\d+$/, ''))) continue;
         const refKey = entry.refName.toUpperCase();
         const compGeo = cloneAndTransformGeometryFast(entry.geo, entry.matrixWorld, false, false);
         let list = componentGeoLists.get(refKey);
@@ -689,7 +689,11 @@ export function batchStaticPcbMeshes(
     const boardSpanX = Math.max(substrateBox.max.x - substrateBox.min.x, 1e-4);
     const boardSpanZ = Math.max(substrateBox.max.z - substrateBox.min.z, 1e-4);
 
+    const isSilkscreenMeshName = (meshName: string): boolean =>
+        /_silk(screen)?$/i.test((meshName || '').replace(/_\d+$/, ''));
+
     const classifyEntryRole = (entry: MeshEntry): 'part' | 'substrate' | 'copper' => {
+        if (isSilkscreenMeshName(entry.meshName)) return 'substrate';
         if (entry.refName) return 'part';
         const spanX = entry.worldBox.max.x - entry.worldBox.min.x;
         const spanZ = entry.worldBox.max.z - entry.worldBox.min.z;
@@ -753,7 +757,7 @@ export function batchStaticPcbMeshes(
     let batchedDrawCalls = 0;
     const dynamicRefs = options?.dynamicRefs;
     const dynamicPartGroups = new Map<string, { group: THREE.Group; center: THREE.Vector3; side: "top" | "bottom" }>();
-    const dynamicPartBuckets = new Map<string, Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[] }>>();
+    const dynamicPartBuckets = new Map<string, Map<string, { mat: THREE.Material; isSilk: boolean; geos: THREE.BufferGeometry[] }>>();
 
     const addDynamicEntry = (entry: MeshEntry, mat: THREE.Material) => {
         const refKey = entry.refName?.toUpperCase();
@@ -773,7 +777,8 @@ export function batchStaticPcbMeshes(
         const keepUvs = hasMaterialTextures(mat);
         const keepColors = Boolean(mat.vertexColors);
         const transformed = cloneAndTransformGeometryFast(entry.geo, entry.matrixWorld, keepUvs, keepColors);
-        if (/_silk$/i.test(entry.meshName)) {
+        const isSilk = isSilkscreenMeshName(entry.meshName);
+        if (isSilk) {
             applyPcbSurfaceStackupRelief(
                 transformed,
                 dyn.side === "bottom" ? "bottom-silk" : "top-silk",
@@ -786,7 +791,7 @@ export function batchStaticPcbMeshes(
         const hasUv = Boolean(transformed.getAttribute("uv"));
         const hasCol = Boolean(transformed.getAttribute("color"));
         const indexedKey = transformed.index ? "I" : "N";
-        const bKey = `${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}|${indexedKey}`;
+        const bKey = `silk:${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}|${indexedKey}`;
         let refBuckets = dynamicPartBuckets.get(refKey);
         if (!refBuckets) {
             refBuckets = new Map();
@@ -794,7 +799,7 @@ export function batchStaticPcbMeshes(
         }
         let matBucket = refBuckets.get(bKey);
         if (!matBucket) {
-            matBucket = { mat, geos: [] };
+            matBucket = { mat, isSilk, geos: [] };
             refBuckets.set(bKey, matBucket);
         }
         matBucket.geos.push(transformed);
@@ -906,7 +911,7 @@ export function batchStaticPcbMeshes(
     for (const [refKey, refBuckets] of dynamicPartBuckets) {
         const dyn = dynamicPartGroups.get(refKey);
         if (!dyn) continue;
-        for (const { mat, geos } of refBuckets.values()) {
+        for (const { mat, isSilk, geos } of refBuckets.values()) {
             if (geos.length === 0) continue;
             let finalGeo: THREE.BufferGeometry | null = null;
             if (geos.length === 1) {
@@ -926,7 +931,14 @@ export function batchStaticPcbMeshes(
                 const mesh = new THREE.Mesh(finalGeo, mat);
                 mesh.matrixAutoUpdate = false;
                 mesh.updateMatrix();
-                stampMeshRoleAndBaseMaterial(mesh, "part");
+                if (isSilk) {
+                    stampMeshRoleAndBaseMaterial(mesh, "substrate", "silkscreen", false);
+                    mesh.userData.refName = refKey;
+                    mesh.userData.isPartSilk = true;
+                } else {
+                    stampMeshRoleAndBaseMaterial(mesh, "part");
+                    mesh.userData.refName = refKey;
+                }
                 dyn.group.add(mesh);
                 batchedDrawCalls++;
             }

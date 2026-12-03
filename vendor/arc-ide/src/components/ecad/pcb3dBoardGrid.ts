@@ -41,7 +41,9 @@ export function computeCadGridTiers(gridStepMm: number): {
 
 const VERTEX_SHADER = /* glsl */ `
 varying vec3 vWorldPos;
+varying vec2 vBoardUv;
 void main() {
+    vBoardUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     gl_Position = projectionMatrix * viewMatrix * wp;
@@ -56,6 +58,7 @@ uniform float uMajorStepMm;
 uniform float uMacroStepMm;
 uniform float uOpacityScale;
 varying vec3 vWorldPos;
+varying vec2 vBoardUv;
 
 float gridLineAlpha(vec2 coordMm, float stepMm, float lineWidthPx, float minCellPx, float fullCellPx) {
     vec2 scaled = coordMm / max(stepMm, 1e-4);
@@ -86,6 +89,7 @@ float gridDotAlpha(vec2 coordMm, float stepMm, float minCellPx, float fullCellPx
 }
 
 void main() {
+    if (vBoardUv.x < 0.002 || vBoardUv.x > 0.998 || vBoardUv.y < 0.002 || vBoardUv.y > 0.998) discard;
     vec2 safeScale = vec2(
         abs(uBoardScale.x) > 1e-7 ? uBoardScale.x : 0.001,
         abs(uBoardScale.y) > 1e-7 ? uBoardScale.y : 0.001
@@ -166,7 +170,7 @@ export function createPcb3dBoardGridOverlay(
         side: THREE.DoubleSide,
     });
 
-    const geo = new THREE.PlaneGeometry(width, depth);
+    const geo = new THREE.PlaneGeometry(Math.max(width * 0.996, 1e-4), Math.max(depth * 0.996, 1e-4));
     geo.rotateX(-Math.PI / 2);
 
     const topMesh = new THREE.Mesh(geo, material);
@@ -181,7 +185,7 @@ export function createPcb3dBoardGridOverlay(
     bottomMesh.renderOrder = 25;
     bottomMesh.raycast = () => {};
 
-    // Crisp 3D Board North / Head indicator along North (-Y KiCad / min.z) perimeter edge
+    // Crisp 3D Board TOP edge indicator along board top (-Y KiCad / min.z) perimeter edge
     const markerSize = Math.max(width, depth) * 0.09;
     const clampedMarker = Math.min(Math.max(markerSize, 0.008), 0.022);
     let northGeo: THREE.PlaneGeometry | null = null;
@@ -190,30 +194,30 @@ export function createPcb3dBoardGridOverlay(
     const northEdgeZ = sz >= 0 ? substrateBox.min.z - clampedMarker * 0.72 : substrateBox.max.z + clampedMarker * 0.72;
     if (typeof document !== 'undefined') {
         const cvs = document.createElement('canvas');
-        cvs.width = 128;
+        cvs.width = 192;
         cvs.height = 128;
         const ctx = cvs.getContext('2d');
         if (ctx) {
-            ctx.clearRect(0, 0, 128, 128);
+            ctx.clearRect(0, 0, 192, 128);
             ctx.fillStyle = '#38BDF8';
             ctx.beginPath();
-            ctx.moveTo(64, 14);
-            ctx.lineTo(92, 58);
-            ctx.lineTo(74, 58);
-            ctx.lineTo(74, 70);
-            ctx.lineTo(54, 70);
-            ctx.lineTo(54, 58);
-            ctx.lineTo(36, 58);
+            ctx.moveTo(96, 14);
+            ctx.lineTo(124, 58);
+            ctx.lineTo(106, 58);
+            ctx.lineTo(106, 70);
+            ctx.lineTo(86, 70);
+            ctx.lineTo(86, 58);
+            ctx.lineTo(68, 58);
             ctx.closePath();
             ctx.fill();
-            ctx.font = '700 42px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.font = '700 38px ui-monospace, SFMono-Regular, Menlo, monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#E2E8F0';
-            ctx.fillText('N', 64, 102);
+            ctx.fillText('TOP', 96, 102);
             northTex = new THREE.CanvasTexture(cvs);
             northTex.colorSpace = THREE.SRGBColorSpace;
-            northGeo = new THREE.PlaneGeometry(clampedMarker, clampedMarker);
+            northGeo = new THREE.PlaneGeometry(clampedMarker * 1.5, clampedMarker);
             northGeo.rotateX(-Math.PI / 2);
             if (sz < 0) northGeo.rotateY(Math.PI);
             northMat = new THREE.MeshBasicMaterial({

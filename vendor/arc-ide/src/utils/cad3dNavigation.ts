@@ -25,6 +25,7 @@ export interface AttachCad3dNavParams {
   getNavMode?: () => Cad3dNavMode;
   canOrbit?: () => boolean;
   onUserNavigate?: (kind: 'zoom' | 'orbit' | 'pan' | 'move') => void;
+  onRotateBlocked?: (reason: 'locked_side' | 'pan_mode') => void;
   clearTransition?: () => void;
   requestRender: (interactive?: boolean) => void;
   onSyncCamera?: (camera: THREE.Camera) => void;
@@ -39,7 +40,7 @@ export interface AttachCad3dNavParams {
  * - Keyboard (when canvas focused): W/S/Up/Down (Z), A/D/Left/Right (X), E/Q/PgUp/PgDn (Y), Shift+Arrows (Orbit)
  */
 export function attachCad3dNavigation(params: AttachCad3dNavParams): () => void {
-  const { dom, getCamera, controls, isLocked, getNavMode, canOrbit, onUserNavigate, clearTransition, requestRender, onSyncCamera } = params;
+  const { dom, getCamera, controls, isLocked, getNavMode, canOrbit, onUserNavigate, onRotateBlocked, clearTransition, requestRender, onSyncCamera } = params;
   configureStandard3dOrbitControls(controls, getNavMode?.() ?? 'rotate');
 
   dom.style.touchAction = 'none';
@@ -48,6 +49,11 @@ export function attachCad3dNavigation(params: AttachCad3dNavParams): () => void 
 
   const classifierState = createWheelClassifierState();
   let lastGestureScale = 1;
+  let trackpadAssistWindowStart = 0;
+  let trackpadAssistTravel = 0;
+  let trackpadAssistLastDx = 0;
+  let trackpadAssistLastDy = 0;
+  let trackpadAssistReversals = 0;
 
   const notifyAndRender = (kind: 'zoom' | 'orbit' | 'pan' | 'move', cam: THREE.Camera) => {
     controls.update();
@@ -157,6 +163,31 @@ export function attachCad3dNavigation(params: AttachCad3dNavParams): () => void 
     if (shouldPan) {
       panCadCameraByScreenDelta(cam, controls.target, -e.deltaX, -e.deltaY, Math.max(rect.height, 240));
       notifyAndRender('pan', cam);
+      if (onRotateBlocked && (!orbitAllowed || (activeNavMode === 'pan' && !e.shiftKey))) {
+        if (nowMs - trackpadAssistWindowStart > 900) {
+          trackpadAssistWindowStart = nowMs;
+          trackpadAssistTravel = 0;
+          trackpadAssistLastDx = 0;
+          trackpadAssistLastDy = 0;
+          trackpadAssistReversals = 0;
+        }
+        const dx = e.deltaX || 0;
+        const dy = e.deltaY || 0;
+        trackpadAssistTravel += Math.hypot(dx, dy);
+        if (
+          (Math.abs(dx) > 4 && trackpadAssistLastDx !== 0 && Math.sign(dx) !== Math.sign(trackpadAssistLastDx)) ||
+          (Math.abs(dy) > 4 && trackpadAssistLastDy !== 0 && Math.sign(dy) !== Math.sign(trackpadAssistLastDy))
+        ) {
+          trackpadAssistReversals += 1;
+        }
+        if (Math.abs(dx) > 4) trackpadAssistLastDx = dx;
+        if (Math.abs(dy) > 4) trackpadAssistLastDy = dy;
+        if (trackpadAssistReversals >= 1 || trackpadAssistTravel >= 65) {
+          onRotateBlocked(!orbitAllowed ? 'locked_side' : 'pan_mode');
+          trackpadAssistTravel = 0;
+          trackpadAssistReversals = 0;
+        }
+      }
       return;
     }
 
@@ -239,7 +270,12 @@ export function attachCad3dNavigation(params: AttachCad3dNavParams): () => void 
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (isLocked?.()) return;
-    if (e.shiftKey && canOrbit && !canOrbit()) return;
+    if (e.shiftKey && canOrbit && !canOrbit()) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        onRotateBlocked?.('locked_side');
+      }
+      return;
+    }
     const cam = getCamera();
     const rect = dom.getBoundingClientRect();
     if (

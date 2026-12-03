@@ -108,35 +108,50 @@ export function applyCadCursorAnchoredZoom(params: {
   if (curDist <= 1e-6) return false;
   const minD = Math.max(minDistance, 1e-5);
   const maxD = Math.max(maxDistance, minD * 2);
+  // Keep a healthy close-range pivot threshold (~8-10mm on a typical PCB) so zooming in
+  // seamlessly transitions into free-way fly-through dolly instead of exponentially stalling
+  // against the orbit target plane.
+  const flyThreshold = Math.min(maxD * 0.06, Math.max(minD * 55, 0.0085));
+  const hasCursor =
+    typeof anchorX === 'number' &&
+    typeof anchorY === 'number' &&
+    Boolean(viewportW && viewportH && viewportW > 0 && viewportH > 0);
 
-  if (distanceScale < 1 && curDist <= minD * 1.05) {
-    // Fly-through dolly: past minDistance, move both camera and target forward along the cursor ray
-    // (or view direction) so users can glide cleanly through components and board planes.
-    if (typeof anchorX === 'number' && typeof anchorY === 'number' && viewportW && viewportH && viewportW > 0 && viewportH > 0) {
-      const ndcX = (anchorX / viewportW) * 2 - 1;
-      const ndcY = -(anchorY / viewportH) * 2 + 1;
-      _rayPoint.set(ndcX, ndcY, 0.5).unproject(camera);
-      _rayDir.copy(_rayPoint).sub(camera.position).normalize();
-    } else {
-      _rayDir.copy(target).sub(camera.position).normalize();
-    }
-    const stepScale = Math.min(0.65, Math.max(0.05, 1 - distanceScale));
-    const flyStep = Math.max(curDist, minD * 2, 0.0008) * stepScale;
+  if (hasCursor) {
+    const ndcX = (anchorX! / viewportW!) * 2 - 1;
+    const ndcY = -(anchorY! / viewportH!) * 2 + 1;
+    _rayPoint.set(ndcX, ndcY, 0.5).unproject(camera);
+    _rayDir.copy(_rayPoint).sub(camera.position).normalize();
+  } else {
+    _rayDir.copy(target).sub(camera.position).normalize();
+  }
+
+  if (distanceScale < 1 && curDist * distanceScale <= flyThreshold) {
+    // Free-way fly-through dolly: glide both camera and target cleanly along the cursor ray
+    // right up to pads and straight through the board without slowing down or hitting a wall.
+    const stepFrac = Math.min(0.75, Math.max(0.05, 1 - distanceScale));
+    const flyStep = Math.max(curDist, flyThreshold) * stepFrac * 1.45;
     _targetShift.copy(_rayDir).multiplyScalar(flyStep);
     camera.position.add(_targetShift);
     target.add(_targetShift);
+    // If prior navigation collapsed curDist below flyThreshold, smoothly restore healthy pivot distance ahead
+    if (curDist < flyThreshold) {
+      _forward.copy(target).sub(camera.position).normalize();
+      target.copy(camera.position).addScaledVector(_forward, flyThreshold);
+    }
     return true;
   }
 
-  const nextDist = Math.min(maxD, Math.max(minD, curDist * distanceScale));
+  // When zooming out from close range, guarantee a snappy linear floor so backing out never crawls
+  const rawNextDist =
+    distanceScale > 1 && curDist < flyThreshold * 1.5
+      ? Math.max(curDist * distanceScale, curDist + flyThreshold * (distanceScale - 1) * 0.85)
+      : curDist * distanceScale;
+  const nextDist = Math.min(maxD, Math.max(minD, rawNextDist));
   const appliedScale = nextDist / curDist;
   if (Math.abs(appliedScale - 1) < 1e-6) return false;
 
-  if (typeof anchorX === 'number' && typeof anchorY === 'number' && viewportW && viewportH && viewportW > 0 && viewportH > 0) {
-    const ndcX = (anchorX / viewportW) * 2 - 1;
-    const ndcY = -(anchorY / viewportH) * 2 + 1;
-    _rayPoint.set(ndcX, ndcY, 0.5).unproject(camera);
-    _rayDir.copy(_rayPoint).sub(camera.position).normalize();
+  if (hasCursor) {
     _forward.copy(target).sub(camera.position).normalize();
     const denom = _rayDir.dot(_forward);
     if (denom > 0.08) {

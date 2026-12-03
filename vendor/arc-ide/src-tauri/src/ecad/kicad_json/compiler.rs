@@ -112,13 +112,19 @@ pub struct KicadJsonSyncResult {
     pub block_snip_targets: Vec<BlockSnipTarget>,
 }
 
-fn resolve_default_footprint(symbols_dir: &Path, lib_id: &str) -> Option<String> {
-    let detail = get_symbol_detail(symbols_dir, lib_id).ok()?;
-    detail
-        .properties
-        .get("Footprint")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+fn resolve_default_footprint(symbols_dir: &Path, lib_id: &str, value: &str) -> Option<String> {
+    if let Ok(detail) = get_symbol_detail(symbols_dir, lib_id) {
+        if let Some(fp) = detail
+            .properties
+            .get("Footprint")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(fp);
+        }
+    }
+    crate::ecad::sch_block_symbols::fallback_default_footprint_for_symbol(lib_id, value)
+        .map(str::to_string)
 }
 
 fn convert_component(
@@ -146,7 +152,7 @@ fn convert_component(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| resolve_default_footprint(symbols_dir, &c.lib));
+        .or_else(|| resolve_default_footprint(symbols_dir, &c.lib, &value));
 
     let prev_pose = snapshot.lookup_component(c);
     let raw_pos = c.at_mm.or_else(|| prev_pose.map(|(x, y, _)| [x, y]));

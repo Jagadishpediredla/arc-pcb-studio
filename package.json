@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit",
     "vendor:standalone": "node scripts/vendor-standalone.mjs",
     "vendor:standalone:rewrite": "node scripts/vendor-standalone.mjs --rewrite",
-    "vendor:standalone:restore": "node scripts/vendor-standalone.mjs --restore"
+    "vendor:standalone:restore": "node scripts/vendor-standalone.mjs --restore",
+    "sync:arc-ide": "node scripts/sync-from-arc-ide.mjs",
+    "sync:arc-ide:git": "node scripts/sync-from-arc-ide.mjs --from-git",
+    "patch:studio": "node scripts/apply-studio-patches.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",

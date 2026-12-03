@@ -1,0 +1,6 @@
+{
+  "syncedAt": "2026-12-03T04:57:41.090Z",
+  "sourceCommit": "656d7a4",
+  "sourceSummary": "[cloud-vm-1] fix(pcb-3d): keep silkscreen labels visible when hiding parts, free-way zoom-through & smooth spherical view transitions",
+  "sourceMode": "local"
+}

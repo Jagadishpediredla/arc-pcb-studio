@@ -10,3 +10,37 @@ html, body, #root {
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
 }
+
+/* ARC Circuit Minimalist Borderless Surface Discipline (GEMINI.md) */
+.arc-circuit-root .border,
+.arc-circuit-root .border-b,
+.arc-circuit-root .border-t,
+.arc-circuit-root .border-l,
+.arc-circuit-root .border-r {
+  border-color: transparent !important;
+}
+
+/* Reserve clean right-side space in ECAD top toolbar for the integrated Fullscreen button */
+.arc-circuit-pane [data-ecad-toolbar="true"],
+.arc-circuit-pane > div > div > div:first-child {
+  padding-right: 40px;
+}
+
+/* Borderless elevated chat command box */
+.arc-circuit-root #chat-input-box {
+  outline: none !important;
+}
+
+.arc-circuit-root [data-chat-input-shell="true"],
+.arc-circuit-root form > div,
+.arc-circuit-root .chat-input-wrapper {
+  border-width: 0 !important;
+  border-color: transparent !important;
+}
+
+/* Hide any Settings button inside ARC Circuit standalone */
+.arc-circuit-root button[data-tooltip-below="Agent Settings"],
+.arc-circuit-root button[title="Settings"],
+.arc-circuit-root button[aria-label="Settings"] {
+  display: none !important;
+}

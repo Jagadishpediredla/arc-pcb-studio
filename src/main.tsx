@@ -7,6 +7,9 @@ if (typeof window !== 'undefined') {
   };
 }
 
+import { bootstrapArcCircuitAuth } from './services/studioAuthBootstrap';
+bootstrapArcCircuitAuth();
+
 if (typeof document !== 'undefined' && (document as any).fonts) {
   (document as any).fonts.load('16px "Material Symbols Outlined"').catch(() => {});
   (document as any).fonts.load('13px "SpaceX"').catch(() => {});

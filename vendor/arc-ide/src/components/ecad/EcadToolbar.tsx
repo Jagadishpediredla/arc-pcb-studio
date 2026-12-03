@@ -306,7 +306,7 @@ export const EcadToolbar: React.FC<EcadToolbarProps> = ({
 
     const activeInstallProgress = liveInstallProgress || installProgress;
     const kicadInstalled = Boolean(dependencyReport?.kicad?.kicad_cli_path);
-    const showKicadTag = Boolean(dependencyReport) && !kicadTagDismissed;
+    const showKicadTag = false; /* ARC Circuit: standalone pure-Rust engine */
     const kicadInstallLabel = (() => {
         if (!isInstallingDeps) return 'Install KiCad (Optional)';
         if (activeInstallProgress?.total_bytes && activeInstallProgress.total_bytes > 0) {
@@ -884,7 +884,7 @@ export const EcadToolbar: React.FC<EcadToolbarProps> = ({
                     </button>
                 </InlineTooltip>
 
-                <div ref={kicadMenuRef} className="relative flex items-center">
+                <div ref={kicadMenuRef} className="hidden relative items-center">
                     <InlineTooltip label={getKicadButtonLabel()} side="bottom" align="right">
                         <button
                             type="button"

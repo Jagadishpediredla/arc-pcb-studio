@@ -330,7 +330,7 @@ export function usePcb3dPlacementController(params: UsePcb3dPlacementControllerP
                 b.center.z + fitDist * 0.0004
             );
             setActivePreset(nextSide);
-            animateCameraTo(b.center, targetPos, 340);
+            animateCameraTo(b.center, targetPos, 640);
         },
         [animateCameraTo, boundsRef, cameraRef, controlsRef, navMode, requestRenderRef, setActivePreset, substrateBoxRef]
     );

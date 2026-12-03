@@ -174,7 +174,7 @@ const ComponentTile: React.FC<{
       </div>
 
       {/* KiCad CDN Schematic Symbol Image Stage */}
-      <div className="relative h-[58px] w-full rounded-lg bg-[#0A0E16]/90 border border-white/[0.04] flex items-center justify-center overflow-hidden mb-1.5">
+      <div className="relative h-[58px] w-full rounded-[10px] bg-[#12151D] border-0 flex items-center justify-center overflow-hidden mb-1.5">
         {resolved ? (
           <img
             src={resolved.dataUrl}
@@ -303,26 +303,22 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: 'easeOut' }}
-      className="mt-3 rounded-2xl overflow-hidden border border-sky-400/20 bg-[#0B0F17] shadow-[0_8px_28px_rgba(0,0,0,0.4)]"
+      className="mt-3 rounded-[14px] overflow-hidden border-0 bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
     >
       {/* Blueprint Header Bar */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#101622] border-b border-white/[0.06]">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#1B2230] border-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-sky-500/15 flex items-center justify-center shrink-0">
             <Cpu className="w-3.5 h-3.5 text-sky-400" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[12px] font-semibold text-slate-100 truncate">
-                Schematic Component Placement
+              <span className="text-[12.5px] font-semibold text-white whitespace-nowrap">
+                Components
               </span>
-              <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[10px] font-mono font-semibold shrink-0">
-                {components.length} parts
+              <span className="px-1.5 py-0.5 rounded-[8px] bg-white/[0.08] text-[#CBD5E1] text-[10px] font-mono font-semibold shrink-0">
+                {components.length}
               </span>
-            </div>
-            <div className="text-[10px] text-slate-400 flex items-center gap-1">
-              <span>Live symbols via KiCad CDN</span>
-              <ExternalLink className="w-2.5 h-2.5 opacity-60" />
             </div>
           </div>
         </div>

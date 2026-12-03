@@ -220,7 +220,8 @@ pub(super) fn route_block_labels(
     let mut jobs = plan_label_jobs(layout.labels);
     let mut prioritized = BTreeSet::new();
     for attempt in 0..8 {
-        match route_label_jobs(layout, obs, text, &jobs, attempt > 0) {
+        let reserve_exits = matches!(attempt, 1 | 2 | 3);
+        match route_label_jobs(layout, obs, text, &jobs, reserve_exits) {
             Ok(routed) => return Ok(routed),
             Err((failed, error)) => {
                 obs.wires.truncate(original_wires);
@@ -290,6 +291,38 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
                     }
                 }
             }
+            // Tight 1.27 mm outward elbow and immediate perpendicular side-step escape when
+            // straight 2.54 mm vertical exit is blocked by an adjacent wire, body, or label.
+            let tight_y = snap_127(pin.y + 1.27 * pin.outward_dy);
+            if tight_y > top + 10.16 && tight_y < bottom - 2.54 {
+                for &dir in &[pref, opp] {
+                    for h_step in 0..6 {
+                        let dx = 2.54 + h_step as f64 * 2.54;
+                        candidates.push(vec![start, (pin.x, tight_y), (snap_127(pin.x + dir * dx), tight_y)]);
+                    }
+                }
+                candidates.push(vec![start, (pin.x, tight_y)]);
+            }
+            for side_step in 1..=6 {
+                let dx = side_step as f64 * 2.54;
+                for &dir in &[pref, opp] {
+                    let sx = snap_127(pin.x + dir * dx);
+                    if sx <= left + 2.54 || sx >= right - 2.54 { continue; }
+                    candidates.push(vec![start, (sx, pin.y)]);
+                    for v_step in 1..=6 {
+                        let sy = snap_127(pin.y + (v_step as f64 * 2.54) * pin.outward_dy);
+                        if sy > top + 10.16 && sy < bottom - 2.54 {
+                            candidates.push(vec![start, (sx, pin.y), (sx, sy)]);
+                            for tail in 1..=4 {
+                                let tx = snap_127(sx + dir * (tail as f64 * 2.54));
+                                if tx > left + 2.54 && tx < right - 2.54 {
+                                    candidates.push(vec![start, (sx, pin.y), (sx, sy), (tx, sy)]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Use an upright straight branch if every horizontal elbow is occupied.
             for step in 0..max_v_steps {
                 let tip_y = snap_127(pin.y + (2.54 + step as f64 * 2.54) * pin.outward_dy);
@@ -306,8 +339,8 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
             // Copperhead outward on-axis nudge: try crisp 1.27 mm / 2.54 mm straight stubs on the
             // exact pin Y-line first (up to MAX_LABEL_NUDGE = 8 half-grid steps = 10.16 mm+) before doglegs.
             let start_tier = job.stagger_tier.min(max_lanes.saturating_sub(1));
-            for nudge_half in 0..=8usize {
-                let dx = 2.54 + nudge_half as f64 * 1.27;
+            for nudge_half in 0..=9usize {
+                let dx = 1.27 + nudge_half as f64 * 1.27;
                 if dx <= avail_x + 0.01 {
                     candidates.push(vec![start, (snap_127(pin.x + dx * pin.outward_dx), pin.y)]);
                 }
@@ -317,7 +350,8 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
                 let dx = 3.81 + lane as f64 * 2.54;
                 candidates.push(vec![start, (snap_127(pin.x + dx * pin.outward_dx), pin.y)]);
             }
-            // Progressive boundary-routing doglegs when straight lane is blocked by a body or power elbow
+            // Progressive boundary-routing doglegs + immediate perpendicular/reverse escapes when
+            // straight outward lane is blocked or pin is trapped near a block border.
             for dy_step in 1_i32..=8 {
                 for sign in [-1.0_f64, 1.0_f64] {
                     let dy = sign * dy_step as f64 * 2.54;
@@ -325,17 +359,33 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
                     if y <= top + 10.16 || y >= bottom - 2.54 {
                         continue;
                     }
-                    for exit_step in 1..=6 {
-                        let exit = exit_step as f64 * 2.54;
-                        let x = snap_127(pin.x + exit * pin.outward_dx);
+                    // Immediate perpendicular escape from pin tip (0.0 outward) -> horizontal outward/inward
+                    for &h_dir in &[pin.outward_dx, -pin.outward_dx] {
                         for len_step in 1..=6 {
                             let length = len_step as f64 * 2.54;
-                            candidates.push(vec![
-                                start,
-                                (x, pin.y),
-                                (x, y),
-                                (snap_127(x + length * pin.outward_dx), y),
-                            ]);
+                            let tx = snap_127(pin.x + length * h_dir);
+                            if tx > left + 2.54 && tx < right - 2.54 {
+                                candidates.push(vec![start, (pin.x, y), (tx, y)]);
+                            }
+                        }
+                    }
+                    candidates.push(vec![start, (pin.x, y)]);
+                    for exit_mm in [1.27_f64, 2.54, 5.08, 7.62, 10.16, 12.70] {
+                        let x = snap_127(pin.x + exit_mm * pin.outward_dx);
+                        if x <= left + 2.54 || x >= right - 2.54 { continue; }
+                        for &h_dir in &[pin.outward_dx, -pin.outward_dx] {
+                            for len_step in 1..=6 {
+                                let length = len_step as f64 * 2.54;
+                                let tx = snap_127(x + length * h_dir);
+                                if tx > left + 2.54 && tx < right - 2.54 {
+                                    candidates.push(vec![
+                                        start,
+                                        (x, pin.y),
+                                        (x, y),
+                                        (tx, y),
+                                    ]);
+                                }
+                            }
                         }
                     }
                 }
@@ -343,7 +393,7 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
         }
     }
     candidates.push(vec![start]);
-    // Minimize wire length first, with a small cost for bends and crowded label orientations.
+    // Minimize wire length first, with a small cost for bends, reversed exits, and vertical labels.
     // Stable sorting preserves the preferred fanout direction when costs are equal.
     candidates.sort_by_cached_key(|path| {
         let length: f64 = path.windows(2)
@@ -353,10 +403,16 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
         let label_cost = match path[..] {
             [_] => 7.62,
             [.., previous, tip] if (previous.0 - tip.0).abs() < 0.01 => 5.08,
+            [.., previous, tip]
+                if ((tip.0 - previous.0) * job.pin.outward_dx + (tip.1 - previous.1) * job.pin.outward_dy) < -0.01 => 12.7,
+            _ => 0.0,
+        };
+        let immediate_perp_pen = match path[..] {
+            [a, b, ..] if ((b.0 - a.0) * job.pin.outward_dx + (b.1 - a.1) * job.pin.outward_dy) < 0.01 => 5.08,
             _ => 0.0,
         };
         // Strongly prefer straight on-axis outward nudges over off-axis doglegs (6.35 mm per bend).
-        ((length + bends * 6.35 + label_cost) * 100.0).round() as u32
+        ((length + bends * 6.35 + label_cost + immediate_perp_pen) * 100.0).round() as u32
     });
     candidates
 }
@@ -397,21 +453,36 @@ fn route_label_jobs<'a>(
             min_y: a.1.min(b.1) - 0.75,
             max_y: a.1.max(b.1) + 0.75,
         };
-        let segment_blocked = |wire: RectBox, first: bool| {
-            wire.min_x < left + 1.27 || wire.max_x > right - 1.27
+        let diagnose_seg = |a: (f64, f64), b: (f64, f64), first: bool| -> Option<&'static str> {
+            let wire = segment_box(a, b);
+            let outward_dot = (b.0 - a.0) * job.pin.outward_dx + (b.1 - a.1) * job.pin.outward_dy;
+            if wire.min_x < left + 1.27 || wire.max_x > right - 1.27
                 || wire.min_y < top + 8.89 || wire.max_y > bottom - 1.27
-                || obs.bodies.iter().any(|&body| {
-                    let starts_here = first
-                        && start.0 >= body.min_x - if job.pin.outward_dx > 0.5 { 0.86 } else { 0.60 }
-                        && start.0 <= body.max_x + if job.pin.outward_dx < -0.5 { 0.86 } else { 0.60 }
-                        && start.1 >= body.min_y - if job.pin.outward_dy < -0.5 { 0.86 } else { 0.60 }
-                        && start.1 <= body.max_y + if job.pin.outward_dy > 0.5 { 0.86 } else { 0.60 };
-                    !starts_here && overlaps(wire, body)
-                })
-                || obs.wires.iter().chain(&obs.junctions).chain(&obs.borders).chain(text.iter())
-                    .any(|&b| overlaps(wire, b))
-                || reserved.iter().any(|&b| overlaps(wire, b))
+            {
+                return Some("frame");
+            }
+            if obs.bodies.iter().any(|&body| {
+                let starts_here = first
+                    && start.0 >= body.min_x - if job.pin.outward_dx < -0.5 { 1.05 } else { 0.60 }
+                    && start.0 <= body.max_x + if job.pin.outward_dx > 0.5 { 1.05 } else { 0.60 }
+                    && start.1 >= body.min_y - if job.pin.outward_dy < -0.5 { 1.05 } else { 0.60 }
+                    && start.1 <= body.max_y + if job.pin.outward_dy > 0.5 { 1.05 } else { 0.60 };
+                let slices_own_body = starts_here && (outward_dot < -0.01
+                    || (outward_dot.abs() <= 0.01
+                        && b.0 > body.min_x + 0.15 && b.0 < body.max_x - 0.15
+                        && b.1 > body.min_y + 0.15 && b.1 < body.max_y - 0.15));
+                (!starts_here || slices_own_body) && overlaps(wire, body)
+            }) {
+                return Some("body");
+            }
+            if obs.wires.iter().any(|&x| overlaps(wire, x)) { return Some("wire"); }
+            if obs.junctions.iter().any(|&x| overlaps(wire, x)) { return Some("junc"); }
+            if obs.borders.iter().any(|&x| overlaps(wire, x)) { return Some("border"); }
+            if text.iter().any(|&x| overlaps(wire, x)) { return Some("text"); }
+            if reserved.iter().any(|&x| overlaps(wire, x)) { return Some("reserved"); }
+            None
         };
+        let segment_blocked = |a: (f64, f64), b: (f64, f64), first: bool| diagnose_seg(a, b, first).is_some();
         let mut solve = |route: Vec<(f64, f64)>| {
             let tip = route[route.len() - 1];
             let direct = route.len() == 1;
@@ -455,29 +526,50 @@ fn route_label_jobs<'a>(
                 .windows(2)
                 .map(|p| segment_box(p[0], p[1]))
                 .collect();
-            let blocked = segments.iter().enumerate().any(|(i, &wire)| segment_blocked(wire, i == 0));
+            let blocked = route
+                .windows(2)
+                .enumerate()
+                .any(|(i, p)| segment_blocked(p[0], p[1], i == 0));
             (!blocked).then_some((route, segments, label, angle, tip))
         };
         let first_exit = (snap_127(start.0 + job.pin.outward_dx * 2.54),
                           snap_127(start.1 + job.pin.outward_dy * 2.54));
-        let exit_blocked = segment_blocked(segment_box(start, first_exit), true);
+        let exit_blocked = segment_blocked(start, first_exit, true);
         let solution = candidates.into_iter().find_map(&mut solve).or_else(|| {
-            if exit_blocked { return None; }
-            let mut queue = VecDeque::from([(vec![start, first_exit], 1)]);
-            let mut seen = BTreeSet::new();
+            let perp_a = (-job.pin.outward_dy, job.pin.outward_dx);
+            let perp_b = (job.pin.outward_dy, -job.pin.outward_dx);
+            let seed_vecs = [
+                (job.pin.outward_dx * 2.54, job.pin.outward_dy * 2.54),
+                (job.pin.outward_dx * 1.27, job.pin.outward_dy * 1.27),
+                (perp_a.0 * 2.54, perp_a.1 * 2.54),
+                (perp_b.0 * 2.54, perp_b.1 * 2.54),
+                (perp_a.0 * 1.27, perp_a.1 * 1.27),
+                (perp_b.0 * 1.27, perp_b.1 * 1.27),
+            ];
+            let mut queue = VecDeque::new();
+            let mut seen: BTreeSet<(i32, i32)> = BTreeSet::new();
+            for (sx, sy) in seed_vecs {
+                if sx.abs() < 0.01 && sy.abs() < 0.01 { continue; }
+                let seed = (snap_127(start.0 + sx), snap_127(start.1 + sy));
+                if !segment_blocked(start, seed, true) {
+                    seen.insert(((seed.0 * 100.0).round() as i32, (seed.1 * 100.0).round() as i32));
+                    queue.push_back((vec![start, seed], 1usize));
+                }
+            }
+            if queue.is_empty() { return None; }
             let directions = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
             while let Some((path, steps)) = queue.pop_front() {
                 if let Some(result) = solve(path.clone()) { return Some(result); }
-                if steps >= 14 || seen.len() >= 600 { continue; }
+                if steps >= 28 || seen.len() >= 4000 { continue; }
                 let tip = path[path.len() - 1];
                 let prev = path[path.len() - 2];
-                for (dir, &(dx, dy)) in directions.iter().enumerate() {
+                for &(dx, dy) in &directions {
                     let next = (snap_127(tip.0 + dx * 2.54), snap_127(tip.1 + dy * 2.54));
                     let backtracks = (tip.0 - prev.0) * dx < -0.01 || (tip.1 - prev.1) * dy < -0.01;
-                    if backtracks || segment_blocked(segment_box(tip, next), false)
+                    if backtracks || segment_blocked(tip, next, false)
                         || path.windows(2).take(path.len().saturating_sub(2))
                             .any(|p| overlaps(segment_box(p[0], p[1]), segment_box(tip, next)))
-                        || !seen.insert(((next.0 * 100.0).round() as i32, (next.1 * 100.0).round() as i32, dir))
+                        || !seen.insert(((next.0 * 100.0).round() as i32, (next.1 * 100.0).round() as i32))
                     {
                         continue;
                     }
@@ -494,9 +586,14 @@ fn route_label_jobs<'a>(
             None
         });
         let Some((route, segments, label, angle, tip)) = solution else {
+            let perp_a = (-job.pin.outward_dy, job.pin.outward_dx);
+            let perp_b = (job.pin.outward_dy, -job.pin.outward_dx);
+            let why_out = diagnose_seg(start, first_exit, true).unwrap_or("clear");
+            let why_pa = diagnose_seg(start, (snap_127(start.0 + perp_a.0 * 2.54), snap_127(start.1 + perp_a.1 * 2.54)), true).unwrap_or("clear");
+            let why_pb = diagnose_seg(start, (snap_127(start.0 + perp_b.0 * 2.54), snap_127(start.1 + perp_b.1 * 2.54)), true).unwrap_or("clear");
             return Err((job_index, format!(
-                "No clear wire and label lane for {}.{} ('{}') inside '{}' at ({:.2}, {:.2}), {:?} exit (blocked: {}), {} clear label sites. No changes saved.",
-                job.reference, job.pin.pin_number, job.name, layout.title, start.0, start.1, job.side, exit_blocked, clear_label_sites
+                "No clear wire and label lane for {}.{} ('{}') inside '{}' at ({:.2}, {:.2}), {:?} exit (blocked: {}, out={}, pa={}, pb={}), {} clear label sites (reserve_exits={}). No changes saved.",
+                job.reference, job.pin.pin_number, job.name, layout.title, start.0, start.1, job.side, exit_blocked, why_out, why_pa, why_pb, clear_label_sites, reserve_exits
             )));
         };
         for p in route.windows(2) {

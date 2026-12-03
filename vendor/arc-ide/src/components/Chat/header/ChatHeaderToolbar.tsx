@@ -228,13 +228,7 @@ export const ChatHeaderToolbar: React.FC<ChatHeaderToolbarProps> = React.memo(({
                         >
                             <span className="material-symbols-outlined text-[18px] leading-none">delete</span>
                         </button>
-                        <button 
-                            onClick={onToggleSettings} 
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-icon-secondary hover:text-text-primary hover:bg-bg-hover active:bg-bg-active transition-colors cursor-pointer border-0 outline-none shrink-0"
-                            data-tooltip-below="Agent Settings"
-                        >
-                            <span className="material-symbols-outlined text-[18px] leading-none">settings</span>
-                        </button>
+                        {/* ARC Circuit: Settings removed */}
                     </>
                 ) : (
                     <>
@@ -280,13 +274,7 @@ export const ChatHeaderToolbar: React.FC<ChatHeaderToolbarProps> = React.memo(({
                                 </span>
                             </button>
                         )}
-                        <button 
-                            onClick={onToggleSettings} 
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-icon-secondary hover:text-text-primary hover:bg-bg-hover active:bg-bg-active transition-colors cursor-pointer border-0 outline-none shrink-0"
-                            data-tooltip-below="Agent Settings"
-                        >
-                            <span className="material-symbols-outlined text-[18px] leading-none">settings</span>
-                        </button>
+                        {/* ARC Circuit: Settings removed */}
                     </>
                 )}
             </div>

@@ -19,7 +19,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 static FP_MOD_AST_CACHE: OnceLock<RwLock<HashMap<PathBuf, SExprNode>>> = OnceLock::new();
 
@@ -93,9 +93,6 @@ fn board_outline_bbox(ast: &SExprNode) -> (f64, f64, f64, f64) {
 /// caller falls back cleanly to Python `pcbnew`.
 pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Result<Value, String> {
     let skip_erc = params.get("skip_erc").and_then(Value::as_bool).unwrap_or(false);
-    if !skip_erc {
-        return Err("fallback: native ERC check requested".into());
-    }
     let prefer_kicad_json = params.get("use_kicad_json").and_then(Value::as_bool).unwrap_or(false);
 
     let sch_path = params
@@ -106,6 +103,19 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
         .unwrap_or_else(|| pcb_path.with_extension("kicad_sch"));
     if !sch_path.is_file() {
         return Err("fallback: schematic missing".into());
+    }
+    if !skip_erc {
+        let proj_root = sch_path.parent().unwrap_or_else(|| Path::new("."));
+        let erc = super::native_standalone::netlist_erc::run_erc_native(proj_root, &sch_path)?;
+        if erc.error_count > 0 {
+            let first = erc
+                .violations
+                .iter()
+                .find(|v| v.severity == "error")
+                .map(|v| v.description.as_str())
+                .unwrap_or("Native ERC reported errors");
+            return Err(format!("ERC failed ({} error(s)): {}", erc.error_count, first));
+        }
     }
 
     // Load canonical netlist + BOM/DNP flags + board S-expr concurrently across 3 threads!
@@ -168,7 +178,7 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
     let mut templates: HashMap<String, SExprNode> = HashMap::with_capacity(unique_fps);
     if !needed_fps.is_empty() {
         let pcb_dir = pcb_path.parent().unwrap_or_else(|| Path::new("."));
-        let search_roots = collect_footprint_search_roots(params);
+        let mut search_roots = collect_footprint_search_roots(params);
         let primary_fp_dir = search_roots.first().map(PathBuf::as_path).unwrap_or(pcb_dir);
         let mut lib_tables: Vec<(PathBuf, HashMap<String, PathBuf>)> = Vec::new();
         let proj_tbl = pcb_dir.join("fp-lib-table");
@@ -179,6 +189,26 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
             }
         }
         let fp_list: Vec<String> = needed_fps.into_iter().collect();
+        let missing_local: Vec<String> = fp_list
+            .iter()
+            .filter(|fp_id| resolve_kicad_mod_path(fp_id, pcb_dir, &search_roots, &lib_tables).is_none())
+            .cloned()
+            .collect();
+        if !missing_local.is_empty() {
+            let cdn_fp_dir = super::cdn_libs::cdn_footprints_dir();
+            let _ = super::cdn_libs::ensure_cdn_cache_initialized();
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                let _ = rt.block_on(super::cdn_libs::fetch_footprints_parallel(
+                    &missing_local,
+                    &cdn_fp_dir,
+                    10,
+                    Duration::from_secs(20),
+                ));
+            }
+            if cdn_fp_dir.is_dir() && !search_roots.iter().any(|r| r == &cdn_fp_dir) {
+                search_roots.push(cdn_fp_dir);
+            }
+        }
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 12);
         let chunk_size = (fp_list.len() + workers - 1) / workers;
         let parsed_results: Vec<Result<(String, SExprNode), String>> = std::thread::scope(|s| {

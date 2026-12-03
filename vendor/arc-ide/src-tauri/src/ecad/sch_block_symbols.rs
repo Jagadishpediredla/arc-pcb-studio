@@ -60,6 +60,33 @@ pub(super) fn ensure_and_insert_symbol(
     )
 }
 
+pub(crate) fn fallback_default_footprint_for_symbol(lib_id: &str, value: &str) -> Option<&'static str> {
+    let lib_lower = lib_id.trim().to_ascii_lowercase();
+    let val_lower = value.trim().to_ascii_lowercase();
+    match lib_lower.as_str() {
+        "device:l" | "device:l_small" | "device:l_core_ferrite" | "device:l_ferrite" => {
+            if val_lower.contains("0603") {
+                Some("Inductor_SMD:L_0603_1608Metric")
+            } else if val_lower.contains("0805") {
+                Some("Inductor_SMD:L_0805_2012Metric")
+            } else if val_lower.contains("1210") {
+                Some("Inductor_SMD:L_1210_3225Metric")
+            } else {
+                Some("Inductor_SMD:L_Bourns-SRN4018")
+            }
+        }
+        "device:ferritebead" | "device:ferritebead_small" => Some("Inductor_SMD:L_0603_1608Metric"),
+        "device:buzzer" | "device:speaker" => Some("Buzzer_Beeper:Buzzer_12x9.5RM7.6"),
+        "device:fuse" | "device:polyfuse" | "device:polyfuse_small" => Some("Fuse:Fuse_1206_3216Metric"),
+        "device:r" | "device:r_small" => Some("Resistor_SMD:R_0603_1608Metric"),
+        "device:c" | "device:c_small" => Some("Capacitor_SMD:C_0603_1608Metric"),
+        "device:c_polarized" | "device:c_polarized_small" => Some("Capacitor_SMD:CP_Elec_6.3x7.7"),
+        "device:led" | "device:led_small" => Some("LED_SMD:LED_0603_1608Metric"),
+        "device:crystal" | "device:crystal_small" => Some("Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm"),
+        _ => None,
+    }
+}
+
 pub(super) fn ensure_and_insert_symbol_spec(
     top_items: &mut Vec<Value>,
     sym_dir: &Path,
@@ -129,7 +156,13 @@ fn insert_symbol_full(
     let fp = if !footprint.trim().is_empty() {
         footprint.trim().to_string()
     } else {
-        detail.properties.get("Footprint").cloned().unwrap_or_default()
+        detail
+            .properties
+            .get("Footprint")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| fallback_default_footprint_for_symbol(lib_id, value).map(str::to_string))
+            .unwrap_or_default()
     };
     let root_uuid = top_items
         .iter()

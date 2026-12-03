@@ -2,22 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner';
 import { ChatSidebar } from '@arc-ide/components/Chat/ChatSidebar';
 import { hydrateBootChatMessages } from '@arc-ide/components/App/state/appStatePersistence';
-import { PaneContainer } from '@arc-ide/components/Editor/PaneContainer';
-import { EcadWorkspace } from '@arc-ide/components/ecad/EcadWorkspace';
-import CircuitWorkspace from '@arc-ide/components/CircuitRenderer/CircuitWorkspace';
 import { useEcadStore } from '@arc-ide/stores/ecadStore';
 import { useAnyPaneFullscreen } from '@arc-ide/services/fullscreenPaneTracker';
 import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/ipc/tauriClient';
-import type { ChatMessage, ControlPanelState, TileId } from '@arc-ide/types';
+import type { ChatMessage, ControlPanelState } from '@arc-ide/types';
 import { ArcCircuitHeader } from './components/ArcCircuitHeader';
-import { ArcCircuitSplashScreen } from './components/ArcCircuitSplashScreen';
+import { StudioCircuitPane } from './components/StudioCircuitPane';
 
 const CHAT_WIDTH_STORAGE_KEY = 'arc-circuit-chat-width';
-const DEFAULT_CHAT_WIDTH = 440;
+const DEFAULT_CHAT_WIDTH = 420;
 const MIN_CHAT_WIDTH = 320;
 const MAX_CHAT_WIDTH_RATIO = 0.62;
-
-const DEFAULT_CIRCUIT_CONTENT = JSON.stringify({ cmps: [], nets: [] }, null, 2);
 
 const INITIAL_CONTROL_PANEL: ControlPanelState = {
   title: 'ARC Circuit',
@@ -46,22 +41,16 @@ function readInitialChatWidth(): number {
 }
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
   const [showChat, setShowChat] = useState(true);
   const [chatWidth, setChatWidth] = useState<number>(readInitialChatWidth);
   const [isResizingChat, setIsResizingChat] = useState(false);
 
-  // Direct arc-ide PICO chat history with persistent session remembering
+  // Isolated ARC Circuit standalone PICO chat history (never shares arc-ide global chats)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
-    hydrateBootChatMessages('spec_pico_primary', true)
+    hydrateBootChatMessages('arc_circuit_pico_primary', true)
   );
   const [controlPanelConfig, setControlPanelConfig] =
     useState<ControlPanelState>(INITIAL_CONTROL_PANEL);
-  const [circuitContent, setCircuitContent] = useState<string>(DEFAULT_CIRCUIT_CONTENT);
-
-  // Right-side Command Panel (PaneContainer) tiles — Circuit (ECAD/PCB 3D) & Control (Circuit Lab)
-  const [paneTiles, setPaneTiles] = useState<TileId[]>(['circuit', 'control']);
-  const [activeTile, setActiveTile] = useState<TileId>('circuit');
 
   const isAnyPaneFullscreen = useAnyPaneFullscreen();
   const dragStartRef = useRef<{ x: number; startWidth: number } | null>(null);
@@ -164,7 +153,7 @@ export default function App() {
     return () => window.removeEventListener('arc-open-chat', handleOpenChat);
   }, []);
 
-  // Horizontal splitter drag resize (Left Chat <-> Right Command Panel)
+  // Horizontal splitter drag resize (Left Chat <-> Right Circuit Workspace)
   const handleStartResize = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
@@ -174,8 +163,14 @@ export default function App() {
       const handleMouseMove = (moveEvent: MouseEvent) => {
         if (!dragStartRef.current) return;
         const delta = moveEvent.clientX - dragStartRef.current.x;
-        const maxAllowed = Math.max(MIN_CHAT_WIDTH + 80, Math.floor(window.innerWidth * MAX_CHAT_WIDTH_RATIO));
-        const nextWidth = Math.min(maxAllowed, Math.max(MIN_CHAT_WIDTH, dragStartRef.current.startWidth + delta));
+        const maxAllowed = Math.max(
+          MIN_CHAT_WIDTH + 80,
+          Math.floor(window.innerWidth * MAX_CHAT_WIDTH_RATIO)
+        );
+        const nextWidth = Math.min(
+          maxAllowed,
+          Math.max(MIN_CHAT_WIDTH, dragStartRef.current.startWidth + delta)
+        );
         setChatWidth(nextWidth);
       };
 
@@ -193,97 +188,36 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!isResizingChat) {
-      try {
-        localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, String(Math.round(chatWidth)));
-      } catch {
-        // Ignore storage error
-      }
+    if (isResizingChat) return;
+    try {
+      localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, String(chatWidth));
+    } catch {
+      // Ignore storage error
     }
   }, [chatWidth, isResizingChat]);
 
   const handleToggleSplit = useCallback(() => {
-    const half = Math.floor(window.innerWidth * 0.5);
-    const forty = Math.floor(window.innerWidth * 0.38);
-    setChatWidth((prev) => (Math.abs(prev - forty) < 40 ? half : forty));
+    const half = Math.round(window.innerWidth * 0.48);
+    const compact = DEFAULT_CHAT_WIDTH;
+    setChatWidth((prev) => (Math.abs(prev - half) < 36 ? compact : half));
   }, []);
 
-  const handleUpdateFile = useCallback((filePath: string, content: string) => {
-    if (!isTauriRuntime() || !filePath) return;
-    void tauriInvoke('write_file', { path: filePath, content }).catch((err) => {
-      console.warn('[ARC Circuit] Failed updating file from chat:', err);
-    });
-  }, []);
-
-  const handleCreateFile = useCallback(async (name?: string, content?: string) => {
-    if (!isTauriRuntime() || !name) return undefined;
-    try {
-      await tauriInvoke('write_file', { path: name, content: content ?? '' });
-      return name;
-    } catch {
-      return undefined;
-    }
-  }, []);
-
-  const handleSetActiveTile = useCallback((_paneId: string, tileId: TileId) => {
-    setActiveTile(tileId);
-  }, []);
-
-  const handleCloseTile = useCallback((_paneId: string, tileId: TileId) => {
-    setPaneTiles((prev) => {
-      if (prev.length <= 1) return prev;
-      const next = prev.filter((t) => t !== tileId);
-      setActiveTile((curr) => (curr === tileId ? next[0] : curr));
-      return next;
-    });
-  }, []);
-
-  const handleAddTile = useCallback((_paneId: string, tileId: TileId) => {
-    if (tileId !== 'circuit' && tileId !== 'control') {
-      setActiveTile('circuit');
-      return;
-    }
-    setPaneTiles((prev) => (prev.includes(tileId) ? prev : [...prev, tileId]));
-    setActiveTile(tileId);
-  }, []);
-
-  const renderTileContent = useCallback(
-    (tileId: TileId) => {
-      if (tileId === 'control') {
-        return (
-          <CircuitWorkspace
-            content={circuitContent}
-            onUpdate={setCircuitContent}
-            projectPath={ecadProject?.project_root}
-          />
-        );
-      }
-      return <EcadWorkspace isActive={activeTile === 'circuit'} />;
-    },
-    [activeTile, circuitContent, ecadProject?.project_root]
-  );
+  const handleUpdateFile = useCallback((_path: string, _content: string) => {}, []);
+  const handleCreateFile = useCallback((_path: string, _content: string) => {}, []);
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-bg-app text-text-primary overflow-hidden select-none">
+    <div className="arc-circuit-root flex flex-col h-screen w-screen bg-[#12151D] text-text-primary overflow-hidden select-none">
       <Toaster theme="dark" position="bottom-right" richColors />
-
-      {showSplash && (
-        <ArcCircuitSplashScreen
-          ready={true}
-          onComplete={() => setShowSplash(false)}
-        />
-      )}
 
       {/* Custom Frameless Header: aRC CIRCUIT (SpaceX font) left + 3 Windows controls right */}
       <ArcCircuitHeader />
 
-      {/* Main Agent Workspace: Left Direct ChatSidebar + Resizable Divider + Right Direct Command Panel */}
-      <main className="flex flex-1 min-h-0 w-full px-2 pb-2 gap-1 overflow-hidden relative">
-        {/* LEFT: Direct arc-ide ChatSidebar (includes session remembering, Ask Arc chips, & Fullscreen Floating Chat) */}
+      {/* Main Agent Workspace: Left Pico Chat + Resizable Divider + Right Borderless Circuit Workspace */}
+      <main className="flex flex-1 min-h-0 w-full px-2.5 pb-2.5 gap-2 overflow-hidden relative">
         {showChat && (
           <section
             style={{ width: `${chatWidth}px` }}
-            className="shrink-0 h-full min-w-[300px] flex flex-col rounded-2xl overflow-hidden bg-bg-panel shadow-panel relative"
+            className="shrink-0 h-full min-w-[300px] flex flex-col rounded-[14px] overflow-hidden bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)] border-0 relative"
           >
             <ChatSidebar
               key="pico-chat"
@@ -300,7 +234,7 @@ export default function App() {
               onUpdateControlPanel={setControlPanelConfig}
               history={chatMessages}
               onUpdateHistory={setChatMessages}
-              projectId="global"
+              projectId="arc-circuit-standalone"
               specialistAgentId="PICO"
               lockedmodePillar="PICO"
               uiState={picoUiState}
@@ -312,38 +246,28 @@ export default function App() {
           </section>
         )}
 
-        {/* CENTER: Resizable Drag Divider (Double-click toggles 38% / 50% split) */}
+        {/* Resizable Drag Divider (Double-click toggles compact / 50% split) */}
         {showChat && (
           <div
             onMouseDown={handleStartResize}
             onDoubleClick={handleToggleSplit}
-            title="Drag to resize | Double-click to toggle split"
+            title="Drag to resize"
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            className="group/divider shrink-0 w-[5px] cursor-col-resize z-30 flex items-center justify-center relative select-none"
+            className="group/divider shrink-0 w-[4px] -mx-[2px] cursor-col-resize z-30 flex items-center justify-center relative select-none"
           >
             <div className="absolute inset-y-0 -inset-x-[4px]" />
-            <div className="bg-transparent group-hover/divider:bg-primary/60 group-active/divider:bg-primary transition-all duration-150 w-[2px] h-[36%] min-h-[48px] rounded-[2px]" />
+            <div className="bg-transparent group-hover/divider:bg-white/25 group-active/divider:bg-blue-500/80 transition-all duration-150 w-[2px] h-[32%] min-h-[44px] rounded-full" />
           </div>
         )}
 
-        {/* RIGHT: Direct arc-ide PaneContainer Command Panel (Inner tabs, Snip Region, Fullscreen + Bottom Floating Chat) */}
+        {/* Right: Single-Surface Borderless Circuit Workspace (No redundant tab bar, Fullscreen button integrated) */}
         <section
           className={`flex-1 min-w-0 h-full flex flex-col relative ${
-            isAnyPaneFullscreen ? 'overflow-visible' : 'overflow-hidden rounded-2xl'
+            isAnyPaneFullscreen ? 'overflow-visible' : 'overflow-hidden rounded-[14px]'
           }`}
         >
-          <PaneContainer
-            paneId="arc-circuit-main-pane"
-            tiles={paneTiles}
-            activeTile={activeTile}
-            onSetActiveTile={handleSetActiveTile}
-            onCloseTile={handleCloseTile}
-            onAddTile={handleAddTile}
-            renderTileContent={renderTileContent}
-            canClose={paneTiles.length > 1}
-            hasWorkspaceDock={false}
-          />
+          <StudioCircuitPane paneId="arc-circuit-main-pane" />
         </section>
       </main>
     </div>

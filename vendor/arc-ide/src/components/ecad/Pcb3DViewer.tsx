@@ -39,6 +39,7 @@ import {
     type Pcb3dNetCopperIndex,
 } from './pcb3dNetCopperTrace';
 import { Pcb3dPlacementToolbar } from './Pcb3dPlacementToolbar';
+import { Pcb3dFloatingComponentBar } from './Pcb3dFloatingComponentBar';
 import { usePcb3dPlacementController } from './usePcb3dPlacementController';
 import {
     createPcb3dBoardGridOverlay,
@@ -114,11 +115,12 @@ interface CameraTransitionState {
     durationMs: number;
     startTarget: THREE.Vector3;
     endTarget: THREE.Vector3;
-    startPos: THREE.Vector3;
-    endPos: THREE.Vector3;
-    isFlipSide: boolean;
-    arcDir?: THREE.Vector3;
-    dist: number;
+    startRadius: number;
+    endRadius: number;
+    startPhi: number;
+    endPhi: number;
+    startTheta: number;
+    deltaTheta: number;
 }
 
 export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>(
@@ -236,6 +238,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const choreoSessionRef = useRef<Pcb3dChoreographySession | null>(null);
     const boardToWorldRef = useRef<PcbBoardToWorldTransform | null>(null);
     const compassNeedleRef = useRef<HTMLDivElement | null>(null);
+    const floatingBarElRef = useRef<HTMLDivElement | null>(null);
+    const syncFloatingBarRef = useRef<(() => void) | null>(null);
     const compassTmpRef = useRef({
         north: new THREE.Vector3(),
         right: new THREE.Vector3(),
@@ -251,7 +255,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const lastLoadedPathRef = useRef<string | null>(null);
     const loadedGlbKeyRef = useRef<string | null>(null);
     const expectedGlbKeyRef = useRef<string | null>(null);
-    expectedGlbKeyRef.current = pcb3dGlbPath ? `${pcb3dGlbPath}::${pcb3dRevision || '0'}` : null;
+    expectedGlbKeyRef.current = pcb3dGlbPath ? `${pcb3dGlbPath}::${pcb3dRevision || '0'}::s2` : null;
     const isActiveRef = useRef<boolean>(isActive);
     isActiveRef.current = isActive;
     const isSnipLockedRef = useRef<boolean>(isSnipLocked);
@@ -311,6 +315,31 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     isLoadingModelRef.current = isLoadingModel;
     const [modelReadyToken, setModelReadyToken] = useState(0);
     const [activePreset, setActivePreset] = useState<'iso' | 'top' | 'bottom' | null>('iso');
+    const activePresetRef = useRef<'iso' | 'top' | 'bottom' | null>('iso');
+    activePresetRef.current = activePreset;
+    const [isoAssistPulseKey, setIsoAssistPulseKey] = useState(0);
+    const [navModeAssistPulseKey, setNavModeAssistPulseKey] = useState(0);
+    const lastIsoAssistMsRef = useRef(0);
+    const lastNavAssistMsRef = useRef(0);
+    const triggerIsoAssistBlink = useCallback((force = false) => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!force && now - lastIsoAssistMsRef.current < 1600) return;
+        lastIsoAssistMsRef.current = now;
+        setIsoAssistPulseKey((k) => k + 1);
+    }, []);
+    const triggerIsoAssistBlinkRef = useRef(triggerIsoAssistBlink);
+    triggerIsoAssistBlinkRef.current = triggerIsoAssistBlink;
+    const triggerNavModeAssistBlink = useCallback((reason: 'locked_side' | 'pan_mode') => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastNavAssistMsRef.current < 2200) return;
+        lastNavAssistMsRef.current = now;
+        setNavModeAssistPulseKey((k) => k + 1);
+        if (reason === 'locked_side' || activePresetRef.current === 'top' || activePresetRef.current === 'bottom') {
+            triggerIsoAssistBlink(false);
+        }
+    }, [triggerIsoAssistBlink]);
+    const triggerNavModeAssistBlinkRef = useRef(triggerNavModeAssistBlink);
+    triggerNavModeAssistBlinkRef.current = triggerNavModeAssistBlink;
     const [navMode, setNavMode] = useState<Cad3dNavMode>('rotate');
     const navModeRef = useRef<Cad3dNavMode>('rotate');
     navModeRef.current = navMode;
@@ -333,6 +362,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         x: number;
         y: number;
     } | null>(null);
+    const draggingCompRef = useRef(draggingComp);
+    draggingCompRef.current = draggingComp;
     const [hoveredNet, setHoveredNet] = useState<{
         netName: string;
         layer: string;
@@ -463,7 +494,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             const refUpper = refKey.trim().toUpperCase();
             const isConnectedPart =
                 !isIsolatingNet || !connectedNetRefs || connectedNetRefs.size === 0 || connectedNetRefs.has(refUpper);
-            dyn.group.visible = isEffectiveShowParts && (isConnectedPart || !pcb3dDimOthers);
+            // Keep part group visible even when hiding 3D bodies so per-part silkscreen labels (U3, U4, ...)
+            // remain visible directly over the exposed pads while only role==='part' 3D meshes hide.
+            dyn.group.visible = !isIsolatingNet || isConnectedPart || !pcb3dDimOthers;
         }
 
         const shouldDim = Boolean(selectedRef && !isIsolatingNet && pcb3dDimOthers);
@@ -472,14 +505,15 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             if (!(obj instanceof THREE.Mesh)) return;
             const ud = obj.userData || {};
             const role: 'part' | 'substrate' | 'copper' = ud.pcbRole || 'copper';
+            const isPartSilk = Boolean(ud.isPartSilk);
             const mat = obj.material as any;
             if (!mat) return;
 
-            const partRef = role === 'part'
+            const partRef = (role === 'part' || isPartSilk)
                 ? String(ud.refName || obj.parent?.userData?.refName || '').trim().toUpperCase()
                 : '';
             const isConnectedPart =
-                role !== 'part' ||
+                (role !== 'part' && !isPartSilk) ||
                 !isIsolatingNet ||
                 !connectedNetRefs ||
                 connectedNetRefs.size === 0 ||
@@ -493,6 +527,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 // Hide stale pre-Auto-Layout board substrate/pads/traces while the dynamically resized
                 // live FR4 slab + live FastRoute copper overlay renders exact live board geometry.
                 obj.visible = false;
+            } else if (isPartSilk) {
+                obj.visible = !isIsolatingNet || isConnectedPart || !pcb3dDimOthers;
             } else if (role === 'substrate') {
                 // Keep PCB substrate, soldermask & silkscreen visible as a translucent ghost in
                 // Transparent Mesh & Net Isolation modes so traces/pads always keep full 3D board context.
@@ -649,29 +685,43 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
             const startOffset = startPos.clone().sub(startTarget);
             const endOffset = endPos.clone().sub(endTarget);
-            const isFlipSide = (startOffset.y * endOffset.y < 0);
+            const startSph = new THREE.Spherical().setFromVector3(startOffset);
+            const endSph = new THREE.Spherical().setFromVector3(endOffset);
 
-            let arcDir: THREE.Vector3 | undefined;
-            if (isFlipSide) {
-                const hx = (startOffset.x + endOffset.x) * 0.5;
-                const hz = (startOffset.z + endOffset.z) * 0.5;
-                const hLen = Math.hypot(hx, hz);
-                arcDir = hLen > 1e-3
-                    ? new THREE.Vector3(hx / hLen, 0, hz / hLen)
-                    : new THREE.Vector3(1, 0, 0);
+            const POLE_EPS = 0.06;
+            const startNearPole = startSph.phi < POLE_EPS || startSph.phi > Math.PI - POLE_EPS;
+            const endNearPole = endSph.phi < POLE_EPS || endSph.phi > Math.PI - POLE_EPS;
+
+            let startTheta = startSph.theta;
+            let endTheta = endSph.theta;
+            if (startNearPole && endNearPole) {
+                // Pure Top <-> Bottom flip: keep azimuth fixed at front (+Z, theta=0) so the board tilts
+                // smoothly straight over its front edge without any confusing sideways spin.
+                startTheta = 0;
+                endTheta = 0;
             }
+            const rawDeltaTheta = endTheta - startTheta;
+            const deltaTheta = Math.atan2(Math.sin(rawDeltaTheta), Math.cos(rawDeltaTheta));
+            const phiDelta = Math.abs(endSph.phi - startSph.phi);
+            const effectiveDuration =
+                durationMs <= 0
+                    ? 0
+                    : phiDelta > Math.PI * 0.62
+                      ? Math.max(durationMs, 800)
+                      : Math.max(durationMs, 560);
 
             transitionRef.current = {
                 active: true,
                 startTime: typeof performance !== 'undefined' ? performance.now() : Date.now(),
-                durationMs,
+                durationMs: effectiveDuration,
                 startTarget,
                 endTarget,
-                startPos,
-                endPos,
-                isFlipSide,
-                arcDir,
-                dist: Math.max(endOffset.length(), 1e-4),
+                startRadius: Math.max(startSph.radius, 1e-4),
+                endRadius: Math.max(endSph.radius, 1e-4),
+                startPhi: Math.max(0.001, Math.min(Math.PI - 0.001, startSph.phi)),
+                endPhi: Math.max(0.001, Math.min(Math.PI - 0.001, endSph.phi)),
+                startTheta,
+                deltaTheta,
             };
             requestRenderRef.current?.(true);
         },
@@ -699,7 +749,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 );
             }
 
-            animateCameraTo(b.center, targetPos, animate ? 420 : 0);
+            animateCameraTo(b.center, targetPos, animate ? 640 : 0);
         },
         [animateCameraTo, updateViewportMeta]
     );
@@ -900,10 +950,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     useEffect(() => {
         const camY = cameraRef.current?.position.y ?? 0;
         if (gridRef.current && boundsRef.current && cameraRef.current) {
-            gridRef.current.visible =
-                placementCtrl.showGrid &&
-                placementCtrl.lockSide === 'free' &&
-                camY >= boundsRef.current.substrateMidY - 0.0005;
+            gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
         }
         syncPcb3dBoardGridOverlay(boardGridRef.current, {
             showGrid: !liveOverlayBoundsRef.current && (placementCtrl.showGrid),
@@ -1110,6 +1157,116 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             el.style.transform = `rotate(${deg.toFixed(1)}deg)`;
         };
 
+        const floatUnionBox = new THREE.Box3();
+        const floatPartBox = new THREE.Box3();
+        const floatCorner = new THREE.Vector3();
+
+        const syncFloatingComponentBar = () => {
+            const el = floatingBarElRef.current;
+            if (!el) return;
+            const hideBar = () => {
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+            };
+            if (draggingCompRef.current || isSnipLockedRef.current) {
+                hideBar();
+                return;
+            }
+            const rawRefs = placementCtrlRef.current?.effectiveSelectedRefsRef.current || [];
+            const refs =
+                rawRefs.length > 0
+                    ? rawRefs
+                    : selectedRefRef.current
+                      ? [selectedRefRef.current.trim().toUpperCase()]
+                      : [];
+            if (refs.length === 0) {
+                hideBar();
+                return;
+            }
+
+            floatUnionBox.makeEmpty();
+            for (const r of refs) {
+                const upper = r.trim().toUpperCase();
+                const dyn = dynamicPartGroupsRef.current.get(upper);
+                if (dyn && dyn.group.visible) {
+                    dyn.group.updateWorldMatrix(true, true);
+                    floatPartBox.setFromObject(dyn.group);
+                    if (!floatPartBox.isEmpty()) {
+                        floatUnionBox.union(floatPartBox);
+                        continue;
+                    }
+                }
+                const cached = componentBoxesRef.current.get(upper);
+                if (cached && !cached.isEmpty()) {
+                    floatUnionBox.union(cached);
+                }
+            }
+
+            if (floatUnionBox.isEmpty()) {
+                hideBar();
+                return;
+            }
+
+            const w = host.clientWidth;
+            const h = host.clientHeight;
+            if (w <= 0 || h <= 0) {
+                hideBar();
+                return;
+            }
+
+            camera.updateMatrixWorld();
+            const xs = [floatUnionBox.min.x, floatUnionBox.max.x];
+            const ys = [floatUnionBox.min.y, floatUnionBox.max.y];
+            const zs = [floatUnionBox.min.z, floatUnionBox.max.z];
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let minY = Infinity;
+            let maxY = -Infinity;
+            let visibleCornerCount = 0;
+
+            for (let ix = 0; ix < 2; ix++) {
+                for (let iy = 0; iy < 2; iy++) {
+                    for (let iz = 0; iz < 2; iz++) {
+                        floatCorner.set(xs[ix], ys[iy], zs[iz]).project(camera);
+                        if (floatCorner.z <= 1.0 && floatCorner.z >= -1.0) {
+                            visibleCornerCount++;
+                        }
+                        const sx = (floatCorner.x * 0.5 + 0.5) * w;
+                        const sy = (-floatCorner.y * 0.5 + 0.5) * h;
+                        if (sx < minX) minX = sx;
+                        if (sx > maxX) maxX = sx;
+                        if (sy < minY) minY = sy;
+                        if (sy > maxY) maxY = sy;
+                    }
+                }
+            }
+
+            if (visibleCornerCount === 0 || !Number.isFinite(minX)) {
+                hideBar();
+                return;
+            }
+
+            const barW = el.offsetWidth || 260;
+            const barH = el.offsetHeight || 36;
+            const padX = 12;
+            const topSafe = 66;
+            const bottomSafe = 68;
+            const centerX = (minX + maxX) * 0.5;
+            const x = Math.max(padX, Math.min(w - barW - padX, centerX - barW * 0.5));
+
+            let y = minY - barH - 14;
+            if (y < topSafe) {
+                const belowY = maxY + 14;
+                y = belowY + barH <= h - bottomSafe ? belowY : topSafe;
+            }
+            y = Math.max(topSafe, Math.min(h - barH - bottomSafe, y));
+
+            el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+            el.style.opacity = '1';
+            el.style.pointerEvents = 'auto';
+        };
+        syncFloatingBarRef.current = syncFloatingComponentBar;
+
         const renderTick = () => {
             rafId = 0;
             if (disposed || !isActiveRef.current) return;
@@ -1119,38 +1276,27 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 const tr = transitionRef.current;
                 if (tr && tr.active) {
                     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                    const rawT = Math.min(1, Math.max(0, (now - tr.startTime) / tr.durationMs));
-                    // Quintic smoothstep for fluid camera flight + spherical orbital interpolation
-                    const ease = rawT < 0.5
-                        ? 16 * rawT * rawT * rawT * rawT * rawT
-                        : 1 - Math.pow(-2 * rawT + 2, 5) / 2;
+                    const rawT = Math.min(1, Math.max(0, (now - tr.startTime) / Math.max(tr.durationMs, 1)));
+                    // Silky cubic ease-in-out for calm, predictable orbital camera transitions
+                    const ease =
+                        rawT < 0.5
+                            ? 4 * rawT * rawT * rawT
+                            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
                     controls.target.lerpVectors(tr.startTarget, tr.endTarget, ease);
 
-                    const startOffset = tr.startPos.clone().sub(tr.startTarget);
-                    const endOffset = tr.endPos.clone().sub(tr.endTarget);
-                    const startLen = Math.max(startOffset.length(), 1e-4);
-                    const endLen = Math.max(endOffset.length(), 1e-4);
-                    const interpLen = startLen * Math.pow(endLen / startLen, ease);
-
-                    if (tr.isFlipSide && tr.arcDir) {
-                        const curOffset = new THREE.Vector3().lerpVectors(startOffset, endOffset, ease);
-                        const bulge = Math.sin(ease * Math.PI) * tr.dist * 0.45;
-                        curOffset.addScaledVector(tr.arcDir, bulge);
-                        curOffset.setLength(interpLen);
-                        camera.position.copy(controls.target).add(curOffset);
-                    } else {
-                        const dirA = startOffset.clone().divideScalar(startLen);
-                        const dirB = endOffset.clone().divideScalar(endLen);
-                        const curDir = new THREE.Vector3().lerpVectors(dirA, dirB, ease);
-                        if (curDir.lengthSq() > 1e-8) {
-                            curDir.normalize();
-                            camera.position.copy(controls.target).addScaledVector(curDir, interpLen);
-                        } else {
-                            camera.position.lerpVectors(tr.startPos, tr.endPos, ease);
-                        }
-                    }
+                    const curRadius = tr.startRadius * Math.pow(tr.endRadius / tr.startRadius, ease);
+                    const curPhi = Math.max(
+                        0.001,
+                        Math.min(Math.PI - 0.001, tr.startPhi + (tr.endPhi - tr.startPhi) * ease)
+                    );
+                    const curTheta = tr.startTheta + tr.deltaTheta * ease;
+                    const curOffset = new THREE.Vector3().setFromSphericalCoords(curRadius, curPhi, curTheta);
+                    camera.position.copy(controls.target).add(curOffset);
                     camera.lookAt(controls.target);
+                    if (boundsRef.current) {
+                        syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
+                    }
 
                     if (rawT >= 1) {
                         transitionRef.current = null;
@@ -1207,7 +1353,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     if (boundsRef.current) {
                         syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
                         if (gridRef.current) {
-                            gridRef.current.visible = (placementCtrlRef.current?.showGrid ?? true) && (placementCtrlRef.current?.lockSide ?? 'free') === 'free' && camera.position.y >= boundsRef.current.substrateMidY - 0.0005;
+                            gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
                         }
                         syncPcb3dBoardGridOverlay(boardGridRef.current, {
                             showGrid: !liveOverlayBoundsRef.current && (placementCtrlRef.current?.showGrid ?? true),
@@ -1218,6 +1364,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     }
                     renderer.render(scene, camera);
                     syncCompassNeedle();
+                    syncFloatingComponentBar();
                 }
 
                 if ((transitionAnimating || choreoAnimating || dampingStep.keepAlive || needsRender) && !rafId) {
@@ -1319,6 +1466,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 if (!isControlsDragging) {
                     scheduleSettledHighDpiFrame();
                 }
+            },
+            onRotateBlocked: (reason) => {
+                triggerNavModeAssistBlinkRef.current(reason);
             },
             requestRender,
         });
@@ -1454,7 +1604,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 copperIndex: pcbCopperIndexRef.current,
                 boardToWorld: boardToWorldRef.current,
                 isXray: pcb3dXrayRef.current,
-                isolatedNet: selectedNetRef.current,
+                isolatedNet: useEcadStore.getState().pcb3dDimOthers ? selectedNetRef.current : null,
             });
             return hit ? { hit, localX, localY, rect } : null;
         };
@@ -1513,8 +1663,41 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             }
         };
 
+        let dragWiggleTrack: {
+            active: boolean;
+            button: number;
+            startX: number;
+            startY: number;
+            lastX: number;
+            lastY: number;
+            dirX: number;
+            dirY: number;
+            reversals: number;
+            startedAt: number;
+            triggered: boolean;
+        } | null = null;
+
         const onPointerDown = (e: PointerEvent) => {
-            if (!isActiveRef.current || isSnipLockedRef.current || e.button !== 0) return;
+            if (!isActiveRef.current || isSnipLockedRef.current) return;
+            const curLockedSide = placementCtrlRef.current?.lockSideRef.current || 'free';
+            if ((e.button === 0 || e.button === 2) && (curLockedSide !== 'free' || navModeRef.current === 'pan')) {
+                dragWiggleTrack = {
+                    active: true,
+                    button: e.button,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    lastX: e.clientX,
+                    lastY: e.clientY,
+                    dirX: 0,
+                    dirY: 0,
+                    reversals: 0,
+                    startedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+                    triggered: false,
+                };
+            } else {
+                dragWiggleTrack = null;
+            }
+            if (e.button !== 0) return;
             pointerDownInfo = { x: e.clientX, y: e.clientY, button: e.button };
             if (hoverHighlightGroupRef.current || lastHoveredRefKey !== null) {
                 clearHoverState();
@@ -1705,6 +1888,41 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 return;
             }
 
+            if (dragWiggleTrack && dragWiggleTrack.active && !dragWiggleTrack.triggered && e.buttons !== 0) {
+                const lockedNow = (placementCtrlRef.current?.lockSideRef.current || 'free') !== 'free';
+                const isPanNow = navModeRef.current === 'pan';
+                if (lockedNow || isPanNow) {
+                    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                    if ((e.buttons & 2) !== 0 && lockedNow && Math.hypot(e.clientX - dragWiggleTrack.startX, e.clientY - dragWiggleTrack.startY) > 16) {
+                        dragWiggleTrack.triggered = true;
+                        triggerNavModeAssistBlinkRef.current('locked_side');
+                    } else if ((e.buttons & 1) !== 0) {
+                        const dx = e.clientX - dragWiggleTrack.lastX;
+                        const dy = e.clientY - dragWiggleTrack.lastY;
+                        if (Math.abs(dx) >= 10) {
+                            const s = Math.sign(dx);
+                            if (dragWiggleTrack.dirX !== 0 && s !== dragWiggleTrack.dirX) {
+                                dragWiggleTrack.reversals += 1;
+                            }
+                            dragWiggleTrack.dirX = s;
+                            dragWiggleTrack.lastX = e.clientX;
+                        }
+                        if (Math.abs(dy) >= 10) {
+                            const s = Math.sign(dy);
+                            if (dragWiggleTrack.dirY !== 0 && s !== dragWiggleTrack.dirY) {
+                                dragWiggleTrack.reversals += 1;
+                            }
+                            dragWiggleTrack.dirY = s;
+                            dragWiggleTrack.lastY = e.clientY;
+                        }
+                        if (dragWiggleTrack.reversals >= 1 && nowMs - dragWiggleTrack.startedAt <= 1500) {
+                            dragWiggleTrack.triggered = true;
+                            triggerNavModeAssistBlinkRef.current(lockedNow ? 'locked_side' : 'pan_mode');
+                        }
+                    }
+                }
+            }
+
             if (!isActiveRef.current || isSnipLockedRef.current || e.buttons !== 0) {
                 clearHoverState();
                 return;
@@ -1830,6 +2048,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 }
             }
 
+            dragWiggleTrack = null;
             const down = pointerDownInfo;
             pointerDownInfo = null;
             if (!down || down.button !== 0 || e.button !== 0 || e.detail > 1) return;
@@ -1851,6 +2070,13 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 placementCtrlRef.current?.handleClearMultiSelection();
                 selectRefRef.current(null);
                 selectNetRef.current(traceRes.hit.netName);
+                const isTopOrFlatView =
+                    activePresetRef.current === 'top' ||
+                    activePresetRef.current === 'bottom' ||
+                    (placementCtrlRef.current?.lockSideRef.current ?? 'free') !== 'free';
+                if (isTopOrFlatView) {
+                    triggerIsoAssistBlinkRef.current(true);
+                }
                 const st = useEcadStore.getState();
                 if (st.isInspectorOpen && st.inspectorTab !== 'nets') {
                     st.setInspectorTab('nets');
@@ -1883,6 +2109,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         };
 
         const onPointerLeave = () => {
+            dragWiggleTrack = null;
             if (!activePartDrag) {
                 pointerDownInfo = null;
                 clearHoverState();
@@ -1933,7 +2160,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             applyDprIfNeeded(dprConfigRef.current.settledDpr);
             controls.update();
             if (gridRef.current && boundsRef.current) {
-                gridRef.current.visible = (placementCtrlRef.current?.showGrid ?? true) && (placementCtrlRef.current?.lockSide ?? 'free') === 'free' && camera.position.y >= boundsRef.current.substrateMidY - 0.0005;
+                gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
             }
             syncPcb3dBoardGridOverlay(boardGridRef.current, {
                 showGrid: !liveOverlayBoundsRef.current && (placementCtrlRef.current?.showGrid ?? true),
@@ -2100,6 +2327,21 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     }, [isActive, isSnipLocked, pcb3dShowParts]);
 
     useEffect(() => {
+        const raf = requestAnimationFrame(() => {
+            syncFloatingBarRef.current?.();
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [
+        selectedRef,
+        placementCtrl.effectiveSelectedRefs,
+        draggingComp,
+        modelReadyToken,
+        isEditMode,
+        placementCtrl.lockSide,
+        project?.pcb_footprints,
+    ]);
+
+    useEffect(() => {
         const readTelemetry = (): EcadCameraTelemetry => {
             const cam = cameraRef.current;
             const ctrl = controlsRef.current;
@@ -2151,7 +2393,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     cam.updateProjectionMatrix();
                     renderer.setSize(host.clientWidth, host.clientHeight);
                     if (gridRef.current && boundsRef.current) {
-                        gridRef.current.visible = (placementCtrlRef.current?.showGrid ?? true) && (placementCtrlRef.current?.lockSide ?? 'free') === 'free' && cam.position.y >= boundsRef.current.substrateMidY - 0.0005;
+                        gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
                     }
                     syncPcb3dBoardGridOverlay(boardGridRef.current, {
                         showGrid: !liveOverlayBoundsRef.current && (placementCtrlRef.current?.showGrid ?? true),
@@ -2297,7 +2539,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
         if (!scene || !renderer || !camera) return;
 
-        const targetGlbKey = `${pcb3dGlbPath}::${pcb3dRevision || '0'}`;
+        const targetGlbKey = `${pcb3dGlbPath}::${pcb3dRevision || '0'}::s2`;
         if (loadedGlbKeyRef.current === targetGlbKey && batchedRootRef.current) {
             if (!boundsRef.current) {
                 const box = new THREE.Box3().setFromObject(batchedRootRef.current);
@@ -2416,6 +2658,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             const grid = new THREE.GridHelper(gridSize, 24, 0x475569, 0x242d3d);
             grid.position.set(center.x, box.min.y - Math.max(r * 0.05, 0.002), center.z);
             grid.raycast = () => {};
+            grid.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
             scene.add(grid);
             gridRef.current = grid;
 
@@ -2770,10 +3013,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             ) : null}
 
             {modelReadyToken > 0 && !loadError && (
-                <InlineTooltip label="North / Top View" side="left">
+                <InlineTooltip label="Top View" side="left">
                     <button
                         type="button"
-                        aria-label="Board North Orientation"
+                        aria-label="Board Top Orientation"
                         onClick={() => {
                             setNavMode('pan');
                             if (placementCtrl.lockSide !== 'free') {
@@ -2781,15 +3024,15 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                             }
                             setCameraPreset('top', true);
                         }}
-                        className="absolute bottom-4 right-4 z-30 h-10 w-10 rounded-xl bg-[#161B24] hover:bg-[#222834] border-0 flex flex-col items-center justify-center cursor-pointer transition-colors"
+                        className="absolute bottom-4 right-4 z-30 h-10 w-11 rounded-xl bg-[#161B24] hover:bg-[#222834] border-0 flex flex-col items-center justify-center cursor-pointer transition-colors"
                         style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)' }}
                     >
                         <div
                             ref={compassNeedleRef}
                             className="flex flex-col items-center leading-none transition-transform duration-75"
                         >
-                            <span className="text-[10px] text-[#38BDF8] font-bold leading-none">▲</span>
-                            <span className="text-[10px] font-mono font-bold text-[#E2E8F0] leading-none mt-0.5">N</span>
+                            <span className="text-[9px] text-[#38BDF8] font-bold leading-none">▲</span>
+                            <span className="text-[9px] font-mono font-bold tracking-wider text-[#E2E8F0] leading-none mt-0.5">TOP</span>
                         </div>
                     </button>
                 </InlineTooltip>
@@ -2829,9 +3072,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         {draggingComp.side === 'bottom' ? 'arrow_downward' : 'arrow_upward'}
                     </span>
                     <span className="font-mono font-semibold text-white">{draggingComp.reference}</span>
-                    {draggingComp.footprint && (
-                        <span className="font-mono text-[10px] text-[#CBD5E1] max-w-[150px] truncate">
-                            {draggingComp.footprint}
+                    {draggingComp.value && (
+                        <span className="text-[#CBD5E1] max-w-[120px] truncate">
+                            {draggingComp.value}
                         </span>
                     )}
                 </div>
@@ -2855,13 +3098,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         {hoveredComp.side === 'bottom' ? 'arrow_downward' : 'arrow_upward'}
                     </span>
                     <span className="font-mono font-semibold text-white">{hoveredComp.reference}</span>
-                    {hoveredComp.footprint && (
-                        <span className="font-mono text-[10px] text-[#CBD5E1] max-w-[140px] truncate">
-                            {hoveredComp.footprint}
-                        </span>
-                    )}
                     {hoveredComp.value && (
-                        <span className="text-text-secondary max-w-[90px] truncate">{hoveredComp.value}</span>
+                        <span className="text-text-secondary max-w-[120px] truncate">{hoveredComp.value}</span>
                     )}
                 </div>
             )}
@@ -2885,6 +3123,71 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     </span>
                 </div>
             )}
+
+            {!hideDocks &&
+                !draggingComp &&
+                (placementCtrl.effectiveSelectedRefs.length > 0 || Boolean(selectedComponentInfo)) && (
+                    <Pcb3dFloatingComponentBar
+                        containerRef={floatingBarElRef}
+                        selectedRefs={placementCtrl.effectiveSelectedRefs}
+                        selectedComponentInfo={selectedComponentInfo}
+                        canEditPlacement={Boolean(project?.pcb_path && pcb3dGlbPath && !loadError)}
+                        isMoveModeActive={isEditMode || placementCtrl.lockSide !== 'free'}
+                        hasEdgeFlushSelection={placementCtrl.hasEdgeFlushSelection}
+                        placementDirty={pcbPlacementDirty}
+                        isRoutingDeferred={isRoutingDeferredPcb}
+                        isAutoArranging={Boolean(placementCtrl.isAutoArranging || isRendering)}
+                        dimOthers={pcb3dDimOthers}
+                        canViewSchematic={Boolean(project?.root_sch_path)}
+                        canViewPcb={Boolean(project?.pcb_path)}
+                        onEnterMoveMode={() => {
+                            if (isEditMode && placementCtrl.lockSide !== 'free') {
+                                setIsEditMode(false);
+                                setNavMode('rotate');
+                                placementCtrl.handleChangeLockSide('free');
+                                return;
+                            }
+                            const targetSide = selectedComponentInfo?.side === 'bottom' ? 'bottom' : 'top';
+                            setIsEditMode(true);
+                            setNavMode('pan');
+                            placementCtrl.handleChangeLockSide(targetSide);
+                        }}
+                        onRotateSelected={placementCtrl.handleRotateSelected}
+                        onFlipSelected={placementCtrl.handleFlipSelected}
+                        onSnapFlushToEdge={placementCtrl.handleSnapSelectedFlushToEdge}
+                        onAlignSelected={placementCtrl.handleAlignSelected}
+                        onAutoArrange={() => {
+                            void placementCtrl.handleAutoArrange3d();
+                        }}
+                        onRouteNow={() => {
+                            void runDeferredPcbRouting({ stayIn3d: true });
+                        }}
+                        onToggleDimOthers={() => setPcb3dDimOthers(!pcb3dDimOthers)}
+                        onViewSchematic={() => setActiveTab('schematic')}
+                        onViewPcb={() => setActiveTab('pcb_2d')}
+                        onMentionInArc={
+                            selectedComponentInfo
+                                ? () => {
+                                      const st = useEcadStore.getState();
+                                      mentionCircuitComponentToArc({
+                                          reference: selectedComponentInfo.reference,
+                                          value: selectedComponentInfo.value,
+                                          project: st.project,
+                                          netlist: st.netlist,
+                                          activeTab: st.activeTab,
+                                          activeSheetIndex: st.activeSheetIndex,
+                                          pcb2dStack3d: st.pcb2dStack3d,
+                                      });
+                                  }
+                                : undefined
+                        }
+                        onClearSelection={() => {
+                            placementCtrl.handleClearMultiSelection();
+                            selectRef(null);
+                            selectNet(null);
+                        }}
+                    />
+                )}
 
             {!hideDocks && (Boolean(project?.pcb_path && pcb3dGlbPath && !loadError) || Boolean(selectedComponentInfo || selectedNet)) && (
                 <Pcb3dPlacementToolbar
@@ -3005,6 +3308,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                             aria-label={preset.label}
                                             onClick={() => {
                                                 if (preset.id === 'iso') {
+                                                    setIsoAssistPulseKey(0);
+                                                    setNavModeAssistPulseKey(0);
                                                     setIsEditMode(false);
                                                     setNavMode('rotate');
                                                     placementCtrl.handleChangeLockSide('free');
@@ -3033,9 +3338,30 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                                     className="absolute inset-0 rounded-lg bg-[#2563EB] shadow-sm"
                                                 />
                                             )}
-                                            <span className="material-symbols-outlined text-[15px] relative z-10">
+                                            {preset.id === 'iso' && !isActive && isoAssistPulseKey > 0 && (
+                                                <motion.span
+                                                    key={`iso-assist-${isoAssistPulseKey}`}
+                                                    initial={{ opacity: 0, scale: 0.92 }}
+                                                    animate={{
+                                                        opacity: [0, 0.95, 0.12, 0.95, 0],
+                                                        scale: [0.95, 1.2, 0.98, 1.2, 1],
+                                                    }}
+                                                    transition={{ duration: 1.15, times: [0, 0.22, 0.5, 0.76, 1], ease: 'easeInOut' }}
+                                                    className="pointer-events-none absolute inset-0 rounded-lg bg-[#38BDF8]/35 ring-2 ring-[#38BDF8]"
+                                                />
+                                            )}
+                                            <motion.span
+                                                key={preset.id === 'iso' && !isActive && isoAssistPulseKey > 0 ? `iso-icon-${isoAssistPulseKey}` : preset.id}
+                                                animate={
+                                                    preset.id === 'iso' && !isActive && isoAssistPulseKey > 0
+                                                        ? { scale: [1, 1.22, 1, 1.22, 1] }
+                                                        : undefined
+                                                }
+                                                transition={{ duration: 1.15, times: [0, 0.22, 0.5, 0.76, 1], ease: 'easeInOut' }}
+                                                className="material-symbols-outlined text-[15px] relative z-10"
+                                            >
                                                 {preset.icon}
-                                            </span>
+                                            </motion.span>
                                         </button>
                                     </InlineTooltip>
                                 );
@@ -3084,6 +3410,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 activeTone="blue"
                                 aria-label={placementCtrl.lockSide !== 'free' || navMode === 'pan' ? "Pan / Move" : "Rotate"}
                                 onClick={() => {
+                                    setNavModeAssistPulseKey(0);
+                                    setIsoAssistPulseKey(0);
                                     if (placementCtrl.lockSide !== 'free') {
                                         setIsEditMode(false);
                                         setNavMode('rotate');
@@ -3092,11 +3420,35 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                     }
                                     setNavMode((prev) => (prev === 'rotate' ? 'pan' : 'rotate'));
                                 }}
-                                className={`w-7 h-7 ${placementCtrl.lockSide === 'free' && navMode === 'rotate' ? 'bg-elevated' : ''}`}
+                                className={`relative w-7 h-7 ${placementCtrl.lockSide === 'free' && navMode === 'rotate' ? 'bg-elevated' : ''}`}
                             >
-                                <span className="material-symbols-outlined text-[15px]">
+                                {(placementCtrl.lockSide !== 'free' || navMode === 'pan') && navModeAssistPulseKey > 0 && (
+                                    <motion.span
+                                        key={`nav-assist-${navModeAssistPulseKey}`}
+                                        initial={{ opacity: 0 }}
+                                        animate={{
+                                            opacity: [0, 1, 0.12, 1, 0],
+                                        }}
+                                        transition={{ duration: 1.15, times: [0, 0.22, 0.5, 0.76, 1], ease: 'easeInOut' }}
+                                        className="pointer-events-none absolute inset-0 rounded-lg bg-[#F59E0B]/60 ring-2 ring-inset ring-white/95"
+                                    />
+                                )}
+                                <motion.span
+                                    key={
+                                        (placementCtrl.lockSide !== 'free' || navMode === 'pan') && navModeAssistPulseKey > 0
+                                            ? `nav-icon-${navModeAssistPulseKey}`
+                                            : 'nav-icon-idle'
+                                    }
+                                    animate={
+                                        (placementCtrl.lockSide !== 'free' || navMode === 'pan') && navModeAssistPulseKey > 0
+                                            ? { scale: [1, 1.24, 1, 1.24, 1] }
+                                            : undefined
+                                    }
+                                    transition={{ duration: 1.15, times: [0, 0.22, 0.5, 0.76, 1], ease: 'easeInOut' }}
+                                    className="material-symbols-outlined text-[15px] relative z-10"
+                                >
                                     {placementCtrl.lockSide !== 'free' || navMode === 'pan' ? 'pan_tool' : '3d_rotation'}
-                                </span>
+                                </motion.span>
                             </GlidingDockButton>
                             <GlidingDockButton
                                 itemId="transparent-mesh"

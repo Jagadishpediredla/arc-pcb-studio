@@ -247,6 +247,107 @@ fn load_structured_from_kicad_xml(sch_path: &Path) -> Option<StructuredNetlist> 
     xml.and_then(|s| parse_kicad_xml_structured(&s))
 }
 
+fn extract_sch_excluded_refs(sch_path: &Path) -> HashSet<String> {
+    let mut excluded = HashSet::new();
+    let Some(dir) = sch_path.parent() else { return excluded; };
+    let mut sch_files: Vec<PathBuf> = vec![sch_path.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let fp = e.path();
+            if fp.extension().and_then(|s| s.to_str()) == Some("kicad_sch") && fp != sch_path {
+                sch_files.push(fp);
+            }
+        }
+    }
+    for sf in sch_files {
+        let Ok(raw) = fs::read_to_string(&sf) else { continue };
+        let Ok(ast) = parse_sexpr(&raw) else { continue };
+        for child in ast.children().iter().skip(1) {
+            if child.tag_name() != Some("symbol") || child.find_child("lib_id").is_none() {
+                continue;
+            }
+            let has_ex_tag = child
+                .find_child("exclude_from_board")
+                .and_then(|n| n.children().get(1))
+                .and_then(|n| n.as_str())
+                .map(|s| s == "yes")
+                .unwrap_or(false);
+            let mut has_ex_prop = false;
+            if !has_ex_tag {
+                for prop in child.find_children("property") {
+                    let pname = prop.children().get(1).and_then(|n| n.as_str()).unwrap_or("").trim();
+                    let pval = prop.children().get(2).and_then(|n| n.as_str()).unwrap_or("").trim();
+                    if (pname.eq_ignore_ascii_case("exclude_from_board")
+                        || pname.eq_ignore_ascii_case("kicad_exclude_from_board"))
+                        && matches!(pval.to_ascii_lowercase().as_str(), "" | "1" | "true" | "yes")
+                    {
+                        has_ex_prop = true;
+                        break;
+                    }
+                }
+            }
+            if !has_ex_tag && !has_ex_prop {
+                continue;
+            }
+            for prop in child.find_children("property") {
+                if prop.children().get(1).and_then(|n| n.as_str()) == Some("Reference") {
+                    if let Some(r) = prop.children().get(2).and_then(|n| n.as_str()) {
+                        let rt = r.trim();
+                        if !rt.is_empty() && !rt.starts_with('#') {
+                            excluded.insert(rt.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    excluded
+}
+
+fn load_structured_from_native_ast(sch_path: &Path) -> Option<StructuredNetlist> {
+    let data = super::native_standalone::netlist_erc::extract_netlist_native(sch_path).ok()?;
+    let excluded_refs = extract_sch_excluded_refs(sch_path);
+    let mut components: Vec<SyncComponent> = Vec::with_capacity(data.components.len());
+    for c in data.components {
+        if c.reference.trim().is_empty() || c.reference.starts_with('#') || excluded_refs.contains(&c.reference) {
+            continue;
+        }
+        let fp = if !c.footprint.trim().is_empty() {
+            c.footprint.trim().to_string()
+        } else {
+            super::sch_block_symbols::fallback_default_footprint_for_symbol(&c.lib_id, &c.value)
+                .unwrap_or("")
+                .to_string()
+        };
+        components.push(SyncComponent {
+            reference: c.reference,
+            value: c.value,
+            footprint: fp,
+        });
+    }
+    if components.is_empty() {
+        return None;
+    }
+    let mut nets: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for net in data.nets {
+        let mut pairs = Vec::with_capacity(net.nodes.len());
+        for node in net.nodes {
+            if !excluded_refs.contains(&node.ref_des) {
+                pairs.push((node.ref_des, node.pin));
+            }
+        }
+        if !pairs.is_empty() {
+            nets.insert(net.name, pairs);
+        }
+    }
+    Some(StructuredNetlist {
+        source: "rust_native_sch",
+        components,
+        excluded_refs,
+        nets,
+    })
+}
+
 fn load_structured_from_kicad_json(sch_path: &Path) -> Option<StructuredNetlist> {
     let kj_path = sch_path.parent()?.join("kicad.json");
     if !kj_path.is_file() {
@@ -254,15 +355,39 @@ fn load_structured_from_kicad_json(sch_path: &Path) -> Option<StructuredNetlist>
     }
     let raw = fs::read_to_string(&kj_path).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
-    let sheets = data.get("sheets").and_then(|v| v.as_array())?;
+
+    let mut comp_groups: Vec<&Vec<Value>> = Vec::new();
+    if let Some(blocks) = data.get("blocks").and_then(|v| v.as_array()) {
+        for blk in blocks {
+            if let Some(comps) = blk.get("components").and_then(|v| v.as_array()) {
+                comp_groups.push(comps);
+            }
+        }
+    }
+    if let Some(sheets) = data.get("sheets").and_then(|v| v.as_array()) {
+        for sheet in sheets {
+            if let Some(comps) = sheet.get("components").and_then(|v| v.as_array()) {
+                comp_groups.push(comps);
+            }
+            if let Some(blocks) = sheet.get("blocks").and_then(|v| v.as_array()) {
+                for blk in blocks {
+                    if let Some(comps) = blk.get("components").and_then(|v| v.as_array()) {
+                        comp_groups.push(comps);
+                    }
+                }
+            }
+        }
+    }
+    if comp_groups.is_empty() {
+        return None;
+    }
 
     let mut comp_by_ref: HashMap<String, SyncComponent> = HashMap::new();
     let mut comp_order: Vec<String> = Vec::new();
     let mut excluded_refs: HashSet<String> = HashSet::new();
     let mut nets: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
 
-    for sheet in sheets {
-        let Some(comps) = sheet.get("components").and_then(|v| v.as_array()) else { continue };
+    for comps in comp_groups {
         for comp in comps {
             let Some(cobj) = comp.as_object() else { continue };
             let reference = cobj
@@ -304,7 +429,14 @@ fn load_structured_from_kicad_json(sch_path: &Path) -> Option<StructuredNetlist>
                 .filter(|s| !s.is_empty())
                 .unwrap_or(default_val)
                 .to_string();
-            let footprint = cobj.get("fp").or_else(|| cobj.get("footprint")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let raw_fp = cobj.get("fp").or_else(|| cobj.get("footprint")).and_then(|v| v.as_str()).unwrap_or("").trim();
+            let footprint = if !raw_fp.is_empty() {
+                raw_fp.to_string()
+            } else {
+                super::sch_block_symbols::fallback_default_footprint_for_symbol(lib_id, &value)
+                    .unwrap_or("")
+                    .to_string()
+            };
 
             if let Some(existing) = comp_by_ref.get_mut(&reference) {
                 if existing.footprint.is_empty() && !footprint.is_empty() { existing.footprint = footprint; }
@@ -338,12 +470,18 @@ fn load_structured_from_kicad_json(sch_path: &Path) -> Option<StructuredNetlist>
 
 pub(crate) fn load_structured_netlist(sch_path: &Path, prefer_kicad_json: bool) -> Option<StructuredNetlist> {
     if !prefer_kicad_json {
-        if let Some(xml_netlist) = load_structured_from_kicad_xml(sch_path) {
-            return Some(xml_netlist);
+        // Pure-Rust schematic AST extraction requires zero external KiCad CLI dependency.
+        if let Some(native_netlist) = load_structured_from_native_ast(sch_path) {
+            return Some(native_netlist);
         }
-        return load_structured_from_kicad_json(sch_path);
+        if let Some(json_netlist) = load_structured_from_kicad_json(sch_path) {
+            return Some(json_netlist);
+        }
+        return load_structured_from_kicad_xml(sch_path);
     }
-    load_structured_from_kicad_json(sch_path).or_else(|| load_structured_from_kicad_xml(sch_path))
+    load_structured_from_kicad_json(sch_path)
+        .or_else(|| load_structured_from_native_ast(sch_path))
+        .or_else(|| load_structured_from_kicad_xml(sch_path))
 }
 
 pub(crate) fn extract_sch_bom_dnp_flags(sch_path: &Path) -> (HashMap<String, bool>, HashMap<String, bool>) {

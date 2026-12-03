@@ -363,7 +363,7 @@ pub fn build_subsystem_specs(sub: &str, p: &CalcParams) -> Vec<SupportingCompone
         let r_top = round_to_e12((r_bot * ((p.vout_v / p.vref_v.max(0.4)) - 1.0)).max(1000.0));
         let i_sat = (p.i_load_a.max(0.25) * 2.6).max(1.0);
         out.push(spec("buck_inductor", "power_stage", "Shielded power inductor with >=260% Isat margin", "Buck Converter", "L",
-            "4.7uH-10uH".into(), format!("Isat >= {:.2}A", i_sat), 1, "Device:L", "Inductor_SMD:L_Bourns_SRN4018",
+            "4.7uH-10uH".into(), format!("Isat >= {:.2}A", i_sat), 1, "Device:L", "Inductor_SMD:L_Bourns-SRN4018",
             format!("200% transient rule: Isat >= 2.6 * {:.2}A = {:.2}A", p.i_load_a.max(0.25), i_sat),
             "Directly between SW node and VOUT bulk cap", "SW -> L -> VOUT", "POWER_REGULATOR"));
         out.push(spec("buck_caps", "power_stage", "Buck input/output 22uF + 100nF X7R MLCC bank", "Buck Converter", "C",
