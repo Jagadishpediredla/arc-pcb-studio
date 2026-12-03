@@ -7,8 +7,8 @@ use crate::ecad::install::{
 };
 use crate::ecad::mcp_bridge::KiCadMcpEnvSpec;
 use crate::ecad::native_router::AutorouterStatus;
-use crate::ecad::render::{render_pcb_glb_with_options, try_cached_pcb_3d_glb};
-use crate::ecad::{EcadRenderResult, EcadState};
+use crate::ecad::render::{render_pcb_glb_with_options, try_cached_pcb_3d_glb, EcadRenderResult};
+use crate::ecad::EcadState;
 
 fn build_standalone_installation() -> KiCadInstallation {
     KiCadInstallation {
