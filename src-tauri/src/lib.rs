@@ -3,7 +3,8 @@
 #![recursion_limit = "256"]
 
 pub mod cli_paths;
-pub mod studio_commands;
+pub mod studio_browser;
+mod studio_commands;
 pub mod studio_ecad_standalone;
 pub use studio_commands::file_tools;
 
@@ -212,6 +213,7 @@ where
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    studio_browser::prepare_webview2_cdp_env();
     tauri::Builder::default()
         .manage(ecad::EcadState::new())
         .plugin(tauri_plugin_deep_link::init())
@@ -266,6 +268,15 @@ pub fn run() {
             studio_commands::proxy_fetch,
             studio_commands::proxy_fetch_binary,
             studio_commands::proxy_fetch_post,
+            studio_browser::embedded_browser_attach,
+            studio_browser::embedded_browser_navigate,
+            studio_browser::embedded_browser_get_url,
+            studio_browser::embedded_browser_eval,
+            studio_browser::embedded_browser_hide,
+            studio_browser::embedded_browser_close,
+            studio_browser::embedded_browser_close_tab,
+            studio_browser::fetch_cdp_targets,
+            studio_browser::probe_pdf_headers,
             artifact_commands::artifact_create_session,
             artifact_commands::artifact_list_sessions,
             artifact_commands::artifact_list,

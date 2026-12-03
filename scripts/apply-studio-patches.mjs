@@ -139,4 +139,21 @@ for (const rel of [
   );
 }
 
+
+// 7. cdpTransport.ts: Support ARC Circuit standalone dev port (1425) and isolated CDP port (9425)
+patchFile(
+  'src/services/web/cdpTransport.ts',
+  (src) =>
+    src
+      .replace(
+        "return origin === 'http://localhost:1420' || origin === 'http://127.0.0.1:1420';",
+        "return origin === 'http://localhost:1425' || origin === 'http://127.0.0.1:1425' || origin === 'http://localhost:1420' || origin === 'http://127.0.0.1:1420';"
+      )
+      .replace(
+        'fetch(`http://${host}:9422/json`',
+        'fetch(`http://${host}:9425/json`'
+      ),
+  'cdpTransport: isolate ARC Circuit CDP port 9425 & dev port 1425'
+);
+
 console.log('ARC Circuit studio patches complete.');

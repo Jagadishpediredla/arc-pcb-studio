@@ -62,7 +62,7 @@ async function invokeNativeTauri<T>(cmd: string, args?: Record<string, any>): Pr
 function isMainWindow(t: any): boolean {
   try {
     const origin = new URL(t.url).origin;
-    return origin === 'http://localhost:1420' || origin === 'http://127.0.0.1:1420';
+    return origin === 'http://localhost:1425' || origin === 'http://127.0.0.1:1425' || origin === 'http://localhost:1420' || origin === 'http://127.0.0.1:1420';
   } catch {
     return false;
   }
@@ -83,7 +83,7 @@ export async function fetchAllCdpTargets(): Promise<any[]> {
   const allTargets: any[] = [];
   for (const host of hosts) {
     try {
-      const res = await fetch(`http://${host}:9422/json`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`http://${host}:9425/json`, { signal: AbortSignal.timeout(1500) });
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list)) {
