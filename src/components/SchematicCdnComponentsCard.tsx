@@ -66,15 +66,21 @@ function didMessageWriteSchematic(message: ChatMessage): boolean {
 
   if (Array.isArray(message.parts)) {
     for (const part of message.parts) {
-      if (part?.type === 'tool' && checkToolName(part.step?.toolName || part.step?.label, part.step?.args)) {
-        return true;
+      if (part?.type === 'tool_group' && Array.isArray(part.steps)) {
+        for (const step of part.steps) {
+          if (checkToolName(step?.tool || step?.title, step?.details)) {
+            return true;
+          }
+        }
       }
     }
   }
 
-  if (Array.isArray(message.steps)) {
-    for (const step of message.steps) {
-      if (checkToolName(step?.toolName || step?.label, step?.args)) return true;
+  if (Array.isArray(message.toolCalls)) {
+    for (const tc of message.toolCalls) {
+      if (checkToolName(tc?.name || tc?.tool || tc?.function?.name, tc?.args || tc?.arguments)) {
+        return true;
+      }
     }
   }
 
@@ -256,7 +262,7 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
         byRef.set(key, {
           reference: fp.reference,
           value: fp.value || '',
-          footprint: fp.footprint_name || '',
+          footprint: '',
           libId: '',
           pinCount: 0,
         });
