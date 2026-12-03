@@ -176,6 +176,18 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
 }
 
+fn wrap_standalone_invoke_handler<F>(
+    base_handler: F,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+{
+    move |invoke: tauri::ipc::Invoke<tauri::Wry>| match studio_ecad_standalone::try_handle_invoke(invoke) {
+        Ok(()) => true,
+        Err(invoke) => base_handler(invoke),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -190,8 +202,7 @@ pub fn run() {
                 .add_migrations("sqlite:arduino_ide.db", app_migrations::sql_migrations())
                 .build(),
         )
-        .invoke_handler({
-            let base_handler = tauri::generate_handler![
+        .invoke_handler(wrap_standalone_invoke_handler(tauri::generate_handler![
             read_file_binary_raw,
             read_file_binary,
             write_file_binary_raw,
@@ -309,12 +320,7 @@ pub fn run() {
             pcb::arc_pcb_lint_and_snapshot_raw_sexpr,
             pcb::arc_pcb_get_board_info,
             pcb::arc_pcb_edit_and_verify,
-            ];
-            move |invoke: tauri::ipc::Invoke<tauri::Wry>| match studio_ecad_standalone::try_handle_invoke(invoke) {
-                Ok(()) => true,
-                Err(invoke) => base_handler(invoke),
-            }
-        })
+        ]))
         .run(tauri::generate_context!())
         .expect("error while running ARC Circuit");
 }
