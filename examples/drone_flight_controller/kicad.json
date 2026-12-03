@@ -1,0 +1,521 @@
+{
+  "$schema": "arc-kicad-v2",
+  "project": "drone_flight_controller",
+  "title": "Drone Flight Controller & 4-in-1 ESC Interface",
+  "paper": "A3",
+  "sch_file": "drone_flight_controller.kicad_sch",
+  "blocks": [
+    {
+      "id": "blk_1_pmu",
+      "title": "1. LiPo PMU & Current Monitor (3S-6S)",
+      "row": 1,
+      "weight": 1.15,
+      "power_flags": [
+        "+VBAT",
+        "GND"
+      ],
+      "components": [
+        {
+          "ref": "J1",
+          "id": "b60faa7e-c392-41d7-bd10-d5bd55ffe602",
+          "lib": "Connector_Generic:Conn_01x02",
+          "val": "XT60_LIPO",
+          "role": "input",
+          "pins": {
+            "1": "+VBAT_RAW",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "F1",
+          "id": "da5ed43e-d08d-4b3e-b44d-e8d61a4007f8",
+          "lib": "Device:Fuse",
+          "val": "30A",
+          "fp": "Fuse:Fuse_1206_3216Metric",
+          "role": "input_series",
+          "pins": {
+            "1": "+VBAT_RAW",
+            "2": "+VBAT_FUSED"
+          }
+        },
+        {
+          "ref": "D1",
+          "id": "1a5ddbae-350a-4b67-bd4d-571baec02b7e",
+          "lib": "Device:D_TVS",
+          "val": "SMBJ24A",
+          "role": "shunt",
+          "pins": {
+            "1": "GND",
+            "2": "+VBAT_FUSED"
+          }
+        },
+        {
+          "ref": "R1",
+          "id": "1b5469df-8956-4531-8404-2e1cd9bef0f8",
+          "lib": "Device:R",
+          "val": "0.005",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+VBAT_FUSED",
+            "2": "+VBAT"
+          }
+        },
+        {
+          "ref": "U1",
+          "id": "729de338-f15d-4202-a920-3c5968d7291c",
+          "lib": "Sensor_Energy:INA219AxD",
+          "val": "INA219",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "I2C1_SDA",
+            "2": "I2C1_SCL",
+            "3": "GND",
+            "4": "+3V3",
+            "5": "+3V3",
+            "6": "+VBAT_FUSED",
+            "7": "+VBAT",
+            "8": "GND"
+          }
+        },
+        {
+          "ref": "C1",
+          "id": "90f5eda1-736f-4838-8980-0f9e301792e1",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ],
+      "notes": [
+        "LiPo Battery Input (11.1V - 25.2V) with 30A Fuse and High-Side Current Shunt."
+      ]
+    },
+    {
+      "id": "blk_2_power",
+      "title": "2. Dual Regulators (5V Buck & 3.3V LDO)",
+      "row": 1,
+      "weight": 1.35,
+      "power_flags": [
+        "+5V",
+        "+3V3"
+      ],
+      "components": [
+        {
+          "ref": "U2",
+          "id": "0cd486c2-9e19-42d8-a9ba-e5b62c0c94f1",
+          "lib": "Regulator_Switching:TPS5430DDA",
+          "val": "TPS5430",
+          "fp": "Package_SO:TI_SO-PowerPAD-8_ThermalVias",
+          "role": "main_ic",
+          "pins": {
+            "1": "BOOT",
+            "2": "NC",
+            "3": "NC",
+            "4": "VSENSE",
+            "5": "ENA",
+            "6": "GND",
+            "7": "+VBAT",
+            "8": "PH",
+            "9": "GND"
+          }
+        },
+        {
+          "ref": "C2",
+          "id": "b41a11a1-9464-432b-b382-624e368c2c45",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+VBAT",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C3",
+          "id": "2e38c1db-8ac8-4564-a7d0-97443fb563a0",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BOOT",
+            "2": "PH"
+          }
+        },
+        {
+          "ref": "D2",
+          "id": "bdd29ab6-d881-4fb6-8029-72843e52398a",
+          "lib": "Device:D_Schottky",
+          "val": "B540C",
+          "role": "shunt",
+          "pins": {
+            "1": "GND",
+            "2": "PH"
+          }
+        },
+        {
+          "ref": "L1",
+          "id": "f119fd7d-772b-4311-8cbd-dd44e01071b3",
+          "lib": "Device:L",
+          "val": "22uH",
+          "fp": "Inductor_SMD:L_Bourns-SRN4018",
+          "role": "series",
+          "pins": {
+            "1": "PH",
+            "2": "+5V"
+          }
+        },
+        {
+          "ref": "C4",
+          "id": "1238a109-c97d-4687-93a1-b33ea66f3e13",
+          "lib": "Device:C",
+          "val": "22uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "U3",
+          "id": "3c9636c6-dce7-4c7a-9b6d-7fa04bff008f",
+          "lib": "Regulator_Linear:AP2112K-3.3",
+          "val": "AP2112K-3.3",
+          "fp": "Package_TO_SOT_SMD:SOT-23-5",
+          "role": "main_ic",
+          "pins": {
+            "1": "+5V",
+            "2": "GND",
+            "3": "+5V",
+            "4": "NC",
+            "5": "+3V3"
+          }
+        },
+        {
+          "ref": "C5",
+          "id": "7ddfb76d-aeb8-4bc4-bd46-4be62ca55b2d",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ],
+      "notes": [
+        "TPS5430 High-Efficiency Step-Down and AP2112K Ultra-Low-Noise 3.3V LDO."
+      ]
+    },
+    {
+      "id": "blk_3_mcu",
+      "title": "3. STM32F411 Flight Controller MCU Core",
+      "row": 2,
+      "weight": 1.55,
+      "components": [
+        {
+          "ref": "U4",
+          "id": "cc19949f-ac1d-4aef-84e4-de447e33765d",
+          "lib": "MCU_ST_STM32F4:STM32F411CEUx",
+          "val": "STM32F411CEU6",
+          "fp": "Package_DFN_QFN:QFN-48-1EP_7x7mm_P0.5mm_EP5.6x5.6mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "+3V3",
+            "10": "ADC_VBAT",
+            "11": "ADC_CURR",
+            "12": "USART2_TX",
+            "13": "USART2_RX",
+            "15": "SPI1_SCK",
+            "16": "SPI1_MISO",
+            "17": "SPI1_MOSI",
+            "18": "PWM_M1",
+            "19": "PWM_M2",
+            "20": "PWM_M3",
+            "21": "PWM_M4",
+            "22": "IMU_CS",
+            "23": "GND",
+            "24": "+3V3",
+            "25": "LED_STAT",
+            "28": "BUZZER_CTRL",
+            "34": "SWDIO",
+            "35": "GND",
+            "36": "+3V3",
+            "37": "SWCLK",
+            "42": "I2C1_SCL",
+            "43": "I2C1_SDA",
+            "44": "BOOT0",
+            "47": "GND",
+            "48": "+3V3",
+            "49": "GND",
+            "5": "OSC_IN",
+            "6": "OSC_OUT",
+            "7": "NRST",
+            "8": "GND",
+            "9": "+3V3"
+          }
+        },
+        {
+          "ref": "Y1",
+          "id": "f9a1b27c-fa7b-44f4-8ff7-b1c977dc4df3",
+          "lib": "Device:Crystal",
+          "val": "8MHz",
+          "fp": "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
+          "role": "series",
+          "pins": {
+            "1": "OSC_IN",
+            "2": "OSC_OUT"
+          }
+        },
+        {
+          "ref": "C6",
+          "id": "146fdc38-ac93-47d7-9c29-599a98587169",
+          "lib": "Device:C",
+          "val": "12pF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "OSC_IN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C7",
+          "id": "44e6a11e-af2e-4213-941f-749988e1c64b",
+          "lib": "Device:C",
+          "val": "12pF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "OSC_OUT",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R2",
+          "id": "84df6985-1391-46c1-b77d-1e2725452130",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "NRST"
+          }
+        },
+        {
+          "ref": "C8",
+          "id": "6e09c1f2-6305-4ee5-a234-b92a563dcdad",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "NRST",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R3",
+          "id": "64f1b423-ad22-494e-a017-9821eaca5769",
+          "lib": "Device:R",
+          "val": "100k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BOOT0",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "J2",
+          "id": "30462c89-09e7-415b-bb06-c0d67243e572",
+          "lib": "Connector_Generic:Conn_01x04",
+          "val": "SWD_DEBUG",
+          "role": "output",
+          "pins": {
+            "1": "+3V3",
+            "2": "SWDIO",
+            "3": "SWCLK",
+            "4": "GND"
+          }
+        }
+      ],
+      "notes": [
+        "STM32F411CEU6 100MHz Cortex-M4 with 8MHz HSE Crystal and SWD Debug Port."
+      ]
+    },
+    {
+      "id": "blk_4_sensors",
+      "title": "4. Digital Temperature & Diagnostic Sensor",
+      "row": 2,
+      "weight": 1.0,
+      "components": [
+        {
+          "ref": "U5",
+          "id": "0ddf1089-144d-46c0-aa95-bc8321ebb0ca",
+          "lib": "Sensor_Temperature:DS1621",
+          "val": "DS1621",
+          "fp": "Package_DIP:DIP-8_W7.62mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "I2C1_SDA",
+            "2": "I2C1_SCL",
+            "3": "TEMP_ALERT",
+            "4": "GND",
+            "5": "GND",
+            "6": "GND",
+            "7": "GND",
+            "8": "+3V3"
+          }
+        },
+        {
+          "ref": "C9",
+          "id": "979780ba-a9d2-4f49-a5ab-30639bf44b5b",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ],
+      "notes": [
+        "I2C Thermal Sensor with Alert Interrupt for ESC/Battery Protection."
+      ]
+    },
+    {
+      "id": "blk_5_outputs",
+      "title": "5. 4-in-1 ESC DShot Outputs & Piezo Buzzer",
+      "row": 3,
+      "weight": 1.3,
+      "components": [
+        {
+          "ref": "J3",
+          "id": "d8b74a4f-f9f2-4280-a606-43a950e64dc6",
+          "lib": "Connector_Generic:Conn_01x06",
+          "val": "ESC_4IN1",
+          "role": "output",
+          "pins": {
+            "1": "GND",
+            "2": "+VBAT",
+            "3": "M1_DSHOT",
+            "4": "M2_DSHOT",
+            "5": "M3_DSHOT",
+            "6": "M4_DSHOT"
+          }
+        },
+        {
+          "ref": "R4",
+          "id": "204fe2bd-6d94-4ae0-8d34-5196a34c6269",
+          "lib": "Device:R",
+          "val": "33",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "PWM_M1",
+            "2": "M1_DSHOT"
+          }
+        },
+        {
+          "ref": "R5",
+          "id": "c51bf26e-7ecb-4cb8-947a-ad0a4395f636",
+          "lib": "Device:R",
+          "val": "33",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "PWM_M2",
+            "2": "M2_DSHOT"
+          }
+        },
+        {
+          "ref": "R6",
+          "id": "5d9c2fe2-0457-4957-a679-2a99a695e9cc",
+          "lib": "Device:R",
+          "val": "33",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "PWM_M3",
+            "2": "M3_DSHOT"
+          }
+        },
+        {
+          "ref": "R7",
+          "id": "5480b81d-fc9c-4194-abd1-223a33161b1a",
+          "lib": "Device:R",
+          "val": "33",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "PWM_M4",
+            "2": "M4_DSHOT"
+          }
+        },
+        {
+          "ref": "Q1",
+          "id": "bc5db230-876f-4a83-bdef-f02115310564",
+          "lib": "Transistor_BJT:BC847",
+          "val": "BC847",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "BUZZER_BASE",
+            "2": "GND",
+            "3": "BUZZER_NEG"
+          }
+        },
+        {
+          "ref": "R8",
+          "id": "0f872d55-57b4-4853-b126-1bcb255c6312",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BUZZER_CTRL",
+            "2": "BUZZER_BASE"
+          }
+        },
+        {
+          "ref": "BZ1",
+          "id": "bcc24927-4847-4241-845d-0bef0a3e0e63",
+          "lib": "Device:Buzzer",
+          "val": "Buzzer_5V",
+          "fp": "Buzzer_Beeper:Buzzer_12x9.5RM7.6",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "BUZZER_NEG"
+          }
+        },
+        {
+          "ref": "D3",
+          "id": "b9c8c02d-cdac-41f8-bb4d-c85a2f6070b1",
+          "lib": "Device:D",
+          "val": "1N4148",
+          "role": "shunt",
+          "pins": {
+            "1": "BUZZER_NEG",
+            "2": "+5V"
+          }
+        }
+      ],
+      "notes": [
+        "DShot600 Motor Signals with 33R Series Damping and NPN Buzzer Driver."
+      ]
+    }
+  ]
+}

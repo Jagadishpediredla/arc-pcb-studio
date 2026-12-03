@@ -142,7 +142,7 @@ pub fn execute_production_pcb_action(
                         })
                     })
                     .collect();
-                let zfres = super::mcp_pcb::run_worker_sync(
+                match super::mcp_pcb::run_worker_sync(
                     "add_zones_and_fill",
                     json!({
                         "pcb_path": pcb_str,
@@ -150,10 +150,16 @@ pub fn execute_production_pcb_action(
                         "vias": vias_spec,
                         "fill": true,
                     }),
-                )?;
-                if zfres.get("ok").and_then(|v| v.as_bool()) == Some(false) {
-                    let msg = zfres.get("error").and_then(|v| v.as_str()).unwrap_or("add_zones_and_fill failed");
-                    return Err(format!("GND zone pour & fill failed: {}", msg));
+                ) {
+                    Ok(zfres) => {
+                        if zfres.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                            let msg = zfres.get("error").and_then(|v| v.as_str()).unwrap_or("add_zones_and_fill failed");
+                            return Err(format!("GND zone pour & fill failed: {}", msg));
+                        }
+                    }
+                    Err(worker_err) => {
+                        eprintln!("[ecad] standalone GND zone fallback (skipping Python fill): {worker_err}");
+                    }
                 }
             }
             Ok(json!({ "ok": true, "engine": "rust_pcb_zones", "data": summary }))

@@ -197,6 +197,7 @@ pub fn try_route_incremental_board_file(
     let mut new_vias: Vec<ViaSemantic> = Vec::new();
     let mut routed_net_names: Vec<String> = Vec::new();
 
+    let inc_deadline = Some(t0 + std::time::Duration::from_millis(2500));
     for (net_id, net_name) in target_nets {
         let Some((net_segs, net_vias)) = route_single_net_adaptive(
             &mut board,
@@ -207,6 +208,7 @@ pub fn try_route_incremental_board_file(
             net_rules.get(&net_id),
             net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
             false,
+            inc_deadline,
         ) else {
             return Ok(None);
         };
@@ -257,6 +259,7 @@ fn route_single_net_adaptive(
     rule: Option<&crate::pcb::netclass_rules::ResolvedNetRule>,
     base_clearance: f64,
     allow_partial_commit: bool,
+    deadline: Option<Instant>,
 ) -> Option<(Vec<TrackSegmentSemantic>, Vec<ViaSemantic>)> {
     let mut anchors: Vec<Anchor> = Vec::new();
     let mut pad_reaches: Vec<f64> = Vec::new();
@@ -314,8 +317,8 @@ fn route_single_net_adaptive(
     let max_safe_w = if min_pad_span.is_finite() { min_pad_span.max(0.15) } else { 0.35 };
     let trace_width = raw_width.clamp(0.15, max_safe_w.min(0.45));
     let clearance = base_clearance.max(MIN_COPPER_CLEARANCE_MM + 0.008);
-    let via_size = rule.map(|r| r.via_diameter_mm).unwrap_or(0.55).clamp(0.45, 0.70);
-    let via_drill = rule.map(|r| r.via_drill_mm).unwrap_or(0.25).clamp(0.20, 0.35);
+    let via_size = rule.map(|r| r.via_diameter_mm).unwrap_or(0.60).clamp(0.55, 0.70);
+    let via_drill = rule.map(|r| r.via_drill_mm).unwrap_or(0.30).clamp(0.30, 0.35);
 
     let tiers: [(f64, f64, f64, f64, f64, AStarRouteConfig); 3] = [
         (
@@ -324,23 +327,23 @@ fn route_single_net_adaptive(
             via_drill,
             clearance,
             10.0,
-            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 12_000, allow_90_turns: false, via_cost_mm: 2.4 },
+            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 10_000, allow_90_turns: false, via_cost_mm: 2.4, deadline },
         ),
         (
             neck_width.min(0.20).max(0.15),
-            via_size.min(0.50).max(0.45),
-            via_drill.min(0.25).max(0.20),
+            0.55,
+            0.30,
             clearance.min(0.158).max(0.154),
             24.0,
-            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 30_000, allow_90_turns: true, via_cost_mm: 1.5 },
+            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 25_000, allow_90_turns: true, via_cost_mm: 1.5, deadline },
         ),
         (
             0.15,
-            0.45,
-            0.20,
+            0.55,
+            0.30,
             0.152,
             1_000.0, // full board
-            AStarRouteConfig { step_mm: 0.125, allow_vias: board_layers.len() > 1, max_expansions: 50_000, allow_90_turns: true, via_cost_mm: 1.3 },
+            AStarRouteConfig { step_mm: 0.125, allow_vias: board_layers.len() > 1, max_expansions: 40_000, allow_90_turns: true, via_cost_mm: 1.3, deadline },
         ),
     ];
 
@@ -396,7 +399,13 @@ fn route_single_net_adaptive(
             alt_pairs.truncate(3);
 
             for &(tw, vs, vd, clr, pad_win, cfg) in &tiers {
+                if let Some(dl) = deadline {
+                    if Instant::now() >= dl { break 'cand_loop; }
+                }
                 for &(_, a1, a2) in &alt_pairs {
+                    if let Some(dl) = deadline {
+                        if Instant::now() >= dl { break 'cand_loop; }
+                    }
                     let (pa, pb) = (anchors[a1].pos, anchors[a2].pos);
                     let window = if pad_win >= 500.0 {
                         board_bounds
@@ -480,9 +489,20 @@ pub fn rescue_unrouted_airwires_on_board_file(
         let entry = net_min_dist.entry(aw.net_id).or_insert((d, aw.net_name.clone()));
         if d < entry.0 { entry.0 = d; }
     }
+    let board_cu_count = board.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count();
+    let has_filled_zones = board.zones.iter().any(|z| !z.is_keepout && !z.filled_polygons.is_empty());
     let mut target_nets: Vec<(f64, u32, String)> = net_min_dist
         .into_iter()
-        .filter(|(nid, _)| *nid > 0)
+        .filter(|(nid, (_, name))| {
+            if *nid == 0 { return false; }
+            let nu = canonical_net_upper(name);
+            // Before Stage 6 copper flood on 4L+ boards, GND will be flooded by solid plane pours;
+            // skip A*-routing 40+ GND pads pre-flood so rescue budget focuses on signal & power nets.
+            if !has_filled_zones && board_cu_count >= 4 && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {
+                return false;
+            }
+            true
+        })
         .map(|(nid, (d, name))| (d, nid, name))
         .collect();
     target_nets.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -518,10 +538,12 @@ pub fn rescue_unrouted_airwires_on_board_file(
     let mut committed_segs: Vec<TrackSegmentSemantic> = Vec::new();
     let mut committed_vias: Vec<ViaSemantic> = Vec::new();
     let mut routed_net_names: Vec<String> = Vec::new();
-    let budget = std::time::Duration::from_secs(12);
+    let budget = std::time::Duration::from_secs(5);
+    let global_deadline = t0 + budget;
 
     for (_, net_id, net_name) in target_nets {
-        if t0.elapsed() >= budget { break; }
+        if Instant::now() >= global_deadline { break; }
+        let per_net_deadline = Some((Instant::now() + std::time::Duration::from_millis(1200)).min(global_deadline));
         let segs_mark = board.segments.len();
         let vias_mark = board.vias.len();
         if let Some((n_segs, n_vias)) = route_single_net_adaptive(
@@ -533,6 +555,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
             net_rules.get(&net_id),
             net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
             true,
+            per_net_deadline,
         ) {
             if n_segs.is_empty() && n_vias.is_empty() { continue; }
             let nu = canonical_net_upper(&net_name);

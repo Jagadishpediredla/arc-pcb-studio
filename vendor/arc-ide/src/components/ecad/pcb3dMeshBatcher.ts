@@ -416,6 +416,7 @@ export function batchStaticPcbMeshes(
     const keptInstancedGeometries = new Set<THREE.BufferGeometry>();
     const globalBoardBox = new THREE.Box3();
     const substrateBox = new THREE.Box3();
+    const fr4SubstrateBox = new THREE.Box3();
     const allEntries: MeshEntry[] = [];
 
     let originalDrawCalls = 0;
@@ -443,7 +444,13 @@ export function batchStaticPcbMeshes(
         globalBoardBox.union(worldBox);
 
         const meshName = obj.name || obj.parent?.name || '';
-        const isCompSilk = /_silk(screen)?$/i.test(meshName.replace(/_\d+$/, ''));
+        const baseMeshName = meshName.replace(/_\d+$/, '');
+        const isCompSilk = /_silk(screen)?$/i.test(baseMeshName);
+        const isFr4BoardMesh =
+            /^board_pcb$/i.test(baseMeshName) ||
+            /_pcb$/i.test(baseMeshName) ||
+            /_soldermask$/i.test(baseMeshName) ||
+            /^soldermask_(top|bot|bottom)$/i.test(baseMeshName);
         const refName = findComponentRefName(obj, root, knownRefsUpper);
         if (refName && !isCompSilk) {
             const existing = componentBoxes.get(refName);
@@ -453,7 +460,12 @@ export function batchStaticPcbMeshes(
                 componentBoxes.set(refName, worldBox.clone());
             }
         } else {
-            substrateBox.union(worldBox);
+            if (isFr4BoardMesh) {
+                fr4SubstrateBox.union(worldBox);
+            }
+            if (!isCompSilk && !/(TOP|BOT|BOTTOM)_SILK/i.test(baseMeshName)) {
+                substrateBox.union(worldBox);
+            }
         }
 
         const tris = countTriangles(geo);
@@ -482,6 +494,9 @@ export function batchStaticPcbMeshes(
         instGroup.entries.push(entry);
     });
 
+    if (!fr4SubstrateBox.isEmpty()) {
+        substrateBox.copy(fr4SubstrateBox);
+    }
     if (substrateBox.isEmpty()) {
         substrateBox.copy(globalBoardBox);
     }

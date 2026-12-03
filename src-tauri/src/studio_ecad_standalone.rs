@@ -203,9 +203,6 @@ fn load_sample_project_standalone(
         .or_else(|| dirs::data_local_dir().map(|d| d.join("arc-circuit").join("projects").join(&safe_name)))
         .ok_or_else(|| "Could not resolve writable user projects directory".to_string())?;
     let writable_pro = writable_root.join(&pro_file_name);
-    if writable_pro.is_file() {
-        return Ok(writable_pro.to_string_lossy().to_string());
-    }
 
     let mut source_dirs: Vec<PathBuf> = Vec::new();
     if let Some(res_dir) = resource_dir {
@@ -223,14 +220,42 @@ fn load_sample_project_standalone(
     }
     source_dirs.push(PathBuf::from("examples").join(&safe_name));
     source_dirs.push(PathBuf::from("../examples").join(&safe_name));
+    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        source_dirs.push(repo_root.join("examples").join(&safe_name));
+    }
 
+    let is_stale_or_missing = |src_dir: &Path| -> bool {
+        if !writable_pro.is_file() {
+            return true;
+        }
+        let Ok(entries) = std::fs::read_dir(src_dir) else { return false; };
+        for entry in entries.flatten() {
+            let sp = entry.path();
+            if !sp.is_file() { continue; }
+            let dp = writable_root.join(entry.file_name());
+            if !dp.is_file() {
+                return true;
+            }
+            if let (Ok(sm), Ok(dm)) = (sp.metadata().and_then(|m| m.modified()), dp.metadata().and_then(|m| m.modified())) {
+                if sm > dm {
+                    return true;
+                }
+            }
+        }
+        false
+    };
     for src_dir in source_dirs {
         if src_dir.join(&pro_file_name).is_file() {
-            copy_dir_recursive(&src_dir, &writable_root)?;
+            if is_stale_or_missing(&src_dir) {
+                copy_dir_recursive(&src_dir, &writable_root)?;
+            }
             if writable_pro.is_file() {
                 return Ok(writable_pro.to_string_lossy().to_string());
             }
         }
+    }
+    if writable_pro.is_file() {
+        return Ok(writable_pro.to_string_lossy().to_string());
     }
 
     Err(format!(

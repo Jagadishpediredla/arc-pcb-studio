@@ -123,7 +123,7 @@ pub fn merge_net_settings_into_kicad_pro_json(
             track_width_mm: round3(min_neck_w),
             clearance_mm: round3(min_clr),
             via_diameter_mm: 0.55,
-            via_drill_mm: 0.25,
+            via_drill_mm: 0.30,
             diff_pair_width_mm: None,
             diff_pair_gap_mm: None,
             diff_pair_max_skew_mm: None,

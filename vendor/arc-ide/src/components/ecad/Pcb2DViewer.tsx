@@ -17,6 +17,7 @@ const Pcb3DViewer = React.lazy(() => import('./Pcb3DViewer').then((m) => ({ defa
 import { PcbBareBoard3DViewer } from './PcbBareBoard3DViewer';
 import { buildBarePcbCompositeCanvas } from './pcbBareBoardRenderer';
 import { Pcb2dSeparatedStrip } from './Pcb2dSeparatedStrip';
+import { Pcb2dLayerCompareView } from './Pcb2dLayerCompareView';
 import { GlidingDock, GlidingDockButton } from '../Common/GlidingDock';
 import { InlineTooltip } from '../Common/InlineTooltip';
 import { NO_BOUNCE_TRANSITION, ZeroBouncePopover } from '../Common/SotaMotion';
@@ -317,7 +318,15 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
     } | null>(null);
 
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
+    const [compareViewOpen, setCompareViewOpen] = useState(false);
+    const [compareInitialPair, setCompareInitialPair] = useState<{ left?: string; right?: string }>({});
     const layerMenuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (pcb2dLayerMode !== 'separate' || pcb2dStack3d || pcb2dBareBoardView) {
+            setCompareViewOpen(false);
+        }
+    }, [pcb2dLayerMode, pcb2dStack3d, pcb2dBareBoardView]);
 
     useEffect(() => {
         if (!isLayerMenuOpen) return;
@@ -1873,7 +1882,29 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                     ref={canvasRef}
                     className={pcb2dStack3d || pcb2dLayerMode === 'separate' ? 'hidden' : 'block w-full h-full'}
                 />
-                {!pcb2dStack3d && pcb2dLayerMode === 'separate' && (
+                {!pcb2dStack3d && pcb2dLayerMode === 'separate' && compareViewOpen && (
+                    <Pcb2dLayerCompareView
+                        layers={stackLayerEntries}
+                        viewBox={boardViewBoxState}
+                        flipped={pcb2dFlipped}
+                        rotationDeg={pcb2dRotationDeg}
+                        selectedComp={selectedCompInfo}
+                        initialLeftLayer={compareInitialPair.left}
+                        initialRightLayer={compareInitialPair.right}
+                        onBackToCards={() => setCompareViewOpen(false)}
+                        onSoloLayer={(name, idx) => {
+                            const byName = stackLayerEntries.findIndex((l) => l.name === name);
+                            const finalIdx = byName >= 0 ? byName : (typeof idx === 'number' ? idx : 0);
+                            setCompareViewOpen(false);
+                            shiftIndexRef.current = finalIdx;
+                            layerModeRef.current = 'shift';
+                            setPcb2dLayerMode('shift', finalIdx);
+                            setPcb2dShiftIndex(finalIdx);
+                            rebuildComposite(false);
+                        }}
+                    />
+                )}
+                {!pcb2dStack3d && pcb2dLayerMode === 'separate' && !compareViewOpen && (
                     <Pcb2dSeparatedStrip
                         layers={stackLayerEntries}
                         viewBox={boardViewBoxState}
@@ -1881,6 +1912,10 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         rotationDeg={pcb2dRotationDeg}
                         activeLayerIndex={pcb2dShiftIndex}
                         selectedComp={selectedCompInfo}
+                        onCompareLayers={(left, right) => {
+                            setCompareInitialPair({ left, right });
+                            setCompareViewOpen(true);
+                        }}
                         onSoloLayer={(name, idx) => {
                             const byName = stackLayerEntries.findIndex((l) => l.name === name);
                             const finalIdx = byName >= 0 ? byName : (typeof idx === 'number' ? idx : 0);
@@ -2224,6 +2259,11 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                         <span className="font-mono font-semibold max-w-[100px] truncate">{activeShiftEntry.name}</span>
                                         <span className="text-[10px] text-text-secondary font-mono">({safeShiftIdx + 1}/{stackLayerEntries.length})</span>
                                     </>
+                                ) : compareViewOpen ? (
+                                    <>
+                                        <span className="material-symbols-outlined text-[15px] text-[#38BDF8]">compare</span>
+                                        <span>Compare</span>
+                                    </>
                                 ) : (
                                     <>
                                         <span className="material-symbols-outlined text-[15px] text-[#A855F7]">view_column</span>
@@ -2255,62 +2295,56 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
 
                             <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
 
-                            {/* PCB View Toggle Button */}
-                            <GlidingDockButton
-                                itemId="bare-pcb"
-                                tooltip={
-                                    pcb2dStack3d
-                                        ? pcb2dBareBoardView
-                                            ? 'Exit Bare 3D PCB View'
-                                            : 'Bare 3D PCB View'
-                                        : pcb2dBareBoardView
-                                        ? 'Exit Bare 2D PCB View'
-                                        : 'Bare PCB View'
-                                }
-                                active={pcb2dBareBoardView}
-                                activeTone="emerald"
-                                aria-label="PCB View"
-                                onClick={() => {
-                                    const nextBare = !pcb2dBareBoardView;
-                                    if (nextBare) {
-                                        if (pcb2dLayerMode !== 'all') {
-                                            layerModeRef.current = 'all';
-                                            setPcb2dLayerMode('all');
-                                        }
-                                        setPcb2dBareBoardView(true);
-                                    } else {
-                                        setPcb2dBareBoardView(false);
-                                    }
-                                    rebuildComposite(false);
-                                }}
-                                className={`w-7 h-7 ${!pcb2dBareBoardView ? 'bg-elevated' : ''}`}
-                            >
-                                <span className="material-symbols-outlined text-[15px]">developer_board</span>
-                            </GlidingDockButton>
-
-                            {/* 2D Specific Controls */}
+                            {/* 2D Specific Controls: Cards View & Compare Two Layers on LEFT */}
                             {!pcb2dStack3d && (
                                 <>
                                     <GlidingDockButton
                                         itemId="cards-view"
-                                        tooltip={pcb2dLayerMode === 'separate' ? "Exit Cards Gallery" : "Cards View"}
-                                        active={pcb2dLayerMode === 'separate' && !pcb2dBareBoardView}
+                                        tooltip={pcb2dLayerMode === 'separate' && !compareViewOpen ? 'Exit Cards View' : 'Cards View'}
+                                        active={pcb2dLayerMode === 'separate' && !compareViewOpen && !pcb2dBareBoardView}
                                         activeTone="violet"
                                         aria-label="Cards View"
                                         onClick={() => {
                                             if (pcb2dBareBoardView) {
                                                 setPcb2dBareBoardView(false);
                                             }
-                                            if (pcb2dLayerMode === 'separate') {
+                                            if (pcb2dLayerMode === 'separate' && !compareViewOpen) {
                                                 setPcb2dLayerMode('all');
                                                 rebuildComposite(false);
                                             } else {
+                                                setCompareViewOpen(false);
                                                 setPcb2dLayerMode('separate');
                                             }
                                         }}
-                                        className={`w-7 h-7 ${!(pcb2dLayerMode === 'separate' && !pcb2dBareBoardView) ? 'bg-elevated' : ''}`}
+                                        className={`w-7 h-7 ${!(pcb2dLayerMode === 'separate' && !compareViewOpen && !pcb2dBareBoardView) ? 'bg-elevated' : ''}`}
                                     >
                                         <span className="material-symbols-outlined text-[15px]">view_column</span>
+                                    </GlidingDockButton>
+
+                                    <GlidingDockButton
+                                        itemId="compare-layers"
+                                        tooltip={pcb2dLayerMode === 'separate' && compareViewOpen ? 'Exit Layer Compare' : 'Compare Two Layers'}
+                                        active={pcb2dLayerMode === 'separate' && compareViewOpen && !pcb2dBareBoardView}
+                                        activeTone="blue"
+                                        aria-label="Compare Two Layers"
+                                        onClick={() => {
+                                            if (pcb2dBareBoardView) {
+                                                setPcb2dBareBoardView(false);
+                                            }
+                                            if (pcb2dLayerMode === 'separate' && compareViewOpen) {
+                                                setCompareViewOpen(false);
+                                                setPcb2dLayerMode('all');
+                                                rebuildComposite(false);
+                                            } else {
+                                                const activeName = pcb2dLayerMode === 'shift' ? activeShiftEntry?.name : undefined;
+                                                setCompareInitialPair({ left: activeName, right: undefined });
+                                                setCompareViewOpen(true);
+                                                setPcb2dLayerMode('separate');
+                                            }
+                                        }}
+                                        className={`w-7 h-7 ${!(pcb2dLayerMode === 'separate' && compareViewOpen && !pcb2dBareBoardView) ? 'bg-elevated' : ''}`}
+                                    >
+                                        <span className="material-symbols-outlined text-[15px]">compare</span>
                                     </GlidingDockButton>
 
                                     <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
@@ -2330,6 +2364,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                     >
                                         <span className="material-symbols-outlined text-[14px]">flip</span>
                                     </GlidingDockButton>
+
                                     <GlidingDockButton
                                         itemId="rotate-pcb"
                                         tooltip={`Rotate 90°${pcb2dRotationDeg ? ` (${pcb2dRotationDeg}°)` : ''}`}
@@ -2343,6 +2378,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                     </GlidingDockButton>
 
                                     <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
+
                                     <GlidingDockButton
                                         itemId="pad-labels"
                                         tooltip={showPadLabels ? 'Hide Pad Pin/Net Labels' : 'Show Pad Pin/Net Labels'}
@@ -2360,7 +2396,6 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                             {/* 3D Specific Controls (Camera Presets) */}
                             {pcb2dStack3d && (
                                 <>
-                                    <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
                                     {([
                                         { id: 'iso', label: 'Iso' },
                                         { id: 'top', label: 'Top' },
@@ -2394,6 +2429,42 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                     })}
                                 </>
                             )}
+
+                            <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
+
+                            {/* Bare PCB View Toggle Button on RIGHT side */}
+                            <GlidingDockButton
+                                itemId="bare-pcb"
+                                tooltip={
+                                    pcb2dStack3d
+                                        ? pcb2dBareBoardView
+                                            ? 'Exit Bare 3D PCB View'
+                                            : 'Bare 3D PCB View'
+                                        : pcb2dBareBoardView
+                                        ? 'Exit Bare 2D PCB View'
+                                        : 'Bare PCB View'
+                                }
+                                active={pcb2dBareBoardView}
+                                activeTone="emerald"
+                                aria-label="PCB View"
+                                onClick={() => {
+                                    const nextBare = !pcb2dBareBoardView;
+                                    if (nextBare) {
+                                        setCompareViewOpen(false);
+                                        if (pcb2dLayerMode !== 'all') {
+                                            layerModeRef.current = 'all';
+                                            setPcb2dLayerMode('all');
+                                        }
+                                        setPcb2dBareBoardView(true);
+                                    } else {
+                                        setPcb2dBareBoardView(false);
+                                    }
+                                    rebuildComposite(false);
+                                }}
+                                className={`w-7 h-7 ${!pcb2dBareBoardView ? 'bg-elevated' : ''}`}
+                            >
+                                <span className="material-symbols-outlined text-[15px]">developer_board</span>
+                            </GlidingDockButton>
                         </GlidingDock>
 
                         {/* Upward Dropdown Menu */}

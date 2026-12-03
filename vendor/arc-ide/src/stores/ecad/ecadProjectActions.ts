@@ -545,7 +545,7 @@ export function createEcadProjectActions(
             }
         },
 
-        loadSampleProject: async (sampleName = 'StickHub'): Promise<EcadProjectInfo | null> => {
+        loadSampleProject: async (sampleName = 'StickHub', options?: { preferredTab?: EcadActiveTab }): Promise<EcadProjectInfo | null> => {
             set({ isRendering: true, lastError: null });
             try {
                 let samplePath: string | null = null;
@@ -555,10 +555,10 @@ export function createEcadProjectActions(
                 if (!samplePath) {
                     samplePath = 'examples/StickHub/StickHub.kicad_pro';
                 }
-                return await get().openProject(samplePath, { preferredTab: 'pcb_3d' });
+                return await get().openProject(samplePath, { preferredTab: options?.preferredTab ?? 'pcb_3d' });
             } catch (e: any) {
                 try {
-                    return await get().openProject('examples/StickHub/StickHub.kicad_pro', { preferredTab: 'pcb_3d' });
+                    return await get().openProject('examples/StickHub/StickHub.kicad_pro', { preferredTab: options?.preferredTab ?? 'pcb_3d' });
                 } catch {
                     set({ isRendering: false, lastError: e?.message || String(e) });
                     return null;

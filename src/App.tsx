@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { ChatSidebar } from '@arc-ide/components/Chat/ChatSidebar';
 import { hydrateBootChatMessages } from '@arc-ide/components/App/state/appStatePersistence';
 import { useEcadStore } from '@arc-ide/stores/ecadStore';
 import { useAnyPaneFullscreen } from '@arc-ide/services/fullscreenPaneTracker';
-import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/ipc/tauriClient';
+import { isTauriRuntime } from '@arc-ide/services/ipc/tauriClient';
 import type { ChatMessage, ControlPanelState } from '@arc-ide/types';
 import { ArcCircuitHeader } from './components/ArcCircuitHeader';
 import { ArcCircuitSplashScreen } from './components/ArcCircuitSplashScreen';
+import { ArcCircuitHomePage } from './components/ArcCircuitHomePage';
 import { StudioCircuitPane } from './components/StudioCircuitPane';
 
 const CHAT_WIDTH_STORAGE_KEY = 'arc-circuit-chat-width';
@@ -43,6 +45,8 @@ function readInitialChatWidth(): number {
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
+  const [activeScreen, setActiveScreen] = useState<'home' | 'workspace'>('home');
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [showChat, setShowChat] = useState(true);
   const [chatWidth, setChatWidth] = useState<number>(readInitialChatWidth);
   const [isResizingChat, setIsResizingChat] = useState(false);
@@ -121,38 +125,93 @@ export default function App() {
     }
   }, []);
 
-  // Auto-load default industrial_plc_hub workspace project on startup if none is open
+  // Dispatch queued home prompt once Workspace + ChatSidebar mount
   useEffect(() => {
-    let active = true;
-    const st = useEcadStore.getState();
-    if (!st.project && isTauriRuntime()) {
-      void (async () => {
-        try {
-          const homeDir = await tauriInvoke<string>('get_home_dir');
-          const sep = homeDir.includes('\\') ? '\\' : '/';
-          const copiedPro = `${homeDir}${sep}.arc${sep}pcb-studio-projects${sep}industrial_plc_hub${sep}industrial_plc_hub.kicad_pro`;
-          const exists = await tauriInvoke<boolean>('file_exists', { path: copiedPro });
-          if (!active || useEcadStore.getState().project) return;
-          if (exists) {
-            await useEcadStore.getState().openProject(copiedPro, { preferredTab: 'pcb_3d' });
-          } else {
-            await useEcadStore.getState().loadSampleProject('industrial_plc_hub');
-          }
-        } catch (err) {
-          console.warn('[ARC Circuit] Default industrial_plc_hub auto-load skipped:', err);
-        }
-      })();
-    }
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (activeScreen !== 'workspace' || !pendingPrompt) return;
+    const text = pendingPrompt;
+    setPendingPrompt(null);
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('remote-chat-request', { detail: { text } }));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [activeScreen, pendingPrompt]);
 
-  // Ensure Ask Arc tagging (`arc-open-chat`) always opens the left chat panel
+  // Ensure Ask Arc tagging (`arc-open-chat`) always opens the workspace + left chat panel
   useEffect(() => {
-    const handleOpenChat = () => setShowChat(true);
+    const handleOpenChat = () => {
+      setActiveScreen('workspace');
+      setShowChat(true);
+    };
     window.addEventListener('arc-open-chat', handleOpenChat);
     return () => window.removeEventListener('arc-open-chat', handleOpenChat);
+  }, []);
+
+  const handleSubmitHomePrompt = useCallback((text: string) => {
+    setShowChat(true);
+    setPendingPrompt(text);
+    setActiveScreen('workspace');
+  }, []);
+
+  const handleOpenExampleSchematic = useCallback(async (id: string) => {
+    try {
+      setActiveScreen('workspace');
+      await useEcadStore.getState().loadSampleProject(id, { preferredTab: 'schematic' });
+      useEcadStore.getState().setActiveTab('schematic');
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to open ${id} schematic`);
+    }
+  }, []);
+
+  const handleAutoDesignExample = useCallback(
+    async (id: string, hasPrebuiltPcb: boolean) => {
+      try {
+        setActiveScreen('workspace');
+        const proj = await useEcadStore
+          .getState()
+          .loadSampleProject(id, { preferredTab: hasPrebuiltPcb ? 'pcb_3d' : 'schematic' });
+        if (!proj) return;
+        if (!hasPrebuiltPcb || !proj.pcb_path) {
+          useEcadStore.getState().setActiveTab('pcb_3d');
+          void useEcadStore.getState().autoLayoutAndRoutePcb({
+            resyncSchematic: true,
+            incremental: false,
+          });
+        }
+      } catch (err: any) {
+        toast.error(err?.message || `Failed to launch auto-PCB for ${id}`);
+      }
+    },
+    []
+  );
+
+  const handleOpenLocalProject = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setActiveScreen('workspace');
+      return;
+    }
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        title: 'Open KiCad / ARC Circuit Project',
+        filters: [
+          {
+            name: 'KiCad / ARC Circuit Files',
+            extensions: ['kicad_pro', 'kicad_sch', 'kicad_pcb', 'json'],
+          },
+        ],
+      });
+      if (typeof selected === 'string' && selected.trim()) {
+        setActiveScreen('workspace');
+        await useEcadStore.getState().openProject(selected);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed opening local project');
+    }
+  }, []);
+
+  const handleOpenBlankWorkspace = useCallback(() => {
+    setActiveScreen('workspace');
+    setShowChat(true);
   }, []);
 
   // Horizontal splitter drag resize (Left Chat <-> Right Circuit Workspace)
@@ -218,67 +277,79 @@ export default function App() {
         />
       )}
 
-      {/* Custom Frameless Header: aRC CIRCUIT (SpaceX font) left + 3 Windows controls right */}
-      <ArcCircuitHeader />
+      {/* Custom Frameless Header: aRC CIRCUIT (SpaceX font) + Home button + Windows controls */}
+      <ArcCircuitHeader
+        showHomeButton={activeScreen === 'workspace'}
+        onGoHome={() => setActiveScreen('home')}
+      />
 
-      {/* Main Agent Workspace: Left Pico Chat + Resizable Divider + Right Borderless Circuit Workspace */}
-      <main className="flex flex-1 min-h-0 w-full px-2.5 pb-2.5 gap-2 overflow-hidden relative">
-        {showChat && (
+      {activeScreen === 'home' ? (
+        <ArcCircuitHomePage
+          onSubmitPrompt={handleSubmitHomePrompt}
+          onOpenExampleSchematic={handleOpenExampleSchematic}
+          onAutoDesignExample={handleAutoDesignExample}
+          onOpenLocalProject={handleOpenLocalProject}
+          onOpenBlankWorkspace={handleOpenBlankWorkspace}
+        />
+      ) : (
+        <main className="flex flex-1 min-h-0 w-full px-2.5 pb-2.5 gap-2 overflow-hidden relative">
+          {showChat && (
+            <section
+              style={{ width: `${chatWidth}px` }}
+              className="shrink-0 h-full min-w-[300px] flex flex-col rounded-[14px] overflow-hidden bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)] border-0 relative"
+            >
+              <ChatSidebar
+                key="pico-chat"
+                isActive={true}
+                isOpen={showChat}
+                width={-1}
+                isCentered={true}
+                isCommandPanelOpen={true}
+                sidebarId="circuit"
+                onStartLive={() => {}}
+                onUpdateFile={handleUpdateFile}
+                onCreateFile={handleCreateFile}
+                controlPanelConfig={controlPanelConfig}
+                onUpdateControlPanel={setControlPanelConfig}
+                history={chatMessages}
+                onUpdateHistory={setChatMessages}
+                projectId="arc-circuit-standalone"
+                specialistAgentId="PICO"
+                lockedmodePillar="PICO"
+                uiState={picoUiState}
+                isResizing={isResizingChat}
+                projectPath={ecadProject?.project_root}
+                showToast={showStudioToast}
+                openedFiles={ecadProject?.sheets || []}
+              />
+            </section>
+          )}
+
+          {/* Resizable Drag Divider (Double-click toggles compact / 50% split) */}
+          {showChat && (
+            <div
+              onMouseDown={handleStartResize}
+              onDoubleClick={handleToggleSplit}
+              title="Drag to resize"
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              className="group/divider shrink-0 w-[4px] -mx-[2px] cursor-col-resize z-30 flex items-center justify-center relative select-none"
+            >
+              <div className="absolute inset-y-0 -inset-x-[4px]" />
+              <div className="bg-transparent group-hover/divider:bg-white/25 group-active/divider:bg-blue-500/80 transition-all duration-150 w-[2px] h-[32%] min-h-[44px] rounded-full" />
+            </div>
+          )}
+
+          {/* Right: Single-Surface Borderless Circuit Workspace */}
           <section
-            style={{ width: `${chatWidth}px` }}
-            className="shrink-0 h-full min-w-[300px] flex flex-col rounded-[14px] overflow-hidden bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)] border-0 relative"
+            className={`flex-1 min-w-0 h-full flex flex-col relative ${
+              isAnyPaneFullscreen ? 'overflow-visible' : 'overflow-hidden rounded-[14px]'
+            }`}
           >
-            <ChatSidebar
-              key="pico-chat"
-              isActive={true}
-              isOpen={showChat}
-              width={-1}
-              isCentered={true}
-              isCommandPanelOpen={true}
-              sidebarId="circuit"
-              onStartLive={() => {}}
-              onUpdateFile={handleUpdateFile}
-              onCreateFile={handleCreateFile}
-              controlPanelConfig={controlPanelConfig}
-              onUpdateControlPanel={setControlPanelConfig}
-              history={chatMessages}
-              onUpdateHistory={setChatMessages}
-              projectId="arc-circuit-standalone"
-              specialistAgentId="PICO"
-              lockedmodePillar="PICO"
-              uiState={picoUiState}
-              isResizing={isResizingChat}
-              projectPath={ecadProject?.project_root}
-              showToast={showStudioToast}
-              openedFiles={ecadProject?.sheets || []}
-            />
+            <StudioCircuitPane paneId="arc-circuit-main-pane" />
           </section>
-        )}
-
-        {/* Resizable Drag Divider (Double-click toggles compact / 50% split) */}
-        {showChat && (
-          <div
-            onMouseDown={handleStartResize}
-            onDoubleClick={handleToggleSplit}
-            title="Drag to resize"
-            draggable={false}
-            onDragStart={(e) => e.preventDefault()}
-            className="group/divider shrink-0 w-[4px] -mx-[2px] cursor-col-resize z-30 flex items-center justify-center relative select-none"
-          >
-            <div className="absolute inset-y-0 -inset-x-[4px]" />
-            <div className="bg-transparent group-hover/divider:bg-white/25 group-active/divider:bg-blue-500/80 transition-all duration-150 w-[2px] h-[32%] min-h-[44px] rounded-full" />
-          </div>
-        )}
-
-        {/* Right: Single-Surface Borderless Circuit Workspace (No redundant tab bar, Fullscreen button integrated) */}
-        <section
-          className={`flex-1 min-w-0 h-full flex flex-col relative ${
-            isAnyPaneFullscreen ? 'overflow-visible' : 'overflow-hidden rounded-[14px]'
-          }`}
-        >
-          <StudioCircuitPane paneId="arc-circuit-main-pane" />
-        </section>
-      </main>
+        </main>
+      )}
     </div>
   );
 }

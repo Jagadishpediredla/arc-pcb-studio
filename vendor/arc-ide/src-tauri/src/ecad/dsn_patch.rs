@@ -1219,6 +1219,169 @@ fn apply_selective_net_freezing_to_dsn(
 /// Freezes excluded/untouched net tracks as `(type protect)` in `(wiring ...)` and partitions
 /// frozen nets into `(class __ARC_FROZEN ...)`, grows circular mounting-hole keepouts,
 /// and emits keepout rule areas & Edge.Cuts circle keepouts before running embedded `fastroute`.
+/// Splits fine-pitch power nets (nets touching pads with pitch < 1.30mm / edge gap < 0.30mm)
+/// out of wide `Power_Rail` / `Power_HighCurrent` Specctra DSN `(class ...)` blocks into a
+/// pad-safe `Power_FinePitch` class (width 250um, clearance 150um). Without this, a 600um-800um
+/// wide trace with 200um-250um clearance physically cannot exit a 0.50mm-pitch QFN/LQFP pad.
+fn apply_fine_pitch_power_dsn_patch(dsn_raw: &str, board: &PcbBoard) -> String {
+    let profile = crate::pcb::netclass_rules::build_default_profile();
+    let empty_diff = std::collections::HashSet::new();
+    let rules = crate::pcb::netclass_rules::resolve_board_net_rules(board, &profile, None, &empty_diff);
+    let mut fp_nets_upper: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut min_w_um: f64 = 250.0;
+    let mut min_clr_um: f64 = 150.0;
+    for r in rules.values() {
+        if r.class_name == crate::pcb::netclass_rules::CLASS_POWER_FINE_PITCH {
+            let u = r.net_name.trim().to_ascii_uppercase();
+            if !u.is_empty() {
+                fp_nets_upper.insert(u.clone());
+                fp_nets_upper.insert(u.trim_start_matches('/').to_string());
+                min_w_um = min_w_um.min((r.neckdown_width_mm * 1000.0).clamp(180.0, 260.0));
+                min_clr_um = min_clr_um.min((r.clearance_mm * 1000.0).clamp(150.0, 160.0));
+            }
+        }
+    }
+    if fp_nets_upper.is_empty() {
+        return dsn_raw.to_string();
+    }
+    let Some(net_pos) = dsn_raw.find("(network") else {
+        return dsn_raw.to_string();
+    };
+    let net_end = find_matching_close_paren(dsn_raw, net_pos).map(|i| i + 1).unwrap_or(dsn_raw.len());
+    let net_sec = &dsn_raw[net_pos..net_end];
+
+    // Pick the smallest already-declared via padstack name from `(structure ... (via "..."))`
+    let mut fallback_via = String::new();
+    if let Some(sp) = dsn_raw.find("(structure") {
+        let se = find_matching_close_paren(dsn_raw, sp).map(|i| i + 1).unwrap_or(dsn_raw.len());
+        let ssec = &dsn_raw[sp..se];
+        if let Some(vp) = ssec.find("(via ") {
+            let ve = find_matching_close_paren(ssec, vp).map(|i| i + 1).unwrap_or(ssec.len());
+            let vline = &ssec[vp + 5..ve.saturating_sub(1)];
+            let mut best_um = f64::INFINITY;
+            for tok in vline.split_whitespace() {
+                let clean = tok.trim_matches('"');
+                if clean.is_empty() { continue; }
+                let dia = clean
+                    .split('_')
+                    .find_map(|part| part.split(':').next()?.parse::<f64>().ok())
+                    .unwrap_or(9999.0);
+                if dia >= 500.0 && dia < best_um {
+                    best_um = dia;
+                    fallback_via = clean.to_string();
+                } else if fallback_via.is_empty() {
+                    fallback_via = clean.to_string();
+                }
+            }
+        }
+    }
+
+    let mut moved_tokens: Vec<String> = Vec::new();
+    let mut moved_upper: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rebuilt_net = String::with_capacity(net_sec.len() + 256);
+    let mut cursor = 0usize;
+    let bytes = net_sec.as_bytes();
+
+    while cursor < net_sec.len() {
+        if let Some(rel_cls) = net_sec[cursor..].find("(class ") {
+            let cls_start = cursor + rel_cls;
+            let Some(cls_end) = find_matching_close_paren(net_sec, cls_start).map(|i| i + 1) else {
+                rebuilt_net.push_str(&net_sec[cursor..]);
+                cursor = net_sec.len();
+                break;
+            };
+            rebuilt_net.push_str(&net_sec[cursor..cls_start]);
+            let cls_block = &net_sec[cls_start..cls_end];
+            // Parse class header tokens until first nested '(' (circuit/rule)
+            let after_kw = cls_start + "(class ".len();
+            let first_sub_rel = cls_block["(class ".len()..].find('(');
+            let header_end_in_block = first_sub_rel
+                .map(|r| "(class ".len() + r)
+                .unwrap_or(cls_block.len().saturating_sub(1));
+            let header_str = &cls_block["(class ".len()..header_end_in_block];
+            // Tokenize respecting double quotes
+            let mut toks: Vec<String> = Vec::new();
+            let mut i = 0usize;
+            let hb = header_str.as_bytes();
+            while i < hb.len() {
+                while i < hb.len() && hb[i].is_ascii_whitespace() { i += 1; }
+                if i >= hb.len() { break; }
+                if hb[i] == b'"' {
+                    let st = i;
+                    i += 1;
+                    while i < hb.len() && hb[i] != b'"' { i += 1; }
+                    if i < hb.len() { i += 1; }
+                    toks.push(header_str[st..i].to_string());
+                } else {
+                    let st = i;
+                    while i < hb.len() && !hb[i].is_ascii_whitespace() { i += 1; }
+                    toks.push(header_str[st..i].to_string());
+                }
+            }
+            let cls_name = toks.first().map(|s| s.trim_matches('"')).unwrap_or("");
+            let is_wide_power = cls_name.eq_ignore_ascii_case("Power_Rail")
+                || cls_name.eq_ignore_ascii_case("Power_HighCurrent");
+            if is_wide_power && toks.len() > 1 {
+                let mut kept: Vec<String> = vec![toks[0].clone()];
+                let mut removed_any = false;
+                for tok in toks.iter().skip(1) {
+                    let unq = tok.trim_matches('"').trim();
+                    let u = unq.to_ascii_uppercase();
+                    let b = u.trim_start_matches('/').to_string();
+                    if fp_nets_upper.contains(&u) || fp_nets_upper.contains(&b) {
+                        removed_any = true;
+                        if moved_upper.insert(u) {
+                            moved_tokens.push(tok.clone());
+                        }
+                    } else {
+                        kept.push(tok.clone());
+                    }
+                }
+                if removed_any {
+                    if kept.len() > 1 {
+                        rebuilt_net.push_str("(class ");
+                        rebuilt_net.push_str(&kept.join(" "));
+                        rebuilt_net.push('\n');
+                        rebuilt_net.push_str("      ");
+                        rebuilt_net.push_str(&cls_block[header_end_in_block..]);
+                    }
+                } else {
+                    rebuilt_net.push_str(cls_block);
+                }
+            } else {
+                let _ = after_kw;
+                rebuilt_net.push_str(cls_block);
+            }
+            cursor = cls_end;
+        } else {
+            rebuilt_net.push_str(&net_sec[cursor..]);
+            cursor = net_sec.len();
+        }
+    }
+    let _ = bytes;
+    if moved_tokens.is_empty() {
+        return dsn_raw.to_string();
+    }
+    // Insert new `(class Power_FinePitch ...)` just before closing `)` of `(network ...)`
+    if let Some(close_idx) = rebuilt_net.rfind(')') {
+        let mut fp_cls = format!("\n    (class Power_FinePitch {}", moved_tokens.join(" "));
+        if !fallback_via.is_empty() {
+            fp_cls.push_str(&format!("\n      (circuit\n        (use_via \"{}\")\n      )", fallback_via));
+        }
+        fp_cls.push_str(&format!(
+            "\n      (rule\n        (width {:.0})\n        (clearance {:.0})\n      )\n    )\n  ",
+            min_w_um.round(),
+            min_clr_um.round()
+        ));
+        rebuilt_net.insert_str(close_idx, &fp_cls);
+    }
+    let mut final_dsn = String::with_capacity(dsn_raw.len() + 256);
+    final_dsn.push_str(&dsn_raw[..net_pos]);
+    final_dsn.push_str(&rebuilt_net);
+    final_dsn.push_str(&dsn_raw[net_end..]);
+    final_dsn
+}
+
 pub fn preprocess_specctra_dsn(
     dsn_raw: &str,
     board: &PcbBoard,
@@ -1232,6 +1395,7 @@ pub fn preprocess_specctra_dsn(
     } else {
         dsn_raw.to_string()
     };
+    out = apply_fine_pitch_power_dsn_patch(&out, board);
 
     let mut include_set: HashSet<String> = HashSet::new();
     for s in &opts.route_nets {

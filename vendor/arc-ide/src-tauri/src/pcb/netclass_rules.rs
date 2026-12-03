@@ -489,7 +489,7 @@ pub fn resolve_board_net_rules(
                 nc.via_diameter_mm.max(floors.min_via_diameter_mm)
             }),
             via_drill_mm: round3(if ultra_fine_pitch {
-                nc.via_drill_mm.min(0.25).max(floors.min_via_drill_mm)
+                nc.via_drill_mm.min(0.30).max(floors.min_via_drill_mm)
             } else {
                 nc.via_drill_mm.max(floors.min_via_drill_mm)
             }),

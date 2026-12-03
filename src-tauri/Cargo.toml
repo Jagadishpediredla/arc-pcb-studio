@@ -67,7 +67,7 @@ webview2-com = "0.39.1"
 custom-protocol = ["tauri/custom-protocol"]
 
 [profile.dev]
-opt-level = 0
+opt-level = 2
 debug = 1
 split-debuginfo = "unpacked"
 codegen-units = 256

@@ -218,6 +218,7 @@ pub(crate) struct AStarRouteConfig {
     pub max_expansions: usize,
     pub allow_90_turns: bool,
     pub via_cost_mm: f64,
+    pub deadline: Option<std::time::Instant>,
 }
 
 pub(crate) fn route_astar_pair(
@@ -301,6 +302,11 @@ pub(crate) fn route_astar_pair(
     while let Some(top) = heap.pop() {
         expansions += 1;
         if expansions > cfg.max_expansions { break; }
+        if (expansions & 0xFF) == 0 {
+            if let Some(dl) = cfg.deadline {
+                if std::time::Instant::now() >= dl { break; }
+            }
+        }
         let cur = nodes[top.idx].clone();
         if top.g_mm > *best_g.get(&(cur.gx, cur.gy, cur.layer_idx, cur.dir)).unwrap_or(&f64::INFINITY) + 1e-6 { continue; }
         let cur_layer = &board_layers[cur.layer_idx];

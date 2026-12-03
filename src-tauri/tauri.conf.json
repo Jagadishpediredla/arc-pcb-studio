@@ -101,7 +101,7 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "../examples/industrial_plc_hub/*"
+      "../examples/**/*"
     ]
   }
 }

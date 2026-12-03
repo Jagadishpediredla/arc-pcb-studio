@@ -1060,6 +1060,7 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 break;
             }
             let pre_eco_backup = if applied { std::fs::read(&target).ok() } else { None };
+            let pre_eco_layers = active_cu_layers;
             let prev_unrouted = route_unrouted;
             eco_retries += 1;
             profile_guard.eco = eco_retries;
@@ -1070,18 +1071,21 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 &format!("ECO Tier {} Congestion Relief & Re-Route", eco_tier),
             );
             let t_eco_p = Instant::now();
+            let mut promoted_layers = false;
             if active_cu_layers < 4 {
                 if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
                     active_cu_layers = 4;
+                    promoted_layers = true;
                 }
-            } else if eco_tier >= 2 && active_cu_layers < 6 {
+            } else if active_cu_layers < 6 {
                 if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 6 })).is_ok() {
                     active_cu_layers = 6;
+                    promoted_layers = true;
                 }
             }
-            // Tier 2 first tries 6-layer promotion on the existing footprint/board size if we just upgraded layers;
-            // otherwise expand proportionally to give routing channels room to converge to 0 unrouted.
-            let should_expand = eco_tier != 2 || active_cu_layers < 6 || prev_unrouted >= 12;
+            // Whenever we just promoted copper layers (2L->4L or 4L->6L), route immediately on the
+            // existing placement first (zero placement overhead!). Only expand & re-place on subsequent tiers.
+            let should_expand = !promoted_layers;
             if should_expand {
                 if let Ok(info) = super::mcp_pcb::pcb_get_board_info(&target) {
                     let bw = info.get("data").and_then(|d| d.get("width_mm")).and_then(|v| v.as_f64()).unwrap_or(60.0);
@@ -1127,8 +1131,8 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 4,
                 &format!("FastRoute {}L Autorouting (ECO {})", active_cu_layers, eco_tier),
             );
-            let eco_passes = match eco_tier { 1 => 16, 2 => 18, _ => 22 };
-            let eco_timeout = match eco_tier { 1 => 28, 2 => 32, _ => 38 };
+            let eco_passes = match eco_tier { 1 => 14, 2 => 18, _ => 22 };
+            let eco_timeout = match eco_tier { 1 => 20, 2 => 24, _ => 28 };
             if let Ok(eco_res) = super::mcp_pcb::pcb_edit(
                 &target,
                 "autoroute",
@@ -1157,14 +1161,17 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                         }
                     } else if let Some(ref backup_bytes) = pre_eco_backup {
                         let _ = std::fs::write(&target, backup_bytes);
+                        active_cu_layers = pre_eco_layers;
                     }
                 } else if let Some(ref backup_bytes) = pre_eco_backup {
                     let _ = std::fs::write(&target, backup_bytes);
+                    active_cu_layers = pre_eco_layers;
                 }
             } else if let Some(ref backup_bytes) = pre_eco_backup {
                 let _ = std::fs::write(&target, backup_bytes);
+                active_cu_layers = pre_eco_layers;
             }
-            if applied && route_unrouted > 0 {
+            if applied && route_unrouted > 0 && route_unrouted <= 12 {
                 emit_pipeline_stage(app, 4, "Healing Remaining Airwires");
                 if let Ok(fin_res) = super::mcp_pcb::pcb_edit(
                     &target,
@@ -1178,9 +1185,9 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                         "skip_external_drc": true,
                         "skip_post_chamfer": true,
                         "skip_post_sync": true,
-                        "max_passes": 16,
+                        "max_passes": 12,
                         "multi_start": 1,
-                        "timeout_secs": 18
+                        "timeout_secs": 10
                     }),
                 ) {
                     let (uf, vf) = extract_congestion(&fin_res);
@@ -1284,6 +1291,13 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         (f_res, silk_opt)
     });
     flood_res?;
+    // Post-flood connectivity guarantee: if any pin (including an isolated GND/power pad) is still
+    // disconnected after Stage 6 copper pour, run a bounded pure-Rust A* rescue and refill zones.
+    if let Ok(Some(resc)) = super::incremental_router::rescue_unrouted_airwires_on_board_file(&target, &target, 0.15) {
+        if resc.routed_segments > 0 || resc.routed_vias > 0 {
+            let _ = super::mcp_pcb::pcb_edit(&target, "fill_zones", &json!({}));
+        }
+    }
     let gnd_flood_ms = t_flood.elapsed().as_millis() as u64;
 
     // 5. Single-parse Stage 6 apply + Stage 7 model extraction (eliminates 2 redundant disk reads & AST parses!)

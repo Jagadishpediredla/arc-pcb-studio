@@ -1,0 +1,233 @@
+{
+  "$schema": "arc-kicad-v2",
+  "project": "esp_sensor_hub",
+  "title": "ESP32-S3 Environment Monitor",
+  "paper": "A3",
+  "sch_file": "esp_sensor_hub.kicad_sch",
+  "blocks": [
+    {
+      "id": "1_5V_POWER_INPUT_3",
+      "title": "1. 5V POWER INPUT & 3.3V LDO REGULATOR",
+      "bounds": [
+        12.7,
+        12.7,
+        269.24,
+        127
+      ],
+      "power_flags": [
+        "+5V",
+        "GND"
+      ],
+      "components": [
+        {
+          "ref": "U1",
+          "id": "c2970476-c7b3-4a9f-ba04-f9f55ed52e8f",
+          "lib": "Regulator_Linear:AP2112K-3.3",
+          "val": "AP2112K-3.3",
+          "fp": "Package_TO_SOT_SMD:SOT-23-5",
+          "at_mm": [
+            88.9,
+            63.5
+          ],
+          "pins": {
+            "1": "+5V",
+            "2": "GND",
+            "3": "+5V",
+            "4": "Net-(U1-Pad4)",
+            "5": "+3V3"
+          }
+        },
+        {
+          "ref": "J1",
+          "id": "1002b6a7-9ef5-498d-a4c5-2931f1400cac",
+          "lib": "Connector:Conn_01x02_Pin",
+          "val": "5V_IN",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+          "at_mm": [
+            38.1,
+            55.88
+          ],
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C1",
+          "id": "8958cbc9-ee92-4fd4-9d82-e66a4e251b64",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            45.72,
+            86.36
+          ],
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C2",
+          "id": "fd4dee33-3ffc-4ca3-b1ec-9747ce4015f9",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            60.96,
+            86.36
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "2_ESP32_S3_WIRELES",
+      "title": "2. ESP32-S3 WIRELESS MCU CORE",
+      "bounds": [
+        274.32,
+        12.7,
+        406.4,
+        127
+      ],
+      "components": [
+        {
+          "ref": "U2",
+          "id": "99d16619-9ec2-4544-bd40-8ea59a8f209d",
+          "lib": "RF_Module:ESP32-S3-WROOM-1",
+          "val": "ESP32-S3-WROOM-1",
+          "fp": "RF_Module:ESP32-S3-WROOM-1",
+          "at_mm": [
+            350.52,
+            66.04
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "+3V3",
+            "3": "EN",
+            "4": "NC",
+            "5": "NC",
+            "6": "NC",
+            "7": "NC",
+            "8": "NC",
+            "9": "NC",
+            "10": "NC",
+            "11": "SCL",
+            "12": "NC",
+            "13": "NC",
+            "14": "NC",
+            "15": "NC",
+            "16": "NC",
+            "17": "NC",
+            "18": "NC",
+            "19": "NC",
+            "20": "NC",
+            "21": "NC",
+            "22": "NC",
+            "23": "SDA",
+            "24": "NC",
+            "25": "NC",
+            "26": "NC",
+            "27": "NC",
+            "28": "NC",
+            "29": "NC",
+            "30": "NC",
+            "31": "NC",
+            "32": "NC",
+            "33": "NC",
+            "34": "NC",
+            "35": "NC",
+            "36": "NC",
+            "37": "NC",
+            "38": "NC",
+            "39": "NC",
+            "40": "GND",
+            "41": "GND"
+          }
+        },
+        {
+          "ref": "R3",
+          "id": "5594ec75-5cf2-427e-b1e4-49f299b46af5",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90,
+          "at_mm": [
+            307.34,
+            43.18
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "EN"
+          }
+        },
+        {
+          "ref": "C3",
+          "id": "0d20a3e7-a29f-49db-ad6e-52ac7f0fa7d8",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            327.66,
+            106.68
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3_BME280_ENVIRONME",
+      "title": "3. BME280 ENVIRONMENTAL SENSOR",
+      "bounds": [
+        12.7,
+        132.08,
+        406.4,
+        205.74
+      ],
+      "components": [
+        {
+          "ref": "U3",
+          "id": "afc8df92-350c-4a4b-ac70-2e786ce2736d",
+          "lib": "Sensor:BME280",
+          "val": "BME280",
+          "fp": "Package_LGA:Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering",
+          "at_mm": [
+            208.28,
+            165.1
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "+3V3",
+            "3": "SDA",
+            "4": "SCL",
+            "5": "GND",
+            "6": "+3V3",
+            "7": "GND",
+            "8": "+3V3"
+          }
+        },
+        {
+          "ref": "C5",
+          "id": "f8044ebf-2a9d-48bb-8228-2b0113105e2e",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            200.66,
+            187.96
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    }
+  ]
+}

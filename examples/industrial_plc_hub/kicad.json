@@ -1,0 +1,1985 @@
+{
+  "$schema": "arc-kicad-v2",
+  "project": "industrial_plc_hub",
+  "title": "Industrial 15-IC PLC & Sensor Automation Hub (106 Parts)",
+  "paper": "A1",
+  "sch_file": "industrial_plc_hub.kicad_sch",
+  "blocks": [
+    {
+      "id": "1_USB_C_INPUT_ESD",
+      "title": "1. USB-C Input & ESD Protection Stage",
+      "bounds": [
+        12.7,
+        12.7,
+        142.24,
+        182.88
+      ],
+      "power_flags": [
+        "VBUS",
+        "GND"
+      ],
+      "components": [
+        {
+          "ref": "U1",
+          "id": "7db6b76c-db66-44f5-8ce3-9baec0a0765f",
+          "lib": "Power_Protection:USBLC6-2SC6",
+          "val": "USBLC6-2SC6",
+          "fp": "Package_TO_SOT_SMD:SOT-23-6",
+          "at_mm": [
+            86.36,
+            93.98
+          ],
+          "pins": {
+            "1": "USB_DP",
+            "2": "GND",
+            "3": "USB_DM",
+            "4": "USB_DM",
+            "5": "VBUS",
+            "6": "USB_DP"
+          },
+          "fields": {
+            "Datasheet": "https://www.st.com/resource/en/datasheet/usblc6-2.pdf"
+          }
+        },
+        {
+          "ref": "U2",
+          "id": "6457958f-1500-4a21-9f21-91aa81151887",
+          "lib": "Regulator_Linear:AMS1117-5.0",
+          "val": "AMS1117-5.0",
+          "fp": "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+          "at_mm": [
+            121.92,
+            60.96
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "+5V",
+            "3": "VBUS"
+          },
+          "fields": {
+            "Datasheet": "http://www.advanced-monolithic.com/pdf/ds1117.pdf"
+          }
+        },
+        {
+          "ref": "J1",
+          "id": "0824f1cd-c755-4cc0-9e83-e9f737776f79",
+          "lib": "Connector:USB_C_Receptacle_USB2.0_16P",
+          "val": "USB_C",
+          "fp": "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
+          "at_mm": [
+            40.64,
+            134.62
+          ],
+          "pins": {
+            "A1": "GND",
+            "A12": "GND",
+            "A4": "VBUS",
+            "A5": "USB_CC1",
+            "A6": "USB_DP",
+            "A7": "USB_DM",
+            "A8": "NC",
+            "A9": "VBUS",
+            "B1": "GND",
+            "B12": "GND",
+            "B4": "VBUS",
+            "B5": "USB_CC2",
+            "B6": "USB_DP",
+            "B7": "USB_DM",
+            "B8": "NC",
+            "B9": "VBUS",
+            "S1": "GND"
+          },
+          "fields": {
+            "Datasheet": "https://www.usb.org/sites/default/files/documents/usb_type-c.zip"
+          }
+        },
+        {
+          "ref": "R1",
+          "id": "e61e8426-f929-4d2b-b224-e4ac95aec9c9",
+          "lib": "Device:R",
+          "val": "5.1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            48.26,
+            58.42
+          ],
+          "pins": {
+            "1": "VBUS",
+            "2": "USB_CC1"
+          }
+        },
+        {
+          "ref": "R2",
+          "id": "b3a12c91-dfda-43f2-8469-299dfd770e1c",
+          "lib": "Device:R",
+          "val": "5.1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            66.04,
+            58.42
+          ],
+          "pins": {
+            "1": "VBUS",
+            "2": "USB_CC2"
+          }
+        },
+        {
+          "ref": "C1",
+          "id": "8c2e1a4b-00d8-45b0-8be2-7687a23a2f55",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "at_mm": [
+            71.12,
+            144.78
+          ],
+          "pins": {
+            "1": "VBUS",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C2",
+          "id": "b0ddb965-a22c-4f99-845e-657374967d18",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "at_mm": [
+            116.84,
+            144.78
+          ],
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "2_33V_RAIL_ESP32_C",
+      "title": "2. 3.3V Rail & ESP32-C3 Wi-Fi/BLE Core",
+      "bounds": [
+        147.32,
+        12.7,
+        279.4,
+        182.88
+      ],
+      "components": [
+        {
+          "ref": "U3",
+          "id": "d0eb413f-b347-484d-ace4-e10eb55c4f3d",
+          "lib": "Regulator_Linear:AMS1117-3.3",
+          "val": "AMS1117-3.3",
+          "fp": "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+          "at_mm": [
+            203.2,
+            66.04
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "+3V3",
+            "3": "+5V"
+          },
+          "fields": {
+            "Datasheet": "http://www.advanced-monolithic.com/pdf/ds1117.pdf"
+          }
+        },
+        {
+          "ref": "U4",
+          "id": "fad4732e-1e8e-49b0-ab90-5f3c50f6da7d",
+          "lib": "RF_Module:ESP32-C3-WROOM-02",
+          "val": "ESP32-C3-WROOM-02",
+          "fp": "RF_Module:ESP32-C3-WROOM-02",
+          "at_mm": [
+            241.3,
+            116.84
+          ],
+          "pins": {
+            "1": "+3V3",
+            "10": "IO10_SYNC",
+            "11": "UART_RX",
+            "12": "UART_TX",
+            "13": "IO18_ALERT1",
+            "14": "IO19_ALERT2",
+            "15": "IO3_TM1",
+            "16": "IO2_TM2",
+            "17": "IO1_INT",
+            "18": "MCU_BOOT",
+            "19": "GND",
+            "2": "MCU_EN",
+            "3": "IO4_RLY1",
+            "4": "IO5_RLY2",
+            "5": "IO6_PWM1",
+            "6": "IO7_PWM2",
+            "7": "I2C_SDA",
+            "8": "I2C_SCL",
+            "9": "GND"
+          },
+          "fields": {
+            "Datasheet": "https://www.espressif.com/sites/default/files/documentation/esp32-c3-wroom-02_datasheet_en.pdf"
+          }
+        },
+        {
+          "ref": "J2",
+          "id": "6604d8dc-8664-42fa-930b-a0ccfe6ab080",
+          "lib": "Connector:Screw_Terminal_01x02",
+          "val": "AUX_5V_IN",
+          "fp": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+          "angle": 180.0,
+          "at_mm": [
+            160.02,
+            73.66
+          ],
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R3",
+          "id": "4d9d6ce1-6975-40a6-9d5d-72a4e215f8ba",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            185.42,
+            38.1
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "MCU_EN"
+          }
+        },
+        {
+          "ref": "R4",
+          "id": "270d37c1-bb8c-4b62-90d9-68d7cd3e5b80",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            203.2,
+            38.1
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "MCU_BOOT"
+          }
+        },
+        {
+          "ref": "R5",
+          "id": "766e39af-d724-4e15-bb04-ca0294f62383",
+          "lib": "Device:R",
+          "val": "4.7k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            220.98,
+            38.1
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "I2C_SDA"
+          }
+        },
+        {
+          "ref": "R6",
+          "id": "fd009537-4cb5-4ddb-b47b-c8c936127509",
+          "lib": "Device:R",
+          "val": "4.7k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            238.76,
+            38.1
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "I2C_SCL"
+          }
+        },
+        {
+          "ref": "C3",
+          "id": "7cfc6bc3-8931-4400-9476-d9b104d7bd03",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "at_mm": [
+            215.9,
+            160.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C4",
+          "id": "0efc6fc2-0ba4-4b0f-9f3e-4a5919249425",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            195.58,
+            160.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3_USB_UART_BRIDGE",
+      "title": "3. USB-UART Bridge & Reset Filtering",
+      "bounds": [
+        284.48,
+        12.7,
+        355.6,
+        182.88
+      ],
+      "components": [
+        {
+          "ref": "U5",
+          "id": "5532e778-2977-4224-bc53-5447a2014bc5",
+          "lib": "Interface_USB:CH340C",
+          "val": "CH340C",
+          "fp": "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm",
+          "at_mm": [
+            320.04,
+            91.44
+          ],
+          "pins": {
+            "1": "GND",
+            "10": "NC",
+            "11": "NC",
+            "12": "NC",
+            "13": "NC",
+            "14": "NC",
+            "15": "NC",
+            "16": "+3V3",
+            "2": "UART_RX",
+            "3": "UART_TX",
+            "4": "CH340_V3",
+            "5": "USB_DP",
+            "6": "USB_DM",
+            "7": "NC",
+            "8": "NC",
+            "9": "NC"
+          },
+          "fields": {
+            "Datasheet": "https://datasheet.lcsc.com/szlcsc/Jiangsu-Qin-Heng-CH340C_C84681.pdf"
+          }
+        },
+        {
+          "ref": "C7",
+          "id": "d447b02b-9b38-4dff-b6a8-e1339bddb622",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            312.42,
+            121.92
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C5",
+          "id": "961fe371-2a47-4f47-bea9-e61a6adbf284",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            292.1,
+            121.92
+          ],
+          "pins": {
+            "1": "MCU_EN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C6",
+          "id": "54bc932d-2bd7-4b20-bd1b-66e31ba2cf2e",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            332.74,
+            121.92
+          ],
+          "pins": {
+            "1": "CH340_V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4_DUAL_24LC256_I2C",
+      "title": "4. Dual 24LC256 I2C EEPROM Bank (8-Pin 2-Sided ICs)",
+      "bounds": [
+        360.68,
+        12.7,
+        490.22,
+        182.88
+      ],
+      "components": [
+        {
+          "ref": "U6",
+          "id": "cc882e43-2202-4cb5-beb4-8fb6481fc5b6",
+          "lib": "Memory_EEPROM:24LC256",
+          "val": "24LC256_A",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "at_mm": [
+            388.62,
+            101.6
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "GND",
+            "3": "GND",
+            "4": "GND",
+            "5": "I2C_SDA",
+            "6": "I2C_SCL",
+            "7": "EE1_WP",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://ww1.microchip.com/downloads/en/devicedoc/21203m.pdf"
+          }
+        },
+        {
+          "ref": "U7",
+          "id": "ba3f62f9-21a9-4946-9725-7880be752ff7",
+          "lib": "Memory_EEPROM:24LC256",
+          "val": "24LC256_B",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "at_mm": [
+            457.2,
+            101.6
+          ],
+          "pins": {
+            "1": "EE2_A0",
+            "2": "GND",
+            "3": "GND",
+            "4": "GND",
+            "5": "I2C_SDA",
+            "6": "I2C_SCL",
+            "7": "EE2_WP",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://ww1.microchip.com/downloads/en/devicedoc/21203m.pdf"
+          }
+        },
+        {
+          "ref": "R7",
+          "id": "015222cb-90c8-4623-8ce5-adec1f6cdbff",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            398.78,
+            66.04
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "EE1_WP"
+          }
+        },
+        {
+          "ref": "R9",
+          "id": "ceb6ef6b-2495-495f-85d2-a275ef86218d",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            447.04,
+            66.04
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "EE2_A0"
+          }
+        },
+        {
+          "ref": "R8",
+          "id": "36c57a99-c2f5-4050-9ee9-379686ce232f",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            429.26,
+            66.04
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "EE2_WP"
+          }
+        },
+        {
+          "ref": "C8",
+          "id": "77cbd3ec-9c22-4928-9b09-4011e73f5b77",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            414.02,
+            132.08
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C9",
+          "id": "c515baa7-f702-4380-a0e5-27f226103c64",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            434.34,
+            132.08
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "12_DUAL_RELAY_DUAL",
+      "title": "12. Dual Relay & Dual MOSFET Output Stage",
+      "bounds": [
+        495.3,
+        12.7,
+        674.37,
+        182.88
+      ],
+      "components": [
+        {
+          "ref": "K1",
+          "id": "d23b7d7f-8b49-48ba-8056-a6b5d815a629",
+          "lib": "Relay:G5LE-1",
+          "val": "G5LE-1",
+          "fp": "Relay_THT:Relay_SPDT_Omron-G5LE-1",
+          "at_mm": [
+            510.54,
+            96.52
+          ],
+          "pins": {
+            "1": "RLY1_COM",
+            "2": "RLY1_COIL",
+            "3": "RLY1_NO",
+            "4": "NC",
+            "5": "+5V"
+          },
+          "fields": {
+            "Datasheet": "http://www.omron.com/ecb/products/pdf/en-g5le.pdf"
+          }
+        },
+        {
+          "ref": "K2",
+          "id": "5e227bd6-413b-489e-bec9-e363fbff46ed",
+          "lib": "Relay:G5LE-1",
+          "val": "G5LE-1",
+          "fp": "Relay_THT:Relay_SPDT_Omron-G5LE-1",
+          "at_mm": [
+            510.54,
+            132.08
+          ],
+          "pins": {
+            "1": "RLY2_COM",
+            "2": "RLY2_COIL",
+            "3": "RLY2_NO",
+            "4": "NC",
+            "5": "+5V"
+          },
+          "fields": {
+            "Datasheet": "http://www.omron.com/ecb/products/pdf/en-g5le.pdf"
+          }
+        },
+        {
+          "ref": "Q1",
+          "id": "a47d54a3-e77f-4076-9f7b-c1ef17552607",
+          "lib": "Transistor_FET:Q_NMOS_GSD",
+          "val": "2N7002",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "at_mm": [
+            530.86,
+            66.04
+          ],
+          "pins": {
+            "1": "IO4_RLY1",
+            "2": "GND",
+            "3": "RLY1_COIL"
+          }
+        },
+        {
+          "ref": "Q2",
+          "id": "4be3dec3-61c5-469e-8f44-623740e596e5",
+          "lib": "Transistor_FET:Q_NMOS_GSD",
+          "val": "2N7002",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "at_mm": [
+            563.88,
+            93.98
+          ],
+          "pins": {
+            "1": "IO5_RLY2",
+            "2": "GND",
+            "3": "RLY2_COIL"
+          }
+        },
+        {
+          "ref": "Q3",
+          "id": "fa32e91e-d17b-4504-a2f1-dc36d48588ac",
+          "lib": "Transistor_FET:Q_NMOS_GSD",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "at_mm": [
+            604.52,
+            93.98
+          ],
+          "pins": {
+            "1": "PWM1_GATE",
+            "2": "GND",
+            "3": "LOAD_OUT1"
+          }
+        },
+        {
+          "ref": "Q4",
+          "id": "d14a17a2-d7a6-4e7e-b7f5-12ac7e91fa47",
+          "lib": "Transistor_FET:Q_NMOS_GSD",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "at_mm": [
+            645.16,
+            93.98
+          ],
+          "pins": {
+            "1": "PWM2_GATE",
+            "2": "GND",
+            "3": "LOAD_OUT2"
+          }
+        },
+        {
+          "ref": "J6",
+          "id": "2039e97c-d7c3-4168-bd0c-0de0e9f78b9c",
+          "lib": "Connector:Screw_Terminal_01x02",
+          "val": "RELAY1_OUT",
+          "fp": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+          "at_mm": [
+            637.54,
+            114.3
+          ],
+          "pins": {
+            "1": "RLY1_COM",
+            "2": "RLY1_NO"
+          }
+        },
+        {
+          "ref": "J7",
+          "id": "3c744ef7-52c8-43e3-941c-f56eaee147cd",
+          "lib": "Connector:Screw_Terminal_01x02",
+          "val": "RELAY2_OUT",
+          "fp": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+          "at_mm": [
+            637.54,
+            144.78
+          ],
+          "pins": {
+            "1": "RLY2_COM",
+            "2": "RLY2_NO"
+          }
+        },
+        {
+          "ref": "J8",
+          "id": "b3f1faa5-694f-46fa-a392-17858833608e",
+          "lib": "Connector:Screw_Terminal_01x02",
+          "val": "PWM_LOAD_OUT",
+          "fp": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+          "at_mm": [
+            637.54,
+            71.12
+          ],
+          "pins": {
+            "1": "LOAD_OUT1",
+            "2": "LOAD_OUT2"
+          }
+        },
+        {
+          "ref": "R41",
+          "id": "e571f216-f411-46fb-b575-dcc60125a69f",
+          "lib": "Device:R",
+          "val": "100R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            594.36,
+            127.0
+          ],
+          "pins": {
+            "1": "IO6_PWM1",
+            "2": "PWM1_GATE"
+          }
+        },
+        {
+          "ref": "R42",
+          "id": "bbb3b549-ffe9-4422-820c-d4ce0220dc7b",
+          "lib": "Device:R",
+          "val": "100R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            594.36,
+            60.96
+          ],
+          "pins": {
+            "1": "IO7_PWM2",
+            "2": "PWM2_GATE"
+          }
+        },
+        {
+          "ref": "R39",
+          "id": "05821e34-0b27-45ed-b66d-6a8d417a53f2",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            581.66,
+            33.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "IO19_ALERT2"
+          }
+        },
+        {
+          "ref": "R40",
+          "id": "15900acb-b8f4-4dd5-a375-be235f69fd1c",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            599.44,
+            33.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "IO10_SYNC"
+          }
+        },
+        {
+          "ref": "R43",
+          "id": "4cc0cff5-67df-47fe-86b1-83a016ff87e6",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            601.98,
+            142.24
+          ],
+          "pins": {
+            "1": "PWM1_GATE",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R44",
+          "id": "48bcae9e-81f9-4863-9b82-2fe21a22d047",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            619.76,
+            165.1
+          ],
+          "pins": {
+            "1": "PWM2_GATE",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5_DUAL_ATTINY85_CO",
+      "title": "5. Dual ATtiny85 Co-Processors (8-Pin 2-Sided ICs)",
+      "bounds": [
+        679.45,
+        12.7,
+        828.04,
+        182.88
+      ],
+      "components": [
+        {
+          "ref": "U8",
+          "id": "33610604-58fc-476c-a860-113957cae387",
+          "lib": "MCU_Microchip_ATtiny:ATtiny85-20S",
+          "val": "ATtiny85_A",
+          "fp": "Package_SO:SOIC-8_5.3x5.3mm_P1.27mm",
+          "at_mm": [
+            707.39,
+            109.22
+          ],
+          "pins": {
+            "1": "AT1_RST",
+            "2": "AT1_PB3",
+            "3": "AT1_PB4",
+            "4": "GND",
+            "5": "I2C_SDA",
+            "6": "IO10_SYNC",
+            "7": "I2C_SCL",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://ww1.microchip.com/downloads/en/DeviceDoc/atmel-2586-avr-8-bit-microcontroller-attiny25-attiny45-attiny85_datasheet.pdf"
+          }
+        },
+        {
+          "ref": "U9",
+          "id": "5eff098d-d4c7-4699-be3b-d5a4321e1545",
+          "lib": "MCU_Microchip_ATtiny:ATtiny85-20S",
+          "val": "ATtiny85_B",
+          "fp": "Package_SO:SOIC-8_5.3x5.3mm_P1.27mm",
+          "at_mm": [
+            765.81,
+            109.22
+          ],
+          "pins": {
+            "1": "AT2_RST",
+            "2": "AT2_PB3",
+            "3": "AT2_PB4",
+            "4": "GND",
+            "5": "I2C_SDA",
+            "6": "IO10_SYNC",
+            "7": "I2C_SCL",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://ww1.microchip.com/downloads/en/DeviceDoc/atmel-2586-avr-8-bit-microcontroller-attiny25-attiny45-attiny85_datasheet.pdf"
+          }
+        },
+        {
+          "ref": "R12",
+          "id": "8616b619-6c1a-4717-8d58-1d204b967d99",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            801.37,
+            137.16
+          ],
+          "pins": {
+            "1": "AT1_PB3",
+            "2": "AT2_PB3"
+          }
+        },
+        {
+          "ref": "R13",
+          "id": "e188659b-9dd6-461b-bd4e-25be160f76af",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            801.37,
+            81.28
+          ],
+          "pins": {
+            "1": "AT1_PB4",
+            "2": "AT2_PB4"
+          }
+        },
+        {
+          "ref": "R10",
+          "id": "6ad79605-ef34-4905-a086-a34a9d72473d",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            735.33,
+            55.88
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "AT1_RST"
+          }
+        },
+        {
+          "ref": "R11",
+          "id": "54a776b3-7652-4259-a7b3-d7bda20009fe",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            781.05,
+            55.88
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "AT2_RST"
+          }
+        },
+        {
+          "ref": "C10",
+          "id": "f74d9eb8-acd2-4aaf-881d-f041da8054f4",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            735.33,
+            142.24
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C11",
+          "id": "16bf89d6-3948-4c8a-8740-7733fd316bea",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            755.65,
+            142.24
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6_DUAL_NE555D_WATC",
+      "title": "6. Dual NE555D Watchdog & PWM Timers (8-Pin 2-Sided ICs)",
+      "bounds": [
+        12.7,
+        187.96,
+        198.12,
+        337.82
+      ],
+      "components": [
+        {
+          "ref": "U10",
+          "id": "7fc6759f-54b3-4901-b27b-951ab4fe813e",
+          "lib": "Timer:NE555D",
+          "val": "NE555D_A",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "at_mm": [
+            66.04,
+            269.24
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "TM1_RC",
+            "3": "IO3_TM1",
+            "4": "+3V3",
+            "5": "TM1_CV",
+            "6": "TM1_RC",
+            "7": "TM1_DIS",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://www.ti.com/lit/ds/symlink/ne555.pdf"
+          }
+        },
+        {
+          "ref": "U11",
+          "id": "b6c91063-e485-489c-933b-917ee89dc0ea",
+          "lib": "Timer:NE555D",
+          "val": "NE555D_B",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "at_mm": [
+            139.7,
+            269.24
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "TM2_RC",
+            "3": "IO2_TM2",
+            "4": "+3V3",
+            "5": "TM2_CV",
+            "6": "TM2_RC",
+            "7": "TM2_DIS",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "http://www.ti.com/lit/ds/symlink/ne555.pdf"
+          }
+        },
+        {
+          "ref": "R15",
+          "id": "84e87e6d-4f3b-4ec9-92c6-089e4b06eccf",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            162.56,
+            243.84
+          ],
+          "pins": {
+            "1": "TM1_DIS",
+            "2": "TM1_RC"
+          }
+        },
+        {
+          "ref": "R17",
+          "id": "e178e60c-d1be-49ef-8069-31e27db4c76d",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            162.56,
+            294.64
+          ],
+          "pins": {
+            "1": "TM2_DIS",
+            "2": "TM2_RC"
+          }
+        },
+        {
+          "ref": "R14",
+          "id": "3d3d09be-0a54-4110-b343-fa848ee7deb5",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            119.38,
+            218.44
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "TM1_DIS"
+          }
+        },
+        {
+          "ref": "R16",
+          "id": "d1dc1a36-7bdd-45db-b84b-cc5410243e26",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            154.94,
+            218.44
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "TM2_DIS"
+          }
+        },
+        {
+          "ref": "C12",
+          "id": "cab3a47d-a5a6-4c57-9bf3-8d06f19f98e8",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            99.06,
+            302.26
+          ],
+          "pins": {
+            "1": "TM1_RC",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C14",
+          "id": "c3c9fc25-a449-4c79-86ba-b9a77e5827ae",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            149.86,
+            309.88
+          ],
+          "pins": {
+            "1": "TM2_RC",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7_DUAL_ADS1115_16",
+      "title": "7. Dual ADS1115 16-Bit 4-Ch ADC Front-End",
+      "bounds": [
+        203.2,
+        187.96,
+        375.92,
+        337.82
+      ],
+      "components": [
+        {
+          "ref": "U12",
+          "id": "3daf9ee5-df09-43b6-be59-5a699999ade0",
+          "lib": "Analog_ADC:ADS1115IDGS",
+          "val": "ADS1115_A",
+          "fp": "Package_SO:TSSOP-10_3x3mm_P0.5mm",
+          "at_mm": [
+            261.62,
+            256.54
+          ],
+          "pins": {
+            "1": "GND",
+            "10": "I2C_SCL",
+            "2": "IO18_ALERT1",
+            "3": "GND",
+            "4": "ADC1_IN0",
+            "5": "ADC1_IN1",
+            "6": "ADC1_IN2",
+            "7": "ADC1_IN3",
+            "8": "+3V3",
+            "9": "I2C_SDA"
+          },
+          "fields": {
+            "Datasheet": "http://www.ti.com/lit/ds/symlink/ads1113.pdf"
+          }
+        },
+        {
+          "ref": "U13",
+          "id": "1a8f7c12-92c1-498c-be0f-b56a5a917aab",
+          "lib": "Analog_ADC:ADS1115IDGS",
+          "val": "ADS1115_B",
+          "fp": "Package_SO:TSSOP-10_3x3mm_P0.5mm",
+          "at_mm": [
+            325.12,
+            302.26
+          ],
+          "pins": {
+            "1": "+3V3",
+            "10": "I2C_SCL",
+            "2": "IO19_ALERT2",
+            "3": "GND",
+            "4": "ADC2_IN0",
+            "5": "ADC2_IN1",
+            "6": "ADC2_IN2",
+            "7": "ADC2_IN3",
+            "8": "+3V3",
+            "9": "I2C_SDA"
+          },
+          "fields": {
+            "Datasheet": "http://www.ti.com/lit/ds/symlink/ads1113.pdf"
+          }
+        },
+        {
+          "ref": "J3",
+          "id": "d491763e-49ed-43d3-95d4-40052d977184",
+          "lib": "Connector:Conn_01x04_Pin",
+          "val": "ANALOG_CH0_3",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+          "at_mm": [
+            226.06,
+            223.52
+          ],
+          "pins": {
+            "1": "RAW_AIN0",
+            "2": "RAW_AIN1",
+            "3": "RAW_AIN2",
+            "4": "RAW_AIN3"
+          }
+        },
+        {
+          "ref": "R18",
+          "id": "df98e24d-8057-4804-a333-ded609964ee5",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            261.62,
+            281.94
+          ],
+          "pins": {
+            "1": "RAW_AIN0",
+            "2": "ADC1_IN0"
+          }
+        },
+        {
+          "ref": "R19",
+          "id": "4dbed9cb-b5b2-4044-a272-847534baf196",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            274.32,
+            223.52
+          ],
+          "pins": {
+            "1": "RAW_AIN1",
+            "2": "ADC1_IN1"
+          }
+        },
+        {
+          "ref": "R20",
+          "id": "bd4fd4da-659e-4aca-9b16-2228bf09527d",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            261.62,
+            292.1
+          ],
+          "pins": {
+            "1": "RAW_AIN2",
+            "2": "ADC1_IN2"
+          }
+        },
+        {
+          "ref": "R21",
+          "id": "fda20d2e-53d7-4a93-ac4d-191a52d99938",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            261.62,
+            302.26
+          ],
+          "pins": {
+            "1": "RAW_AIN3",
+            "2": "ADC1_IN3"
+          }
+        },
+        {
+          "ref": "C16",
+          "id": "8262e615-225f-4f5a-b8f5-cff7bd2e9907",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            279.4,
+            287.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C17",
+          "id": "bdb5fbb5-218f-4212-aaf5-ef1de5165620",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            299.72,
+            287.02
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8_ANALOG_SENSOR_CO",
+      "title": "8. Analog Sensor Conditioning & BME280 Env Node",
+      "bounds": [
+        381.0,
+        187.96,
+        518.16,
+        337.82
+      ],
+      "components": [
+        {
+          "ref": "U14",
+          "id": "54f99799-6944-4633-ace5-eaf5f15e9804",
+          "lib": "Sensor:BME280",
+          "val": "BME280",
+          "fp": "Package_LGA:Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering",
+          "at_mm": [
+            464.82,
+            246.38
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "+3V3",
+            "3": "I2C_SDA",
+            "4": "I2C_SCL",
+            "5": "BME_SDO",
+            "6": "+3V3",
+            "7": "GND",
+            "8": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf"
+          }
+        },
+        {
+          "ref": "J4",
+          "id": "ab04d104-eecd-4be9-8eec-d960213cc0b6",
+          "lib": "Connector:Conn_01x04_Pin",
+          "val": "ANALOG_CH4_7",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+          "at_mm": [
+            401.32,
+            228.6
+          ],
+          "pins": {
+            "1": "RAW_AIN4",
+            "2": "RAW_AIN5",
+            "3": "RAW_AIN6",
+            "4": "RAW_AIN7"
+          }
+        },
+        {
+          "ref": "R22",
+          "id": "f384b289-a989-4c7e-a92a-ad55578a0b65",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            434.34,
+            215.9
+          ],
+          "pins": {
+            "1": "RAW_AIN4",
+            "2": "ADC2_IN0"
+          }
+        },
+        {
+          "ref": "R23",
+          "id": "3982f777-f400-48aa-ac14-be3cb14ff1e1",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            434.34,
+            274.32
+          ],
+          "pins": {
+            "1": "RAW_AIN5",
+            "2": "ADC2_IN1"
+          }
+        },
+        {
+          "ref": "R24",
+          "id": "c29eab9a-923a-41d8-af55-c0c4d0ee72b5",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            434.34,
+            284.48
+          ],
+          "pins": {
+            "1": "RAW_AIN6",
+            "2": "ADC2_IN2"
+          }
+        },
+        {
+          "ref": "R25",
+          "id": "83e9122f-f8bd-44a3-8e0e-376a3b679a84",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            434.34,
+            294.64
+          ],
+          "pins": {
+            "1": "RAW_AIN7",
+            "2": "ADC2_IN3"
+          }
+        },
+        {
+          "ref": "C18",
+          "id": "298e0eaa-39fa-4cf4-96d5-c8e2b3c484f8",
+          "lib": "Device:C",
+          "val": "10nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            441.96,
+            309.88
+          ],
+          "pins": {
+            "1": "ADC1_IN0",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C20",
+          "id": "b97e849b-6e97-41e4-88ab-e00f57463a4a",
+          "lib": "Device:C",
+          "val": "10nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            421.64,
+            309.88
+          ],
+          "pins": {
+            "1": "ADC2_IN0",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C19",
+          "id": "be4a0879-6dcb-40c6-aa21-341d4d0320e2",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            401.32,
+            284.48
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9_MCP23017_16_BIT",
+      "title": "9. MCP23017 16-Bit I2C GPIO Expander",
+      "bounds": [
+        523.24,
+        187.96,
+        669.29,
+        337.82
+      ],
+      "components": [
+        {
+          "ref": "U15",
+          "id": "06160d11-7faf-4e5f-9b50-c85c4f66be0f",
+          "lib": "Interface_Expansion:MCP23017_SO",
+          "val": "MCP23017_SO",
+          "fp": "Package_SO:SOIC-28W_7.5x17.9mm_P1.27mm",
+          "at_mm": [
+            571.5,
+            271.78
+          ],
+          "pins": {
+            "1": "LED_DRV1",
+            "10": "GND",
+            "11": "NC",
+            "12": "I2C_SCL",
+            "13": "I2C_SDA",
+            "14": "NC",
+            "15": "GND",
+            "16": "GND",
+            "17": "GND",
+            "18": "MCP_RST",
+            "19": "NC",
+            "2": "LED_DRV2",
+            "20": "IO1_INT",
+            "21": "BTN_IN1",
+            "22": "BTN_IN2",
+            "23": "BTN_IN3",
+            "24": "BTN_IN4",
+            "25": "NC",
+            "26": "NC",
+            "27": "NC",
+            "28": "NC",
+            "3": "LED_DRV3",
+            "4": "LED_DRV4",
+            "5": "LED_DRV5",
+            "6": "LED_DRV6",
+            "7": "AUX_IO1",
+            "8": "AUX_IO2",
+            "9": "+3V3"
+          },
+          "fields": {
+            "Datasheet": "https://ww1.microchip.com/downloads/aemDocuments/documents/APID/ProductDocuments/DataSheets/MCP23017-Data-Sheet-DS20001952.pdf"
+          }
+        },
+        {
+          "ref": "J5",
+          "id": "c6a8c34b-0045-493a-9557-0266c34b1a82",
+          "lib": "Connector:Conn_01x04_Pin",
+          "val": "AUX_BUS_HDR",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+          "angle": 180.0,
+          "at_mm": [
+            647.7,
+            271.78
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "AUX_IO1",
+            "3": "AUX_IO2",
+            "4": "GND"
+          }
+        },
+        {
+          "ref": "R26",
+          "id": "f1ffcbe6-1513-47a3-9c5b-d06714833479",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            561.34,
+            215.9
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "MCP_RST"
+          }
+        },
+        {
+          "ref": "R27",
+          "id": "cb4d8e26-6143-415a-a5cb-260ccc31b041",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            579.12,
+            215.9
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "IO1_INT"
+          }
+        },
+        {
+          "ref": "C21",
+          "id": "e1ec8dc1-a650-40bb-baa3-4af35850b00e",
+          "lib": "Device:C",
+          "val": "10nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            579.12,
+            317.5
+          ],
+          "pins": {
+            "1": "ADC2_IN1",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R28",
+          "id": "ef398cab-64b5-444a-a324-a4242d0f0dde",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            599.44,
+            317.5
+          ],
+          "pins": {
+            "1": "BME_SDO",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C22",
+          "id": "9cdae8dd-b580-4393-88f8-175d34048fac",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            619.76,
+            317.5
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C23",
+          "id": "e06862b1-fbf0-4e69-a05b-f3972b497bed",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            640.08,
+            317.5
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "10_4_BUTTON_TACTIL",
+      "title": "10. 4-Button Tactile User Input Bank",
+      "bounds": [
+        674.37,
+        187.96,
+        828.04,
+        337.82
+      ],
+      "components": [
+        {
+          "ref": "R29",
+          "id": "3f561b33-0b03-4010-a454-2f15edbf1e06",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            717.55,
+            248.92
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "BTN_IN1"
+          }
+        },
+        {
+          "ref": "R30",
+          "id": "f340361c-fbee-4fb5-95f6-d5f9dbc841f3",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            735.33,
+            248.92
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "BTN_IN2"
+          }
+        },
+        {
+          "ref": "R31",
+          "id": "6c069966-76b7-4613-aade-149525fd70fe",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            753.11,
+            248.92
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "BTN_IN3"
+          }
+        },
+        {
+          "ref": "R32",
+          "id": "ab5abde5-51de-4d8f-a9ae-983c318cd13f",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "at_mm": [
+            770.89,
+            248.92
+          ],
+          "pins": {
+            "1": "+3V3",
+            "2": "BTN_IN4"
+          }
+        },
+        {
+          "ref": "C13",
+          "id": "d08ec5e8-40e7-4ed2-b747-326f71652d76",
+          "lib": "Device:C",
+          "val": "10nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            692.15,
+            284.48
+          ],
+          "pins": {
+            "1": "TM1_CV",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C15",
+          "id": "2595f6a0-4a10-4d60-8103-18725169ec68",
+          "lib": "Device:C",
+          "val": "10nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "at_mm": [
+            712.47,
+            284.48
+          ],
+          "pins": {
+            "1": "TM2_CV",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW1",
+          "id": "ac961056-3553-4230-93e8-9c817497265b",
+          "lib": "Switch:SW_Push",
+          "val": "BTN_MODE",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "angle": 270.0,
+          "at_mm": [
+            732.79,
+            281.94
+          ],
+          "pins": {
+            "1": "BTN_IN1",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW2",
+          "id": "b677c922-d42e-4c2a-94fa-3d5ce3036c43",
+          "lib": "Switch:SW_Push",
+          "val": "BTN_START",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "angle": 270.0,
+          "at_mm": [
+            753.11,
+            281.94
+          ],
+          "pins": {
+            "1": "BTN_IN2",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW3",
+          "id": "66549fdd-763b-485f-afb9-e386f90112ca",
+          "lib": "Switch:SW_Push",
+          "val": "BTN_STOP",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "angle": 270.0,
+          "at_mm": [
+            773.43,
+            281.94
+          ],
+          "pins": {
+            "1": "BTN_IN3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW4",
+          "id": "6972bfcb-58b3-4b56-85d8-efa2f5d4014b",
+          "lib": "Switch:SW_Push",
+          "val": "BTN_RESET",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "angle": 270.0,
+          "at_mm": [
+            793.75,
+            281.94
+          ],
+          "pins": {
+            "1": "BTN_IN4",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "11_6_CHANNEL_STATU",
+      "title": "11. 6-Channel Status LED Array Bank",
+      "bounds": [
+        12.7,
+        342.9,
+        198.12,
+        459.74
+      ],
+      "components": [
+        {
+          "ref": "R33",
+          "id": "b237e07b-eca6-4661-bcd0-4052ddecd1b1",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            360.68
+          ],
+          "pins": {
+            "1": "LED_DRV1",
+            "2": "LED_A1"
+          }
+        },
+        {
+          "ref": "R34",
+          "id": "a80541c4-4b99-4f8b-9b38-7702820f549a",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            373.38
+          ],
+          "pins": {
+            "1": "LED_DRV2",
+            "2": "LED_A2"
+          }
+        },
+        {
+          "ref": "R35",
+          "id": "444c4491-0bad-4604-a490-a22ddebfc67c",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            386.08
+          ],
+          "pins": {
+            "1": "LED_DRV3",
+            "2": "LED_A3"
+          }
+        },
+        {
+          "ref": "R36",
+          "id": "1979fc2f-37ce-48ac-aac8-d688ed9d0af8",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            398.78
+          ],
+          "pins": {
+            "1": "LED_DRV4",
+            "2": "LED_A4"
+          }
+        },
+        {
+          "ref": "R37",
+          "id": "5ff243b4-b399-48e3-b983-848087c6c48d",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            411.48
+          ],
+          "pins": {
+            "1": "LED_DRV5",
+            "2": "LED_A5"
+          }
+        },
+        {
+          "ref": "R38",
+          "id": "9b3a4920-a92c-4e8d-baf8-803b27aa0f65",
+          "lib": "Device:R",
+          "val": "330R",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            83.82,
+            424.18
+          ],
+          "pins": {
+            "1": "LED_DRV6",
+            "2": "LED_A6"
+          }
+        },
+        {
+          "ref": "D1",
+          "id": "631af7c2-4452-4a40-93d1-6e544f269879",
+          "lib": "Device:LED",
+          "val": "PWR_OK",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            45.72,
+            403.86
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A1"
+          }
+        },
+        {
+          "ref": "D2",
+          "id": "bf9be829-1d74-423e-be22-4e79e0300c35",
+          "lib": "Device:LED",
+          "val": "NET_ACT",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            66.04,
+            439.42
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A2"
+          }
+        },
+        {
+          "ref": "D3",
+          "id": "34d39012-66a7-457d-bdaf-62549e7d2286",
+          "lib": "Device:LED",
+          "val": "RLY1_ON",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            91.44,
+            439.42
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A3"
+          }
+        },
+        {
+          "ref": "D4",
+          "id": "dd7f0b62-148b-403c-ba58-bfbd58b9eab4",
+          "lib": "Device:LED",
+          "val": "RLY2_ON",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            111.76,
+            403.86
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A4"
+          }
+        },
+        {
+          "ref": "D5",
+          "id": "273f4ed7-05db-4100-a899-41f7af3f6b93",
+          "lib": "Device:LED",
+          "val": "PWM_ACT",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            132.08,
+            403.86
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A5"
+          }
+        },
+        {
+          "ref": "D6",
+          "id": "d6c56726-dd47-4869-8a05-278b40f4c398",
+          "lib": "Device:LED",
+          "val": "FAULT",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "angle": 90.0,
+          "at_mm": [
+            152.4,
+            403.86
+          ],
+          "pins": {
+            "1": "GND",
+            "2": "LED_A6"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1371,7 +1371,8 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             (0u64, 0u64, inc_res.elapsed_ms, 0u64, stats, imp)
         } else {
             let t_exp_dsn = std::time::Instant::now();
-            run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn}))?;
+            match run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn})) {
+                Ok(_) => {
             let export_dsn_ms = t_exp_dsn.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_export_specctra", "python_pcbnew", false, t_exp_dsn, None);
             let t_dsn_patch = std::time::Instant::now();
@@ -1421,6 +1422,67 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             let import_ses_ms = t_imp_ses.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_import_specctra", "python_pcbnew", false, t_imp_ses, None);
             (export_dsn_ms, dsn_patch_ms, fastroute_ms, import_ses_ms, fastroute_stats, imported)
+                }
+                Err(_) => {
+                    engine_used = "rust-standalone-astar";
+                    fs::copy(&input, &candidate)
+                        .map_err(|e| format!("Failed copying board candidate: {e}"))?;
+                    let mut total_segs = 0usize;
+                    let mut total_vias = 0usize;
+                    let mut routed_nets: Vec<String> = Vec::new();
+                    for pass in 0..2 {
+                        let clr = if pass == 0 { eff_clearance } else { (eff_clearance * 0.85).max(0.15) };
+                        if let Some(resc) = super::incremental_router::rescue_unrouted_airwires_on_board_file(
+                            &candidate,
+                            &source,
+                            clr,
+                        )? {
+                            total_segs += resc.routed_segments;
+                            total_vias += resc.routed_vias;
+                            for n in resc.routed_nets {
+                                if !routed_nets.contains(&n) {
+                                    routed_nets.push(n);
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let astar_ms = t_exp_dsn.elapsed().as_millis() as u64;
+                    let b_cand_r = fs::read_to_string(&candidate)
+                        .ok()
+                        .and_then(|raw| parse_sexpr(&raw).ok())
+                        .and_then(|ast| PcbBoard::from_ast(&ast).ok());
+                    let unr = b_cand_r
+                        .as_ref()
+                        .map(|b| crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(b).unrouted_airwires.len())
+                        .unwrap_or(0);
+                    super::pipeline_profiler::record_span(
+                        4,
+                        "router_standalone_astar",
+                        "rust_native",
+                        false,
+                        t_exp_dsn,
+                        Some(format!("segs={} vias={} unrouted={}", total_segs, total_vias, unr)),
+                    );
+                    let stats = super::fastroute_bridge::FastRouteRunStats {
+                        elapsed_ms: astar_ms as u128,
+                        layers: b_cand_r.as_ref().map(|b| b.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count()).unwrap_or(2),
+                        components: b_cand_r.as_ref().map(|b| b.footprints.len()).unwrap_or(0),
+                        nets: b_cand_r.as_ref().map(|b| b.nets.len()).unwrap_or(0),
+                        unrouted: unr,
+                        violations: 0,
+                        multi_start_requested: 1,
+                    };
+                    let imp = json!({
+                        "engine": "rust-standalone-astar",
+                        "routed_segments": total_segs,
+                        "routed_vias": total_vias,
+                        "routed_nets": routed_nets,
+                    });
+                    (0u64, 0u64, astar_ms, 0u64, stats, imp)
+                }
+            }
         };
     let pre_postproc_bytes = fs::read(&candidate).ok();
     let t_postproc = std::time::Instant::now();
@@ -1625,11 +1687,21 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 std::collections::BTreeSet::new()
             };
             let mut strip_net_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-            for off in &audit_cur.offending_nets {
-                let u = off.trim().to_ascii_uppercase();
-                if !u.is_empty() {
-                    expanded_route_set.insert(u.clone());
-                    strip_net_names.insert(u);
+            // Only strip nets involved in hard faults (shorts, keepouts, or sub-0.15mm fab clearance violations);
+            // never strip a cleanly routed mega power rail (+3V3 / +24V) over a soft >=0.15mm netclass hint.
+            for v in &audit_cur.violations {
+                let is_hard = v.kind == "short_circuit"
+                    || v.kind == "keepout"
+                    || v.gap_mm < crate::pcb::sexpr_linter_copper::MIN_COPPER_CLEARANCE_MM - 0.005;
+                if !is_hard {
+                    continue;
+                }
+                for net_s in [&v.net_a, &v.net_b] {
+                    let u = net_s.trim().to_ascii_uppercase();
+                    if !u.is_empty() {
+                        expanded_route_set.insert(u.clone());
+                        strip_net_names.insert(u);
+                    }
                 }
             }
 
@@ -1645,11 +1717,22 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                             }
                         }
                         let conn_h = crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(&b_cand_h);
+                        // Count existing segments per net so we NEVER strip an entire 40+ segment
+                        // power distribution tree when only 1 pin is unrouted (FastRoute routes the
+                        // remaining airwires directly onto the existing trunk!).
+                        let mut existing_segs_by_net: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+                        for seg in &b_cand_h.segments {
+                            if let Some(nd) = b_cand_h.nets.get(&seg.net_id) {
+                                *existing_segs_by_net.entry(nd.name.trim().to_ascii_uppercase()).or_insert(0) += 1;
+                            }
+                        }
                         for uaw in &conn_h.unrouted_airwires {
                             let nu = uaw.net_name.trim().to_ascii_uppercase();
                             if !nu.is_empty() {
                                 expanded_route_set.insert(nu.clone());
-                                strip_net_names.insert(nu);
+                                if existing_segs_by_net.get(&nu).copied().unwrap_or(0) <= 18 {
+                                    strip_net_names.insert(nu);
+                                }
                             }
                         }
                         if heal_pass >= 1 {
