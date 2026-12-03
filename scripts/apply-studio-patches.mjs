@@ -21,13 +21,16 @@ function patchFile(relPath, transform, label) {
     console.warn(`  [SKIP] ${label} — missing ${relPath}`);
     return false;
   }
-  const before = fs.readFileSync(fullPath, 'utf8');
+  const raw = fs.readFileSync(fullPath, 'utf8');
+  const hasCrlf = raw.includes('\r\n');
+  const before = hasCrlf ? raw.replace(/\r\n/g, '\n') : raw;
   const after = transform(before);
   if (after === before) {
-    console.log(`  [OK]   ${label} (already applied)`);
+    console.log(`  [OK]   ${label} (already applied or skipped)`);
     return true;
   }
-  fs.writeFileSync(fullPath, after, 'utf8');
+  const finalOut = hasCrlf ? after.replace(/\n/g, '\r\n') : after;
+  fs.writeFileSync(fullPath, finalOut, 'utf8');
   console.log(`  [PATCH] ${label}`);
   return true;
 }
@@ -440,7 +443,7 @@ patchFile(
 patchFile(
   'src-tauri/src/ecad/mcp_pcb.rs',
   (src) => {
-    if (src.includes('vendor')) return src;
+    if (src.includes('.join("vendor")')) return src;
     return src.replace(
       '    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("ecad").join("pcbnew_worker.py"));',
       '    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("ecad").join("pcbnew_worker.py"));\n    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("arc-ide").join("src-tauri").join("resources").join("ecad").join("pcbnew_worker.py"));'
