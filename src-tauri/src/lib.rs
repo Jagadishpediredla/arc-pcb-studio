@@ -4,6 +4,7 @@
 
 pub mod cli_paths;
 pub mod studio_commands;
+pub mod studio_ecad_standalone;
 pub use studio_commands::file_tools;
 
 #[path = "../../../arc-ide/src-tauri/src/ecad/mod.rs"]
@@ -253,18 +254,18 @@ pub fn run() {
             project_memory::project_memory_search,
             project_memory::project_memory_write_file,
             project_memory::project_memory_delete_file,
-            ecad::commands::ecad_check_dependencies,
-            ecad::commands::ecad_detect_kicad,
-            ecad::commands::ecad_set_kicad_path,
-            ecad::commands::ecad_install_kicad,
-            ecad::commands::ecad_check_autorouter,
-            ecad::commands::ecad_prepare_kicad_mcp_env,
+            studio_ecad_standalone::ecad_check_dependencies,
+            studio_ecad_standalone::ecad_detect_kicad,
+            studio_ecad_standalone::ecad_set_kicad_path,
+            studio_ecad_standalone::ecad_install_kicad,
+            studio_ecad_standalone::ecad_check_autorouter,
+            studio_ecad_standalone::ecad_prepare_kicad_mcp_env,
             ecad::commands::ecad_open_project,
             ecad::commands::ecad_stop_watch_project,
-            ecad::commands::ecad_open_in_kicad,
+            studio_ecad_standalone::ecad_open_in_kicad,
             ecad::commands::ecad_render_schematic,
             ecad::commands::ecad_render_pcb_2d,
-            ecad::commands::ecad_render_pcb_3d,
+            studio_ecad_standalone::ecad_render_pcb_3d,
             ecad::commands::ecad_get_components_and_nets,
             ecad::commands::ecad_get_schematic_ast,
             ecad::commands::ecad_inspect_schematic,

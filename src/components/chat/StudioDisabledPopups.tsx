@@ -1,4 +1,37 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 
-export const SlashMenuPopup: React.FC<Record<string, unknown>> = () => null;
-export const AtMenuPopup: React.FC<Record<string, unknown>> = () => null;
+interface DisabledSlashProps {
+  showSlashMenu?: boolean;
+  setShowSlashMenu?: (val: boolean) => void;
+  [key: string]: unknown;
+}
+
+interface DisabledAtProps {
+  showAtMenu?: boolean;
+  setShowAtMenu?: (val: boolean) => void;
+  [key: string]: unknown;
+}
+
+export const SlashMenuPopup: React.FC<DisabledSlashProps> = ({
+  showSlashMenu,
+  setShowSlashMenu,
+}) => {
+  useEffect(() => {
+    if (showSlashMenu && setShowSlashMenu) {
+      setShowSlashMenu(false);
+    }
+  }, [showSlashMenu, setShowSlashMenu]);
+  return null;
+};
+
+export const AtMenuPopup: React.FC<DisabledAtProps> = ({
+  showAtMenu,
+  setShowAtMenu,
+}) => {
+  useEffect(() => {
+    if (showAtMenu && setShowAtMenu) {
+      setShowAtMenu(false);
+    }
+  }, [showAtMenu, setShowAtMenu]);
+  return null;
+};

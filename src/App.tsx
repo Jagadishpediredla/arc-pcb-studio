@@ -118,6 +118,18 @@ export default function App() {
     [ecadProject, ecadContext]
   );
 
+  // Lock ARC Circuit standalone preferences: cloud-only voice & hide external KiCad install badge
+  useEffect(() => {
+    try {
+      localStorage.setItem('arc_stt_engine', 'cloud');
+      localStorage.setItem('arc_tts_engine', 'cloud');
+      localStorage.setItem('arc_voice_engine', 'cloud');
+      localStorage.setItem('arc_ecad_kicad_tag_dismissed', '1');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
   // Auto-load default industrial_plc_hub workspace project on startup if none is open
   useEffect(() => {
     let active = true;
