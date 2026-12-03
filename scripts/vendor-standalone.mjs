@@ -52,6 +52,7 @@ const RUST_COPY_ITEMS = [
   'src-tauri/src/artifact_commands.rs',
   'src-tauri/src/project_memory',
   'src-tauri/src/app_migrations.rs',
+  'src-tauri/resources/ecad',
   'src-tauri/crates/fr-dsn',
   'src-tauri/crates/fr-engine',
   'src-tauri/crates/fr-geom',
@@ -208,6 +209,8 @@ function rewritePaths(toVendored) {
 if (RESTORE) {
   console.log('Restoring ARC Circuit paths to live-linked ../arc-ide ...');
   rewritePaths(false);
+  const marker = path.join(VENDOR_ROOT, '.standalone-rewritten');
+  if (fs.existsSync(marker)) fs.rmSync(marker, { force: true });
   console.log('Done.');
   process.exit(0);
 }
@@ -257,6 +260,10 @@ for (const relItem of RUST_COPY_ITEMS) {
 if (REWRITE) {
   console.log('Rewriting project paths to use ./vendor/arc-ide ...');
   rewritePaths(true);
+  if (!DRY_RUN) {
+    fs.mkdirSync(VENDOR_ROOT, { recursive: true });
+    fs.writeFileSync(path.join(VENDOR_ROOT, '.standalone-rewritten'), '1\n', 'utf8');
+  }
 }
 
 console.log(

@@ -6,7 +6,8 @@ import fs from 'fs';
 const VENDORED_ARC_IDE_SRC = path.resolve(__dirname, 'vendor/arc-ide/src');
 const VENDORED_ARC_IDE_PUBLIC = path.resolve(__dirname, 'vendor/arc-ide/public');
 const USE_VENDORED =
-  process.env.ARC_STANDALONE_VENDOR === '1' ||
+  (process.env.ARC_STANDALONE_VENDOR || '').trim() === '1' ||
+  fs.existsSync(path.resolve(__dirname, 'vendor/arc-ide/.standalone-rewritten')) ||
   (!fs.existsSync(path.resolve(__dirname, '../arc-ide/src')) && fs.existsSync(VENDORED_ARC_IDE_SRC));
 
 const ARC_IDE_ROOT = USE_VENDORED
