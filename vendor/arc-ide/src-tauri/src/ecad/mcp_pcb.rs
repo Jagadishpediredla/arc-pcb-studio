@@ -249,6 +249,7 @@ fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
         }
     }
     worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("ecad").join("pcbnew_worker.py"));
+    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("arc-ide").join("src-tauri").join("resources").join("ecad").join("pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("src-tauri/resources/ecad/pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("resources/ecad/pcbnew_worker.py"));
 
@@ -1001,7 +1002,11 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
         let incremental = params.get("incremental").and_then(Value::as_bool).unwrap_or(false);
         let side_mode = params.get("side_mode").and_then(Value::as_str);
         let density_mode = params.get("density_mode").and_then(Value::as_str);
-        let summary = super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_progress(
+        let layers_mode = params
+            .get("copper_layers_mode")
+            .or_else(|| params.get("copper_layers"))
+            .and_then(Value::as_str);
+        let summary = super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_options(
             project_root,
             &sch_path,
             Some(pcb_path.to_string_lossy().to_string()),
@@ -1010,6 +1015,7 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
             false,
             side_mode,
             density_mode,
+            layers_mode,
             None,
         )?;
         return Ok(json!({

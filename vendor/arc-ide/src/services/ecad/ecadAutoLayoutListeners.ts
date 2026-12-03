@@ -172,6 +172,15 @@ export async function runWithAutoLayoutLiveListeners<T>(
                 board_height_mm?: number;
                 parts_count?: number;
                 nets_count?: number;
+                copper_layers?: number;
+                layer_warning?: {
+                    current_layers: number;
+                    recommended_layers: number;
+                    reason: string;
+                    unrouted_count: number;
+                    violations_count: number;
+                    expanded_for_current_layers: boolean;
+                } | null;
             }>(
                 'ecad-auto-layout-timings',
                 (ev) => {
@@ -194,6 +203,8 @@ export async function runWithAutoLayoutLiveListeners<T>(
                             boardHeightMm: Number(t.board_height_mm || 0),
                             partsCount: Number(t.parts_count || 0),
                             netsCount: Number(t.nets_count || 0),
+                            copperLayers: Number(t.copper_layers || 0) || undefined,
+                            layerWarning: t.layer_warning ?? null,
                         };
                     }
                 }

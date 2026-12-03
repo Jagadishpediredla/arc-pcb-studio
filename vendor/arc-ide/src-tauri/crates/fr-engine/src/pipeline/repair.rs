@@ -303,15 +303,16 @@ pub fn run_localized_repair(
     let unit_per_mm = board.communication.get_resolution(crate::structure::Unit::Mm).max(1.0);
     let tier0_settings = make_via_escape_settings(settings, 4);
     let tier2_settings = make_via_escape_settings(settings, 6);
+    let repair_deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
 
     for _round in 0..MAX_SWEEP_ROUNDS {
-        if ctx.stop.is_stop_requested() || open_before <= 0 {
+        if ctx.stop.is_stop_requested() || open_before <= 0 || std::time::Instant::now() >= repair_deadline {
             break;
         }
         let round_start_open = open_before;
         let airlines = collect_open_airlines(board);
         for airline in airlines.into_iter().take(MAX_REPAIR_CONNS) {
-            if ctx.stop.is_stop_requested() || open_before <= 0 {
+            if ctx.stop.is_stop_requested() || open_before <= 0 || std::time::Instant::now() >= repair_deadline {
                 break;
             }
             // Tier 0: Pure atomic single-net via-escape (zero neighbors disturbed).
@@ -335,23 +336,30 @@ pub fn run_localized_repair(
 
             // Tier 1 & Tier 2: Progressive line-of-sight corridor blocker rip with open-net priority.
             let tiers: &[(f64, usize, i32, &RouterSettings)] = &[
-                (1.8, 48, 3, &tier0_settings),
-                (3.8, 120, 3, &tier0_settings),
-                (7.5, 280, 4, &tier2_settings),
-                (13.0, 500, 4, &tier2_settings),
+                (2.0, 64, 3, &tier0_settings),
+                (5.0, 160, 3, &tier0_settings),
+                (10.5, 350, 4, &tier2_settings),
             ];
             let mut closed_this = false;
             for &(radius_mm, max_items, passes, tier_settings) in tiers {
-                if ctx.stop.is_stop_requested() {
+                if ctx.stop.is_stop_requested() || std::time::Instant::now() >= repair_deadline {
                     break;
                 }
                 let r_units = (radius_mm * unit_per_mm).round().max(100.0) as i32;
-                let mut cand = board.clone();
-                let (ripped_keys, affected_nets) = collect_corridor_blockers(&cand, &airline, r_units, max_items);
-                if ripped_keys.is_empty() {
+                let (ripped_ids, affected_nets) = {
+                    let (keys, nets) = collect_corridor_blockers(board, &airline, r_units, max_items);
+                    let ids: Vec<_> = keys.into_iter().map(|k| board.item(k).id()).collect();
+                    (ids, nets)
+                };
+                if ripped_ids.is_empty() {
                     continue;
                 }
-                cand.remove_items(ripped_keys);
+                let mut cand = board.clone();
+                let cand_keys: Vec<ItemKey> = ripped_ids.into_iter().filter_map(|id| cand.get_item(id)).collect();
+                if cand_keys.is_empty() {
+                    continue;
+                }
+                cand.remove_items(cand_keys);
                 if let Some((oa, va)) = attempt_atomic_route(
                     &mut cand, tier_settings, ctx, airline.net_number, &affected_nets, true, passes, open_before, viol_before,
                 ) {
@@ -366,15 +374,20 @@ pub fn run_localized_repair(
                     break;
                 }
             }
-            if closed_this || ctx.stop.is_stop_requested() {
+            if closed_this || ctx.stop.is_stop_requested() || std::time::Instant::now() >= repair_deadline {
                 continue;
             }
 
             // Tier 3: Encircling-net atomic swap (top <= 6 closest neighbor nets).
             let r_encircle = (6.0 * unit_per_mm).round().max(200.0) as i32;
-            let mut cand = board.clone();
-            let (ripped_keys, affected_nets) = collect_encircling_blocker_nets(&cand, &airline, r_encircle, 6);
-            if !ripped_keys.is_empty() {
+            let (enc_ids, affected_nets) = {
+                let (keys, nets) = collect_encircling_blocker_nets(board, &airline, r_encircle, 6);
+                let ids: Vec<_> = keys.into_iter().map(|k| board.item(k).id()).collect();
+                (ids, nets)
+            };
+            if !enc_ids.is_empty() {
+                let mut cand = board.clone();
+                let ripped_keys: Vec<ItemKey> = enc_ids.into_iter().filter_map(|id| cand.get_item(id)).collect();
                 cand.remove_items(ripped_keys);
                 if let Some((oa, va)) = attempt_atomic_route(
                     &mut cand, &tier2_settings, ctx, airline.net_number, &affected_nets, true, 5, open_before, viol_before,

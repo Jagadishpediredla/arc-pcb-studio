@@ -92,6 +92,16 @@ pub struct PipelineStageTiming {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LayerCongestionWarning {
+    pub current_layers: usize,
+    pub recommended_layers: usize,
+    pub reason: String,
+    pub unrouted_count: u64,
+    pub violations_count: u64,
+    pub expanded_for_current_layers: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct PcbPipelineTimings {
     pub placement_ms: u64,
     pub routing_ms: u64,
@@ -108,6 +118,10 @@ pub struct PcbPipelineTimings {
     pub parts_count: usize,
     #[serde(default)]
     pub nets_count: usize,
+    #[serde(default)]
+    pub copper_layers: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_warning: Option<LayerCongestionWarning>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +181,8 @@ pub fn emit_timings(app: Option<&AppHandle>, placement_ms: u64, routing_ms: u64,
         board_height_mm: 0.0,
         parts_count: 0,
         nets_count: 0,
+        copper_layers: 2,
+        layer_warning: None,
     });
 }
 

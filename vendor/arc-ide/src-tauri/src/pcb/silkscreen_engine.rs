@@ -854,9 +854,9 @@ pub fn auto_place_production_silkscreen_with_ast(
                             let ang = (step_i as f64) * (std::f64::consts::TAU / 16.0);
                             let cx = fcx + rad * ang.cos();
                             let cy = fcy + rad * ang.sin();
-                            let score = score_label_cand_rot(idx, ref_s, cx, cy, 0.72, rot_try, rad * 4.0 + rot_pen, target_side, silk_layer, &placed_grid, &placed_boxes, &[]);
+                            let score = score_label_cand_rot(idx, ref_s, cx, cy, 0.80, rot_try, rad * 4.0 + rot_pen, target_side, silk_layer, &placed_grid, &placed_boxes, &[]);
                             if b_cand.map_or(true, |cur| score < cur.0) {
-                                b_cand = Some((score, cx, cy, rot_try, 0.72, 0.14));
+                                b_cand = Some((score, cx, cy, rot_try, 0.80, 0.15));
                             }
                             if b_cand.map_or(false, |cur| cur.0 < 50_000.0) {
                                 break 'tier4;
@@ -894,8 +894,8 @@ pub fn auto_place_production_silkscreen_with_ast(
                 x_mm: (cx * 100.0).round() / 100.0,
                 y_mm: (cy * 100.0).round() / 100.0,
                 rotation_deg: rot,
-                font_size_mm: chosen_font,
-                stroke_mm: chosen_stroke,
+                font_size_mm: chosen_font.max(0.80),
+                stroke_mm: chosen_stroke.max(0.15),
                 mirrored: is_bot,
             });
         }

@@ -219,26 +219,31 @@ pub(super) fn route_block_labels(
     let original_text = text.len();
     let mut jobs = plan_label_jobs(layout.labels);
     let mut prioritized = BTreeSet::new();
-    for attempt in 0..8 {
+    let max_attempts = 14usize;
+    for attempt in 0..max_attempts {
         let reserve_exits = matches!(attempt, 1 | 2 | 3);
-        match route_label_jobs(layout, obs, text, &jobs, reserve_exits) {
+        let allow_wire_over_text = attempt >= 9;
+        if attempt == 4 || attempt == 9 {
+            prioritized.clear();
+        }
+        match route_label_jobs(layout, obs, text, &jobs, reserve_exits, allow_wire_over_text) {
             Ok(routed) => return Ok(routed),
             Err((failed, error)) => {
                 obs.wires.truncate(original_wires);
                 text.truncate(original_text);
-                if attempt == 0 {
+                if attempt + 1 == max_attempts {
+                    return Err(error);
+                }
+                if attempt == 0 || attempt == 3 || attempt == 8 {
                     continue;
                 } else if attempt == 1 {
                     jobs.reverse();
                 } else {
                     let job = jobs[failed];
-                    if failed == 0 || attempt == 7
-                        || !prioritized.insert((job.reference, job.pin.pin_number.as_str()))
-                    {
-                        return Err(error);
+                    if failed > 0 && prioritized.insert((job.reference, job.pin.pin_number.as_str())) {
+                        jobs.remove(failed);
+                        jobs.insert(0, job);
                     }
-                    jobs.remove(failed);
-                    jobs.insert(0, job);
                 }
             }
         }
@@ -423,6 +428,7 @@ fn route_label_jobs<'a>(
     text: &mut Vec<RectBox>,
     jobs: &[LabelJob<'a>],
     reserve_exits: bool,
+    allow_wire_over_text: bool,
 ) -> Result<Vec<String>, (usize, String)> {
     let [left, top, right, bottom] = layout.bounds;
     let fits = |b: RectBox| {
@@ -463,14 +469,17 @@ fn route_label_jobs<'a>(
             }
             if obs.bodies.iter().any(|&body| {
                 let starts_here = first
-                    && start.0 >= body.min_x - if job.pin.outward_dx < -0.5 { 1.05 } else { 0.60 }
-                    && start.0 <= body.max_x + if job.pin.outward_dx > 0.5 { 1.05 } else { 0.60 }
-                    && start.1 >= body.min_y - if job.pin.outward_dy < -0.5 { 1.05 } else { 0.60 }
-                    && start.1 <= body.max_y + if job.pin.outward_dy > 0.5 { 1.05 } else { 0.60 };
+                    && start.0 >= body.min_x - if job.pin.outward_dx < -0.5 { 1.55 } else { 0.60 }
+                    && start.0 <= body.max_x + if job.pin.outward_dx > 0.5 { 1.55 } else { 0.60 }
+                    && start.1 >= body.min_y - if job.pin.outward_dy < -0.5 { 1.55 } else { 0.60 }
+                    && start.1 <= body.max_y + if job.pin.outward_dy > 0.5 { 1.55 } else { 0.60 };
+                let mid = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+                let in_body = |pt: (f64, f64)| {
+                    pt.0 > body.min_x + 0.05 && pt.0 < body.max_x - 0.05
+                        && pt.1 > body.min_y + 0.05 && pt.1 < body.max_y - 0.05
+                };
                 let slices_own_body = starts_here && (outward_dot < -0.01
-                    || (outward_dot.abs() <= 0.01
-                        && b.0 > body.min_x + 0.15 && b.0 < body.max_x - 0.15
-                        && b.1 > body.min_y + 0.15 && b.1 < body.max_y - 0.15));
+                    || (outward_dot.abs() <= 0.01 && (in_body(b) || in_body(mid))));
                 (!starts_here || slices_own_body) && overlaps(wire, body)
             }) {
                 return Some("body");
@@ -478,7 +487,7 @@ fn route_label_jobs<'a>(
             if obs.wires.iter().any(|&x| overlaps(wire, x)) { return Some("wire"); }
             if obs.junctions.iter().any(|&x| overlaps(wire, x)) { return Some("junc"); }
             if obs.borders.iter().any(|&x| overlaps(wire, x)) { return Some("border"); }
-            if text.iter().any(|&x| overlaps(wire, x)) { return Some("text"); }
+            if !allow_wire_over_text && text.iter().any(|&x| overlaps(wire, x)) { return Some("text"); }
             if reserved.iter().any(|&x| overlaps(wire, x)) { return Some("reserved"); }
             None
         };
@@ -560,27 +569,30 @@ fn route_label_jobs<'a>(
             let directions = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
             while let Some((path, steps)) = queue.pop_front() {
                 if let Some(result) = solve(path.clone()) { return Some(result); }
-                if steps >= 28 || seen.len() >= 4000 { continue; }
+                if steps >= 48 || seen.len() >= 8000 { continue; }
                 let tip = path[path.len() - 1];
                 let prev = path[path.len() - 2];
-                for &(dx, dy) in &directions {
-                    let next = (snap_127(tip.0 + dx * 2.54), snap_127(tip.1 + dy * 2.54));
-                    let backtracks = (tip.0 - prev.0) * dx < -0.01 || (tip.1 - prev.1) * dy < -0.01;
-                    if backtracks || segment_blocked(tip, next, false)
-                        || path.windows(2).take(path.len().saturating_sub(2))
-                            .any(|p| overlaps(segment_box(p[0], p[1]), segment_box(tip, next)))
-                        || !seen.insert(((next.0 * 100.0).round() as i32, (next.1 * 100.0).round() as i32))
-                    {
-                        continue;
+                let step_sizes: &[f64] = if allow_wire_over_text { &[2.54, 1.27] } else { &[2.54] };
+                for &step_mm in step_sizes {
+                    for &(dx, dy) in &directions {
+                        let next = (snap_127(tip.0 + dx * step_mm), snap_127(tip.1 + dy * step_mm));
+                        let backtracks = (tip.0 - prev.0) * dx < -0.01 || (tip.1 - prev.1) * dy < -0.01;
+                        if backtracks || segment_blocked(tip, next, false)
+                            || path.windows(2).take(path.len().saturating_sub(2))
+                                .any(|p| overlaps(segment_box(p[0], p[1]), segment_box(tip, next)))
+                            || !seen.insert(((next.0 * 100.0).round() as i32, (next.1 * 100.0).round() as i32))
+                        {
+                            continue;
+                        }
+                        let mut extended = path.clone();
+                        if (dx != 0.0 && (tip.1 - prev.1).abs() < 0.01)
+                            || (dy != 0.0 && (tip.0 - prev.0).abs() < 0.01)
+                        {
+                            extended.pop();
+                        }
+                        extended.push(next);
+                        queue.push_back((extended, steps + 1));
                     }
-                    let mut extended = path.clone();
-                    if (dx != 0.0 && (tip.1 - prev.1).abs() < 0.01)
-                        || (dy != 0.0 && (tip.0 - prev.0).abs() < 0.01)
-                    {
-                        extended.pop();
-                    }
-                    extended.push(next);
-                    queue.push_back((extended, steps + 1));
                 }
             }
             None

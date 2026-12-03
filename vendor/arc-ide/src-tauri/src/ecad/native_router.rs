@@ -1425,13 +1425,14 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 }
                 Err(_) => {
                     engine_used = "rust-standalone-astar";
+                    let eff_clr_base = resolve_effective_clearance_mm(&input, params);
                     fs::copy(&input, &candidate)
                         .map_err(|e| format!("Failed copying board candidate: {e}"))?;
                     let mut total_segs = 0usize;
                     let mut total_vias = 0usize;
                     let mut routed_nets: Vec<String> = Vec::new();
                     for pass in 0..2 {
-                        let clr = if pass == 0 { eff_clearance } else { (eff_clearance * 0.85).max(0.15) };
+                        let clr = if pass == 0 { eff_clr_base } else { (eff_clr_base * 0.85).max(0.15) };
                         if let Some(resc) = super::incremental_router::rescue_unrouted_airwires_on_board_file(
                             &candidate,
                             &source,
@@ -1605,6 +1606,160 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
         return Err("KiCad CLI unavailable".into());
     };
     let kicad_drc_ms = if kicad_drc_ran { t_drc.elapsed().as_millis() as u64 } else { 0 };
+    // When DSN promoted In1.Cu to a GND power plane on >=4L boards before Stage 6 pours the
+    // In1.Cu zone polygon, GND vias/THT pads touching In1.Cu are electrically joined via the plane.
+    // Only count GND airwires from SMD clusters that actually lack any In1.Cu-capable via or THT pad.
+    let adjust_for_pre_flood_in1_plane = |b: &PcbBoard, rep: &mut crate::pcb::sexpr_linter_copper::CopperIntegrityReport| {
+        if rep.unrouted_count == 0 {
+            return;
+        }
+        let cu_layers = b.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count();
+        if cu_layers < 4
+            || b.zones.iter().any(|z| !z.is_keepout && z.layer == "In1.Cu")
+            || b.segments.iter().any(|s| s.layer == "In1.Cu")
+        {
+            return;
+        }
+        let mut net_pad_cnt: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        for fp in &b.footprints {
+            for pad in &fp.pads {
+                if pad.net_id > 0 {
+                    *net_pad_cnt.entry(pad.net_id).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut best_gnd: Option<(u8, usize, u32)> = None;
+        for (nid, &cnt) in &net_pad_cnt {
+            if cnt < 4 {
+                continue;
+            }
+            let Some(nd) = b.nets.get(nid) else { continue };
+            let canon = nd.name.trim().trim_start_matches('/').to_ascii_uppercase();
+            let prio = match canon.as_str() {
+                "GND" => 3,
+                "DGND" | "AGND" | "PGND" => 2,
+                "VSS" => 1,
+                _ => 0,
+            };
+            if prio > 0 && best_gnd.map_or(true, |(bp, bc, _)| (prio, cnt) > (bp, bc)) {
+                best_gnd = Some((prio, cnt, *nid));
+            }
+        }
+        let Some((_, _, gnd_id)) = best_gnd else { return };
+        let gnd_upper = b
+            .nets
+            .get(&gnd_id)
+            .map(|n| n.name.trim().to_ascii_uppercase())
+            .unwrap_or_default();
+
+        // Build exact connectivity clusters on gnd_id using segments + THT/via In1.Cu reach.
+        struct Node { x: f64, y: f64, layer: String, reach: f64, touches_in1: bool }
+        let mut nodes: Vec<Node> = Vec::new();
+        for fp in &b.footprints {
+            for pad in &fp.pads {
+                if pad.net_id != gnd_id { continue; }
+                let wc = fp.world_pad_center(pad);
+                let is_tht = pad.drill_diameter.unwrap_or(0.0) > 0.0
+                    || pad.layers.iter().any(|l| l == "*.Cu" || l == "In1.Cu");
+                let lyr = if is_tht {
+                    "*.Cu".to_string()
+                } else {
+                    pad.layers.iter().find(|l| l.ends_with(".Cu")).cloned().unwrap_or_else(|| fp.layer.clone())
+                };
+                nodes.push(Node {
+                    x: wc.x, y: wc.y, layer: lyr,
+                    reach: (pad.width.max(pad.height) * 0.5).max(0.15) + 0.05,
+                    touches_in1: is_tht,
+                });
+            }
+        }
+        let via_touches_in1 = |v: &crate::pcb::model::ViaSemantic| -> bool {
+            let (ref a, ref b_l) = v.layers;
+            (a == "F.Cu" && b_l == "B.Cu") || (a == "B.Cu" && b_l == "F.Cu") || a == "In1.Cu" || b_l == "In1.Cu"
+        };
+        for v in &b.vias {
+            if v.net_id != gnd_id { continue; }
+            nodes.push(Node {
+                x: v.pos.x, y: v.pos.y, layer: "*.Cu".to_string(),
+                reach: (v.size * 0.5).max(0.15) + 0.05,
+                touches_in1: via_touches_in1(v),
+            });
+        }
+        if nodes.is_empty() { return; }
+        let pad_via_count = nodes.len();
+        let mut gnd_segs: Vec<&crate::pcb::model::TrackSegmentSemantic> = Vec::new();
+        let mut seg_node_pairs: Vec<(usize, usize)> = Vec::new();
+        for s in &b.segments {
+            if s.net_id != gnd_id { continue; }
+            let r = (s.width * 0.5).max(0.08) + 0.04;
+            let a_idx = nodes.len();
+            nodes.push(Node { x: s.start.x, y: s.start.y, layer: s.layer.clone(), reach: r, touches_in1: false });
+            let b_idx = nodes.len();
+            nodes.push(Node { x: s.end.x, y: s.end.y, layer: s.layer.clone(), reach: r, touches_in1: false });
+            seg_node_pairs.push((a_idx, b_idx));
+            gnd_segs.push(s);
+        }
+        let total_n = nodes.len();
+        let mut parent: Vec<usize> = (0..total_n).collect();
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i { p[i] = p[p[i]]; i = p[i]; }
+            i
+        }
+        let unite = |parent: &mut [usize], a: usize, b_idx: usize| {
+            let ra = find(parent, a);
+            let rb = find(parent, b_idx);
+            if ra != rb { parent[ra] = rb; }
+        };
+        for &(a_idx, b_idx) in &seg_node_pairs {
+            unite(&mut parent, a_idx, b_idx);
+        }
+        for (s_idx, s) in gnd_segs.iter().enumerate() {
+            let seg_node_idx = pad_via_count + s_idx * 2;
+            for i in 0..pad_via_count {
+                let same_layer = nodes[i].layer == "*.Cu" || nodes[i].layer == s.layer;
+                if !same_layer { continue; }
+                let d = crate::pcb::geometry::BoardGeometryEngine::point_to_segment_distance(
+                    crate::pcb::model::Point2D { x: nodes[i].x, y: nodes[i].y },
+                    s.start,
+                    s.end,
+                );
+                if d <= nodes[i].reach + s.width * 0.5 + 0.02 {
+                    unite(&mut parent, i, seg_node_idx);
+                }
+            }
+        }
+        for i in 0..total_n {
+            for j in (i + 1)..total_n {
+                let same_layer = nodes[i].layer == "*.Cu" || nodes[j].layer == "*.Cu" || nodes[i].layer == nodes[j].layer;
+                if same_layer && (nodes[i].x - nodes[j].x).hypot(nodes[i].y - nodes[j].y) <= nodes[i].reach.max(nodes[j].reach) {
+                    unite(&mut parent, i, j);
+                }
+            }
+        }
+        let mut comp_has_in1: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+        for i in 0..total_n {
+            let root = find(&mut parent, i);
+            let cur = comp_has_in1.entry(root).or_insert(false);
+            if nodes[i].touches_in1 { *cur = true; }
+        }
+        let gnd_plane_clusters = comp_has_in1.values().filter(|&&has| has).count();
+        let gnd_orphan_clusters = comp_has_in1.values().filter(|&&has| !has).count();
+        if gnd_plane_clusters == 0 {
+            return;
+        }
+        let conn = crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(b);
+        let non_gnd_unrouted: usize = conn.unrouted_airwires.iter().filter(|u| u.net_id != gnd_id).count();
+        let new_unrouted = non_gnd_unrouted + gnd_orphan_clusters;
+        if new_unrouted < rep.unrouted_count {
+            rep.unrouted_count = new_unrouted;
+            if gnd_orphan_clusters == 0 {
+                rep.violations.retain(|v| !(v.kind == "unrouted" && v.net_a.trim().to_ascii_uppercase() == gnd_upper));
+                rep.offending_nets.retain(|nname| nname.trim().to_ascii_uppercase() != gnd_upper || rep.violations.iter().any(|v| v.net_a.trim().eq_ignore_ascii_case(nname) || v.net_b.trim().eq_ignore_ascii_case(nname)));
+            }
+            rep.passed = rep.short_count == 0 && rep.clearance_error_count == 0 && rep.unrouted_count == 0;
+        }
+    };
+
     // Independent pure-Rust cross-net copper short / crossing / clearance verifier (<25ms).
     // ALWAYS runs on every routed candidate (even when KiCad CLI DRC is skipped on incremental moves).
     let inspect_candidate_copper = |cand_path: &Path| -> Option<crate::pcb::sexpr_linter_copper::CopperIntegrityReport> {
@@ -1612,7 +1767,9 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
         let ast = parse_sexpr(&raw).ok()?;
         let b = PcbBoard::from_ast(&ast).ok()?;
         let net_clr_map = build_board_net_clearance_map(&source, &b);
-        Some(crate::pcb::sexpr_linter_copper::verify_board_copper_integrity_with_rules(&b, Some(&net_clr_map)))
+        let mut rep = crate::pcb::sexpr_linter_copper::verify_board_copper_integrity_with_rules(&b, Some(&net_clr_map));
+        adjust_for_pre_flood_in1_plane(&b, &mut rep);
+        Some(rep)
     };
     let t_rust_audit = Instant::now();
     let mut rust_copper_audit = inspect_candidate_copper(&candidate);
@@ -1653,9 +1810,24 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             || a.unrouted_count > 0
             || fab_floor_violation
     };
+    let has_short_or_fab_fault = |a: &crate::pcb::sexpr_linter_copper::CopperIntegrityReport| -> bool {
+        a.short_count > 0
+            || a.violations.iter().any(|v| {
+                v.kind == "keepout"
+                    || v.gap_mm < crate::pcb::sexpr_linter_copper::MIN_COPPER_CLEARANCE_MM - 0.005
+            })
+    };
     let heal_needed = rust_copper_audit
         .as_ref()
-        .map(&has_hard_copper_fault)
+        .map(|a| {
+            if is_incremental_run {
+                has_hard_copper_fault(a)
+            } else {
+                // On full-board runs with 0 shorts/clearance faults, let the sub-3s pure-Rust A*
+                // airwire rescue handle leftover open nets directly instead of a 24-38s DSN heal pass.
+                has_short_or_fab_fault(a)
+            }
+        })
         .unwrap_or(false);
     if (is_incremental_run || heal_needed) && candidate.is_file() {
         let heal_t0 = Instant::now();

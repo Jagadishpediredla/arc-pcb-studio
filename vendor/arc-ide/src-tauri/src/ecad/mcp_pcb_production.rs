@@ -122,8 +122,12 @@ pub fn execute_production_pcb_action(
                             "y1_mm": bb.min_y + inset,
                             "x2_mm": bb.max_x - inset,
                             "y2_mm": bb.max_y - inset,
-                            "clearance_mm": 0.25,
+                            "clearance_mm": 0.20,
                             "min_width_mm": 0.20,
+                            "min_thickness_mm": 0.20,
+                            "thermal_gap_mm": 0.20,
+                            "thermal_bridge_mm": 0.22,
+                            "pad_connection": "thermal",
                         })
                     })
                     .collect();

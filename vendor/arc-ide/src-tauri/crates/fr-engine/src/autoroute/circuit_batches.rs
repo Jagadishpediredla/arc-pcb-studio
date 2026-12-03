@@ -15,9 +15,10 @@ use crate::board::{ItemKey, RoutingBoard};
 pub enum BatchTier {
     Plane = 0,
     Critical = 1,
-    LocalShort = 2,
-    InterBlock = 3,
-    PowerRail = 4,
+    IcEscape = 2,
+    LocalShort = 3,
+    InterBlock = 4,
+    PowerRail = 5,
 }
 
 fn classify_net_name(name: &str) -> BatchTier {
@@ -62,6 +63,28 @@ pub fn apply_circuit_batches_and_corridors(
     let short_thresh_mm = 8.0;
     let micro_pad = (2.5 * units_per_mm).round() as i32;
 
+    // Identify dense multi-pin ICs/QFNs/connectors (>= 12 pins) and all nets connected to them
+    // so fine-pitch IC signal pins escape FIRST before surrounding passives fence their perimeter.
+    let mut comp_pin_counts: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+    for p in board.get_pins() {
+        let cno = board.item(p).component_no();
+        if cno > 0 {
+            *comp_pin_counts.entry(cno).or_insert(0) += 1;
+        }
+    }
+    let mut dense_ic_nets: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    for p in board.get_pins() {
+        let it = board.item(p);
+        let cno = it.component_no();
+        if cno > 0 && comp_pin_counts.get(&cno).copied().unwrap_or(0) >= 12 {
+            for &n in it.net_numbers() {
+                if n > 0 {
+                    dense_ic_nets.insert(n);
+                }
+            }
+        }
+    }
+
     let mut keyed: Vec<(BatchTier, i64, ItemKey)> = Vec::with_capacity(items.len());
     for &k in items.iter() {
         let it = board.item(k);
@@ -69,9 +92,11 @@ pub fn apply_circuit_batches_and_corridors(
         let mut tier = BatchTier::InterBlock;
         let mut is_plane = false;
         let mut is_two_pin_net = false;
+        let mut touches_dense_ic = false;
         if it.net_count() > 0 {
             let net_no = it.net_number(0);
             is_two_pin_net = board.connectable_item_count(net_no) <= 2;
+            touches_dense_ic = dense_ic_nets.contains(&net_no);
             if let Some(net) = board.rules.nets.get(net_no) {
                 if net.contains_plane() {
                     is_plane = true;
@@ -81,13 +106,16 @@ pub fn apply_circuit_batches_and_corridors(
                 }
             }
         }
+        if !is_plane && tier == BatchTier::InterBlock && touches_dense_ic {
+            tier = BatchTier::IcEscape;
+        }
         let span_sq = if let Some(&cbox) = guides.conn_boxes.get(&id) {
             let w = (cbox.ur.x as i64 - cbox.ll.x as i64).abs();
             let h = (cbox.ur.y as i64 - cbox.ll.y as i64).abs();
             let span_mm = ((w + h) as f64) / units_per_mm;
             if !is_plane && tier == BatchTier::InterBlock && span_mm <= short_thresh_mm {
                 tier = BatchTier::LocalShort;
-                // Only apply Level-0 micro-window to 2-pin nets; multi-pin rails/buses need wider corridors.
+                // Only apply Level-0 micro-window to 2-pin non-IC passives; buses/IC pins need open escape.
                 if is_two_pin_net {
                     let micro = IntBox::new(
                         cbox.ll.x.saturating_sub(micro_pad).max(bb.ll.x),

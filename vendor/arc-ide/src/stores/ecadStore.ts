@@ -1,7 +1,7 @@
 import { createEcadPcb3dPlacementActions } from "./ecad/ecadPcb3dPlacementActions";
 import { create } from 'zustand';
 import { isTauriRuntime, tauriInvoke } from '../services/ipc/tauriClient';
-import { EcadActiveTab, EcadNetlistData, EcadStoreState, Pcb2dRotationDeg, Pcb2dSideMode, PcbLayerPresetId, PcbPlacementDensityMode, PcbPlacementSideMode } from './ecad/ecadTypes';
+import { EcadActiveTab, EcadNetlistData, EcadStoreState, Pcb2dRotationDeg, Pcb2dSideMode, PcbCopperLayersMode, PcbLayerPresetId, PcbPlacementDensityMode, PcbPlacementSideMode } from './ecad/ecadTypes';
 import {
     clearSavedEcadSession,
     clearSavedRecentEcadFiles,
@@ -46,6 +46,7 @@ export function getOppositePcbLayerName(name: string): string {
 
 const PLACEMENT_SIDE_STORAGE_KEY = 'arc_pcb_placement_side_mode';
 const PLACEMENT_DENSITY_STORAGE_KEY = 'arc_pcb_placement_density_mode';
+const COPPER_LAYERS_STORAGE_KEY = 'arc_pcb_copper_layers_mode';
 
 function getInitialPlacementSideMode(): PcbPlacementSideMode {
     const raw = readStorageString(PLACEMENT_SIDE_STORAGE_KEY, 'top_only');
@@ -56,6 +57,12 @@ function getInitialPlacementDensityMode(): PcbPlacementDensityMode {
     const raw = readStorageString(PLACEMENT_DENSITY_STORAGE_KEY, 'balanced');
     if (raw === 'compact' || raw === 'relaxed') return raw;
     return 'balanced';
+}
+
+function getInitialCopperLayersMode(): PcbCopperLayersMode {
+    const raw = readStorageString(COPPER_LAYERS_STORAGE_KEY, '2');
+    if (raw === '2' || raw === '4' || raw === '6' || raw === 'auto') return raw;
+    return '2';
 }
 
 function getInitialActiveTab(): EcadActiveTab {
@@ -105,6 +112,7 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
     pcb3dDimOthers: true,
     pcbPlacementSideMode: getInitialPlacementSideMode(),
     pcbPlacementDensityMode: getInitialPlacementDensityMode(),
+    pcbCopperLayersMode: getInitialCopperLayersMode(),
     layerVisibility: {},
     viewportMeta: {
         schematicZoomPct: 100,
@@ -532,6 +540,16 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
     setPcbPlacementDensityMode: (mode) => {
         writeStorageString(PLACEMENT_DENSITY_STORAGE_KEY, mode);
         set({ pcbPlacementDensityMode: mode });
+    },
+    setPcbCopperLayersMode: (mode) => {
+        writeStorageString(COPPER_LAYERS_STORAGE_KEY, mode);
+        set({ pcbCopperLayersMode: mode });
+    },
+    dismissLayerCongestionWarning: () => {
+        const cur = get().lastAutoLayoutTimings;
+        if (cur?.layerWarning) {
+            set({ lastAutoLayoutTimings: { ...cur, layerWarning: null } });
+        }
     },
     updateViewportMeta: (patch) =>
         set((s) => ({

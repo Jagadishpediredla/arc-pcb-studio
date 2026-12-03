@@ -118,7 +118,7 @@ fn is_teardrop_flank_with_pads(seg: &TrackSegmentSemantic, board: &PcbSemanticMo
     if seg.uuid.ends_with("-td-L") || seg.uuid.ends_with("-td-R") {
         return true;
     }
-    if seg.net_id == 0 || seg.start.dist(seg.end) > 2.5 {
+    if seg.net_id == 0 || seg.start.dist(seg.end) > 6.5 {
         return false;
     }
     for (p_pad, p_tip) in [(seg.start, seg.end), (seg.end, seg.start)] {

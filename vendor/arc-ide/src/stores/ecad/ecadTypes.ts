@@ -251,6 +251,8 @@ export interface EcadAutoLayoutTimings {
     boardHeightMm?: number;
     partsCount?: number;
     netsCount?: number;
+    copperLayers?: number;
+    layerWarning?: PcbLayerCongestionWarning | null;
     reportTitle?: string;
     movedRefs?: string[];
     dirtyNets?: string[];
@@ -315,6 +317,16 @@ export type Pcb2dRotationDeg = 0 | 90 | 180 | 270;
 export type Pcb2dLayerMode = 'all' | 'shift' | 'separate';
 export type PcbPlacementSideMode = 'top_only' | 'double_sided';
 export type PcbPlacementDensityMode = 'compact' | 'balanced' | 'relaxed';
+export type PcbCopperLayersMode = '2' | '4' | '6' | 'auto';
+
+export interface PcbLayerCongestionWarning {
+    current_layers: number;
+    recommended_layers: number;
+    reason: string;
+    unrouted_count: number;
+    violations_count: number;
+    expanded_for_current_layers: boolean;
+}
 
 export interface EcadViewportMeta {
     schematicZoomPct: number;
@@ -407,6 +419,7 @@ export interface EcadStoreState {
     pcb3dDimOthers: boolean;
     pcbPlacementSideMode: PcbPlacementSideMode;
     pcbPlacementDensityMode: PcbPlacementDensityMode;
+    pcbCopperLayersMode: PcbCopperLayersMode;
     layerVisibility: Record<string, boolean>;
     viewportMeta: EcadViewportMeta;
 
@@ -508,6 +521,8 @@ export interface EcadStoreState {
     setPcb3dDimOthers: (dimOthers: boolean) => void;
     setPcbPlacementSideMode: (mode: PcbPlacementSideMode) => void;
     setPcbPlacementDensityMode: (mode: PcbPlacementDensityMode) => void;
+    setPcbCopperLayersMode: (mode: PcbCopperLayersMode) => void;
+    dismissLayerCongestionWarning: () => void;
     updateViewportMeta: (patch: Partial<EcadViewportMeta>) => void;
     setValidationModal: (modal: 'erc' | 'drc' | null) => void;
     toggleLayerVisibility: (layerName: string) => void;

@@ -65,6 +65,7 @@ export const ZeroBouncePopover: React.FC<ZeroBouncePopoverProps> = ({
                 transformOrigin: direction === 'up' ? 'bottom center' : 'top center',
                 ...style,
             }}
+            data-canvas-wheel-ignore="true"
             className={className}
             {...(rest as any)}
         >

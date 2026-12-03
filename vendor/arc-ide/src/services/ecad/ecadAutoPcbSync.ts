@@ -556,6 +556,11 @@ export async function syncAndRoutePcbOnEntryIfNeeded(ctx: AutoPcbSyncContext): P
             const rawDensity = readStorageString('arc_pcb_placement_density_mode', 'balanced');
             const densityMode =
                 rawDensity === 'compact' || rawDensity === 'relaxed' ? rawDensity : 'balanced';
+            const rawLayers = readStorageString('arc_pcb_copper_layers_mode', '2');
+            const copperLayersMode =
+                rawLayers === '2' || rawLayers === '4' || rawLayers === '6' || rawLayers === 'auto'
+                    ? rawLayers
+                    : '2';
 
             const invokeCreate = () =>
                 tauriInvoke<string>('ecad_create_pcb_from_schematic', {
@@ -566,6 +571,7 @@ export async function syncAndRoutePcbOnEntryIfNeeded(ctx: AutoPcbSyncContext): P
                     syncOnly,
                     sideMode,
                     densityMode,
+                    copperLayersMode,
                 });
 
             let resultPcbPath: string;

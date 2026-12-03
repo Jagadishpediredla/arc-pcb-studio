@@ -39,6 +39,7 @@ import {
 import {
     computeBoardToSvgTransform,
     drawHighlightedComponentGeometry,
+    extractSvgEdgeCutsBounds,
     findBestPcbComponentAtPoint,
     normalizeNamedLayerMap,
     resolveComponentPadLayers,
@@ -376,6 +377,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
     const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const boardViewBoxRef = useRef<SvgViewBox | null>(null);
     const boardToSvgRef = useRef<BoardToSvgTransform | null>(null);
+    const boardOutlineSvgBoxRef = useRef<{ minX: number; minY: number; width: number; height: number } | null>(null);
     const pcbPlacement = useEcadChoreographyStore((s) => s.pcbPlacement);
     const pcbRouting = useEcadChoreographyStore((s) => s.pcbRouting);
     const pcbPlacementRef = useRef<PcbPlacementTimeline | null>(pcbPlacement);
@@ -555,12 +557,17 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
 
                 ctx.save();
                 applyBoardTransform(0);
-                // Always render a crisp board boundary plane in 2D (matches 3D view even on blank boards or single empty layers)
+                // Render board boundary plane strictly around the true Edge.Cuts outline (not oversized SVG viewBox)
+                const ob = boardOutlineSvgBoxRef.current;
+                const bx = ob ? w / 2 + (ob.minX - vp.cx) * vp.scale : dx;
+                const by = ob ? h / 2 + (ob.minY - vp.cy) * vp.scale : dy;
+                const bw = ob ? ob.width * vp.scale : dw;
+                const bh = ob ? ob.height * vp.scale : dh;
                 ctx.fillStyle = 'rgba(22, 27, 36, 0.38)';
-                ctx.fillRect(dx, dy, dw, dh);
+                ctx.fillRect(bx, by, bw, bh);
                 ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
                 ctx.lineWidth = 1.25;
-                ctx.strokeRect(dx, dy, dw, dh);
+                ctx.strokeRect(bx, by, bw, bh);
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = 'high';
                 if (composite.width > 0 && composite.height > 0 && dw > 0 && dh > 0) {
@@ -830,7 +837,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
 
     const viewport = useCanvasViewport({
         isActive,
-        isLocked: isSnipLocked || pcb2dStack3d || pcb2dLayerMode === 'separate',
+        isLocked: isSnipLocked || pcb2dStack3d || pcb2dLayerMode === 'separate' || isLayerMenuOpen,
         minZoomRatio: 0.2,
         maxZoomRatio: 36,
         defaultFitRatio: 0.78,
@@ -1098,6 +1105,18 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
             netValueMap.set(nc.reference.toUpperCase(), nc.value);
         }
 
+        if (fps.length === 0 && vb) {
+            const svgEdge = extractSvgEdgeCutsBounds(layerAssetsRef.current.get('Edge.Cuts')?.svgText, vb);
+            boardOutlineSvgBoxRef.current =
+                svgEdge && svgEdge.maxX > svgEdge.minX && svgEdge.maxY > svgEdge.minY
+                    ? {
+                          minX: svgEdge.minX,
+                          minY: svgEdge.minY,
+                          width: svgEdge.maxX - svgEdge.minX,
+                          height: svgEdge.maxY - svgEdge.minY,
+                      }
+                    : null;
+        }
         if (fps.length > 0 && vb) {
             const sampleSvg =
                 visibleLayerEntriesRef.current[0]?.[1]?.svgText ||
@@ -1113,6 +1132,25 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
             );
 
             boardToSvgRef.current = tr;
+            const svgEdge = extractSvgEdgeCutsBounds(edgeCutsSvg, vb);
+            if (svgEdge && svgEdge.maxX > svgEdge.minX && svgEdge.maxY > svgEdge.minY) {
+                boardOutlineSvgBoxRef.current = {
+                    minX: svgEdge.minX,
+                    minY: svgEdge.minY,
+                    width: svgEdge.maxX - svgEdge.minX,
+                    height: svgEdge.maxY - svgEdge.minY,
+                };
+            } else if (project?.pcb_board_bounds && project.pcb_board_bounds.max_x > project.pcb_board_bounds.min_x && project.pcb_board_bounds.max_y > project.pcb_board_bounds.min_y) {
+                const bb = project.pcb_board_bounds;
+                boardOutlineSvgBoxRef.current = {
+                    minX: bb.min_x * tr.scale + tr.offsetX,
+                    minY: bb.min_y * tr.scale + tr.offsetY,
+                    width: (bb.max_x - bb.min_x) * tr.scale,
+                    height: (bb.max_y - bb.min_y) * tr.scale,
+                };
+            } else {
+                boardOutlineSvgBoxRef.current = null;
+            }
             for (const fp of fps) {
                 const key = fp.reference.toUpperCase();
                 resolved.set(key, resolvePcbComponentBox(fp, netValueMap.get(key) || '', vb, tr));
@@ -1434,6 +1472,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
             resolvedCompBoxesRef.current.clear();
             visibleLayerEntriesRef.current = [];
             boardToSvgRef.current = null;
+            boardOutlineSvgBoxRef.current = null;
             crispRef.current = null;
             crispGenRef.current++;
             boardViewBoxRef.current = null;
@@ -2234,44 +2273,48 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                             tooltipSide="top"
                             className="h-9 bg-card px-1.5 gap-1.5 text-[11px] text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
                         >
-                            {/* Layer Dropdown Selector Button */}
+                            {/* Layer Dropdown Selector Button (fixed width so < > stepper buttons never shift) */}
                             <GlidingDockButton
                                 itemId="layer-select"
                                 tooltip="Select PCB Layer"
                                 active={isLayerMenuOpen || pcb2dLayerMode === 'separate'}
                                 activeTone={pcb2dLayerMode === 'separate' && !isLayerMenuOpen ? 'violet' : 'blue'}
                                 onClick={() => setIsLayerMenuOpen(prev => !prev)}
-                                className={`h-7 px-2.5 font-medium ${
+                                className={`h-7 w-[196px] shrink-0 px-2.5 font-medium ${
                                     !isLayerMenuOpen && pcb2dLayerMode !== 'separate' ? 'bg-elevated' : ''
                                 }`}
                             >
-                                {pcb2dLayerMode === 'all' ? (
-                                    <>
-                                        <span className="material-symbols-outlined text-[15px] text-[#38BDF8]">layers</span>
-                                        <span>All Layers</span>
-                                    </>
-                                ) : pcb2dLayerMode === 'shift' && activeShiftEntry ? (
-                                    <>
-                                        <span
-                                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                                            style={{ backgroundColor: activeShiftEntry.color }}
-                                        />
-                                        <span className="font-mono font-semibold max-w-[100px] truncate">{activeShiftEntry.name}</span>
-                                        <span className="text-[10px] text-text-secondary font-mono">({safeShiftIdx + 1}/{stackLayerEntries.length})</span>
-                                    </>
-                                ) : compareViewOpen ? (
-                                    <>
-                                        <span className="material-symbols-outlined text-[15px] text-[#38BDF8]">compare</span>
-                                        <span>Compare</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <span className="material-symbols-outlined text-[15px] text-[#A855F7]">view_column</span>
-                                        <span>Cards View</span>
-                                    </>
-                                )}
-                                <span className={`material-symbols-outlined text-[14px] transition-transform duration-150 ${isLayerMenuOpen ? 'rotate-180' : ''}`}>
-                                    expand_less
+                                <span className="w-full flex items-center justify-between gap-1.5 min-w-0">
+                                    <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                                        {pcb2dLayerMode === 'all' ? (
+                                            <>
+                                                <span className="material-symbols-outlined text-[15px] text-[#38BDF8] shrink-0">layers</span>
+                                                <span className="truncate">All Layers</span>
+                                            </>
+                                        ) : pcb2dLayerMode === 'shift' && activeShiftEntry ? (
+                                            <>
+                                                <span
+                                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                    style={{ backgroundColor: activeShiftEntry.color }}
+                                                />
+                                                <span className="font-mono font-semibold truncate">{activeShiftEntry.name}</span>
+                                                <span className="text-[10px] text-text-secondary font-mono tabular-nums shrink-0">({safeShiftIdx + 1}/{stackLayerEntries.length})</span>
+                                            </>
+                                        ) : compareViewOpen ? (
+                                            <>
+                                                <span className="material-symbols-outlined text-[15px] text-[#38BDF8] shrink-0">compare</span>
+                                                <span className="truncate">Compare</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span className="material-symbols-outlined text-[15px] text-[#A855F7] shrink-0">view_column</span>
+                                                <span className="truncate">Cards View</span>
+                                            </>
+                                        )}
+                                    </span>
+                                    <span className={`material-symbols-outlined text-[14px] shrink-0 transition-transform duration-150 ${isLayerMenuOpen ? 'rotate-180' : ''}`}>
+                                        expand_less
+                                    </span>
                                 </span>
                             </GlidingDockButton>
 
@@ -2280,7 +2323,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                 itemId="prev-layer"
                                 tooltip="Previous Layer"
                                 onClick={() => handleStepLayer(-1)}
-                                className="w-6 h-6 rounded-md bg-elevated"
+                                className="w-6 h-6 shrink-0 rounded-md bg-elevated"
                             >
                                 <span className="material-symbols-outlined text-[14px]">chevron_left</span>
                             </GlidingDockButton>
@@ -2288,7 +2331,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                 itemId="next-layer"
                                 tooltip="Next Layer"
                                 onClick={() => handleStepLayer(1)}
-                                className="w-6 h-6 rounded-md bg-elevated"
+                                className="w-6 h-6 shrink-0 rounded-md bg-elevated"
                             >
                                 <span className="material-symbols-outlined text-[14px]">chevron_right</span>
                             </GlidingDockButton>

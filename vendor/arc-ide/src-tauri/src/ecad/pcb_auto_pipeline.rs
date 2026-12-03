@@ -145,6 +145,22 @@ pub fn run_full_pcb_auto_pipeline(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopperLayersPreference {
+    Explicit(usize),
+    Auto,
+}
+
+fn parse_copper_layers_preference(raw: Option<&str>) -> CopperLayersPreference {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("2") | Some("2l") => CopperLayersPreference::Explicit(2),
+        Some("4") | Some("4l") => CopperLayersPreference::Explicit(4),
+        Some("6") | Some("6l") => CopperLayersPreference::Explicit(6),
+        Some("8") | Some("8l") => CopperLayersPreference::Explicit(8),
+        _ => CopperLayersPreference::Auto,
+    }
+}
+
 pub fn run_full_pcb_auto_pipeline_with_sync_mode(
     project_root: &Path,
     root_sch_path: &Path,
@@ -155,7 +171,7 @@ pub fn run_full_pcb_auto_pipeline_with_sync_mode(
     side_mode: Option<&str>,
     density_mode: Option<&str>,
 ) -> Result<String, String> {
-    run_full_pcb_auto_pipeline_with_progress(
+    run_full_pcb_auto_pipeline_with_options(
         project_root,
         root_sch_path,
         pcb_path,
@@ -164,6 +180,7 @@ pub fn run_full_pcb_auto_pipeline_with_sync_mode(
         sync_only,
         side_mode,
         density_mode,
+        None,
         None,
     )
 }
@@ -177,6 +194,32 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
     sync_only: bool,
     side_mode: Option<&str>,
     density_mode: Option<&str>,
+    app: Option<&AppHandle>,
+) -> Result<String, String> {
+    run_full_pcb_auto_pipeline_with_options(
+        project_root,
+        root_sch_path,
+        pcb_path,
+        resync_schematic,
+        incremental,
+        sync_only,
+        side_mode,
+        density_mode,
+        None,
+        app,
+    )
+}
+
+pub fn run_full_pcb_auto_pipeline_with_options(
+    project_root: &Path,
+    root_sch_path: &Path,
+    pcb_path: Option<String>,
+    resync_schematic: bool,
+    incremental: bool,
+    sync_only: bool,
+    side_mode: Option<&str>,
+    density_mode: Option<&str>,
+    copper_layers_mode: Option<&str>,
     app: Option<&AppHandle>,
 ) -> Result<String, String> {
     let t_pipeline_start = Instant::now();
@@ -231,8 +274,10 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
     } else {
         super::live_build_events::LiveBuildScope::enter(app)
     };
-    let (resolved_side, resolved_density, target_density, edge_margin_mm, courtyard_gap_mm) =
+    let (resolved_side, resolved_density, mut target_density, edge_margin_mm, mut courtyard_gap_mm) =
         resolve_pipeline_placement_modes(side_mode, density_mode);
+    let layer_pref = parse_copper_layers_preference(copper_layers_mode);
+    let mut layer_warning: Option<super::live_build_events::LayerCongestionWarning> = None;
     let stem = root_sch_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -608,6 +653,25 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
     //    while preserving rule/keepout zones so placement and FastRoute start from a clean slate.
     let _ = super::native_router::strip_routed_copper_from_pcb_file(&target, true);
     sync_ms = t_sync_stage.elapsed().as_millis() as u64;
+    // Honor explicit copper layer choice (2L / 4L / 6L) before sizing/placement so dense 2L designs
+    // get breathable trace channels without needlessly inflating 4L boards.
+    if let CopperLayersPreference::Explicit(req_layers) = layer_pref {
+        if let Ok(raw_chk) = std::fs::read_to_string(&target) {
+            if let Ok(ast_chk) = crate::pcb::sexpr::parse_sexpr(&raw_chk) {
+                if let Ok(m_chk) = crate::pcb::model::PcbSemanticModel::from_ast(&ast_chk) {
+                    let cur_cu = m_chk.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count().max(2);
+                    if cur_cu != req_layers {
+                        let _ = super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": req_layers }));
+                    }
+                    if req_layers == 2 && (m_chk.footprints.len() >= 42 || m_chk.nets.len() >= 32) {
+                        target_density = (target_density * 0.90).max(0.32);
+                        courtyard_gap_mm = (courtyard_gap_mm + 0.08).min(0.62);
+                    }
+                }
+            }
+        }
+    }
+
     // 1. Optimal compact sizing calibrated to production corpus (~48% top density, 0.45mm courtyard gap)
     let t_sizing_stage = Instant::now();
     emit_pipeline_stage(app, 2, "Sizing Board Outline");
@@ -672,7 +736,7 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         let Ok(model_cur) = crate::pcb::model::PcbSemanticModel::from_ast(&ast_cur) else { break };
         let is_large_board = model_cur.footprints.len() >= 60;
         let is_very_large_board = model_cur.footprints.len() >= 80;
-        if (is_very_large_board && bp_round >= 1) || (is_large_board && bp_round >= 2) {
+        if model_cur.footprints.len() >= 120 || (is_very_large_board && bp_round >= 1) || (is_large_board && bp_round >= 2) {
             break;
         }
         let bb_cur = crate::pcb::geometry::BoardGeometryEngine::audit_board_outline(&model_cur).bounding_box;
@@ -860,8 +924,6 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
     }
 
     // 3. Autoroute nets via the embedded in-process Rust FastRoute engine
-    // Proactive 4-layer check: automatically promote high-density/high-net boards to 4 copper layers
-    // (F.Cu, In1.Cu, In2.Cu, B.Cu with through-hole vias) so FastRoute routes cleanly without board inflation.
     let inspect_stackup = |pcb_file: &Path| -> (usize, usize, usize, usize) {
         std::fs::read_to_string(pcb_file)
             .ok()
@@ -885,25 +947,38 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
             .unwrap_or((2, 0, 0, 0))
     };
     let (mut active_cu_layers, pre_fp_cnt, pre_routable_nets, pre_max_pads) = inspect_stackup(&target);
-    if !preserve_existing_layout
-        && !incremental_copper_mode
-        && active_cu_layers < 4
-        && (pre_fp_cnt >= 42 || pre_routable_nets >= 30 || pre_max_pads >= 32)
-    {
-        emit_pipeline_stage(app, 4, "4-Layer Stackup (High Route Density)");
-        if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
-            active_cu_layers = 4;
+    let allow_layer_auto_escalation = matches!(layer_pref, CopperLayersPreference::Auto);
+    if !preserve_existing_layout && !incremental_copper_mode {
+        match layer_pref {
+            CopperLayersPreference::Explicit(req_layers) if active_cu_layers != req_layers => {
+                emit_pipeline_stage(app, 4, &format!("{}-Layer Stackup", req_layers));
+                if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": req_layers })).is_ok() {
+                    active_cu_layers = req_layers;
+                }
+            }
+            CopperLayersPreference::Auto if active_cu_layers < 4 && pre_max_pads >= 64 => {
+                // Only ultra-dense fine-pitch BGA/QFP designs start directly on 4L in Auto mode;
+                // standard boards attempt cost-effective 2L first and only promote to 4L if congested.
+                emit_pipeline_stage(app, 4, "4-Layer Stackup (High Pin-Density IC)");
+                if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
+                    active_cu_layers = 4;
+                }
+            }
+            _ => {}
         }
     }
 
     emit_pipeline_stage(
         app,
         4,
-        if active_cu_layers >= 4 { "FastRoute 4-Layer Autorouting" } else { "FastRoute Autorouting" },
+        &format!("FastRoute {}-Layer Autorouting", active_cu_layers),
     );
     let t_route_block = Instant::now();
     let mut polish_detail_str: Option<String> = None;
+    let mut final_cu_layers = active_cu_layers;
     if root_sch_path.is_file() {
+        let very_dense_board = pre_fp_cnt >= 75 || pre_routable_nets >= 55;
+        let dense_board = pre_fp_cnt >= 42 || pre_routable_nets >= 30;
         let autoroute_params = if incremental_copper_mode {
             json!({
                 "sch_path": root_sch_path.to_string_lossy(),
@@ -918,9 +993,9 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 "multi_start": 1,
                 "timeout_secs": 12
             })
-        } else {
-            let very_dense_board = pre_fp_cnt >= 75 || pre_routable_nets >= 55;
-            let dense_board = pre_fp_cnt >= 42 || pre_routable_nets >= 30;
+        } else if allow_layer_auto_escalation && active_cu_layers < 4 && dense_board {
+            // In Auto mode on dense boards, run a fast 2L trial first; if clean, stay 2L!
+            // If 2L hits congestion, reactive 4L promotion triggers right below.
             json!({
                 "sch_path": root_sch_path.to_string_lossy(),
                 "engine": "fastroute",
@@ -929,9 +1004,22 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 "skip_external_drc": true,
                 "skip_post_chamfer": true,
                 "skip_post_sync": true,
-                "max_passes": if very_dense_board { 16 } else if dense_board { 10 } else { 8 },
+                "max_passes": 8,
                 "multi_start": 1,
-                "timeout_secs": if very_dense_board { 32 } else if dense_board { 20 } else { 12 }
+                "timeout_secs": 10
+            })
+        } else {
+            json!({
+                "sch_path": root_sch_path.to_string_lossy(),
+                "engine": "fastroute",
+                "apply": true,
+                "best_effort_apply": true,
+                "skip_external_drc": true,
+                "skip_post_chamfer": true,
+                "skip_post_sync": true,
+                "max_passes": if very_dense_board { 16 } else if dense_board { 12 } else { 8 },
+                "multi_start": 1,
+                "timeout_secs": if very_dense_board { 32 } else if dense_board { 22 } else { 14 }
             })
         };
         let route_res = super::mcp_pcb::pcb_edit(
@@ -941,29 +1029,33 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         )?;
         let mut applied = route_res.get("applied").and_then(|v| v.as_bool()).unwrap_or(false);
         let extract_congestion = |res: &Value| -> (u64, u64) {
-            let unrouted_drc = res.get("unrouted_nets_count").and_then(|v| v.as_u64()).unwrap_or(0);
             let fr_unrouted = res
                 .get("fastroute_stats")
                 .and_then(|s| s.get("unrouted"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
+            let unrouted_drc = res
+                .get("unrouted_nets_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(fr_unrouted);
             let fr_viol = res
                 .get("fastroute_stats")
                 .and_then(|s| s.get("violations"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
-            (unrouted_drc.max(fr_unrouted), fr_viol)
+            (unrouted_drc, fr_viol)
         };
         let (mut route_unrouted, mut route_fr_viol) = extract_congestion(&route_res);
+        let initial_congested = !applied || route_unrouted > 0 || route_fr_viol > 0;
+        let mut expanded_for_current_layers = false;
         let mut last_hint = route_res
             .get("backprop_hint")
             .and_then(|v| v.as_str())
             .unwrap_or("Autoroute failed to apply copper traces")
             .to_string();
-        // Reactive congestion auto-upgrade: if 2-layer FastRoute leaves unrouted connections or
-        // clearance congestion, promote stackup to 4 copper layers (F.Cu/In1.Cu/In2.Cu/B.Cu)
-        // with through-hole vias and re-route immediately BEFORE expanding board dimensions!
-        if !incremental_copper_mode
+        // Reactive Auto-Upgrade ONLY when layer mode is Auto (never override explicit 2L selection!).
+        if allow_layer_auto_escalation
+            && !incremental_copper_mode
             && active_cu_layers < 4
             && (!applied || route_unrouted > 0 || route_fr_viol > 0)
         {
@@ -981,9 +1073,9 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                         "skip_external_drc": true,
                         "skip_post_chamfer": true,
                         "skip_post_sync": true,
-                        "max_passes": 8,
+                        "max_passes": if very_dense_board { 14 } else { 10 },
                         "multi_start": 1,
-                        "timeout_secs": 12
+                        "timeout_secs": if very_dense_board { 28 } else { 16 }
                     }),
                 ) {
                     applied = four_res.get("applied").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -996,7 +1088,6 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 }
             }
         }
-        let _ = route_fr_viol;
         if (!applied || route_unrouted > 0) && preserve_existing_layout && incremental_copper_mode {
             if let Ok(retry_inc) = super::mcp_pcb::pcb_edit(
                 &target,
@@ -1024,38 +1115,12 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 }
             }
         }
-        // Multi-Tier Zero-Unrouted Convergence Engine:
-        // First try fast localized airwire healing when <= 16 airwires remain (preserves layout).
-        // If ANY airwire remains unrouted, escalate through up to 3 adaptive ECO tiers (4L -> 6L layer
-        // promotion + proportional courtyard/board expansion + FastRoute + Pure-Rust A* rescue) so
-        // ZERO wires are ever left unrouted on any circuit.
-        if applied && route_unrouted > 0 && route_unrouted <= 16 && !preserve_existing_layout {
-            emit_pipeline_stage(app, 4, "Healing Remaining Airwires");
-            if let Ok(fin_res) = super::mcp_pcb::pcb_edit(
-                &target,
-                "autoroute",
-                &json!({
-                    "sch_path": root_sch_path.to_string_lossy(),
-                    "engine": "fastroute",
-                    "apply": true,
-                    "best_effort_apply": true,
-                    "incremental": true,
-                    "skip_external_drc": true,
-                    "skip_post_chamfer": true,
-                    "skip_post_sync": true,
-                    "max_passes": 16,
-                    "multi_start": 1,
-                    "timeout_secs": 18
-                }),
-            ) {
-                let (uf, vf) = extract_congestion(&fin_res);
-                if uf <= route_unrouted {
-                    route_unrouted = uf;
-                    route_fr_viol = vf;
-                }
-            }
-        }
-        for eco_tier in 1..=3usize {
+        // Bounded 2-Tier ECO Congestion Relief:
+        // - In Explicit layer mode (e.g. user selected 2L or 4L), NEVER silently force more layers;
+        //   relieve congestion by proportionally widening channels within the user's layer count
+        //   and surface a recommendation warning to upgrade (e.g. 2L -> 4L).
+        // - In Auto mode, promote layers (4L -> 6L) before board expansion.
+        for eco_tier in 1..=2usize {
             if (applied && route_unrouted == 0) || preserve_existing_layout {
                 break;
             }
@@ -1068,33 +1133,32 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
             emit_pipeline_stage(
                 app,
                 4,
-                &format!("ECO Tier {} Congestion Relief & Re-Route", eco_tier),
+                &format!("ECO Tier {} Congestion Relief & Re-Route ({}L)", eco_tier, active_cu_layers),
             );
             let t_eco_p = Instant::now();
             let mut promoted_layers = false;
-            if active_cu_layers < 4 {
-                if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
-                    active_cu_layers = 4;
-                    promoted_layers = true;
-                }
-            } else if active_cu_layers < 6 {
-                if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 6 })).is_ok() {
-                    active_cu_layers = 6;
-                    promoted_layers = true;
+            if allow_layer_auto_escalation {
+                if active_cu_layers < 4 {
+                    if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
+                        active_cu_layers = 4;
+                        promoted_layers = true;
+                    }
+                } else if active_cu_layers < 6 {
+                    if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 6 })).is_ok() {
+                        active_cu_layers = 6;
+                        promoted_layers = true;
+                    }
                 }
             }
-            // Whenever we just promoted copper layers (2L->4L or 4L->6L), route immediately on the
-            // existing placement first (zero placement overhead!). Only expand & re-place on subsequent tiers.
             let should_expand = !promoted_layers;
             if should_expand {
+                expanded_for_current_layers = true;
                 if let Ok(info) = super::mcp_pcb::pcb_get_board_info(&target) {
                     let bw = info.get("data").and_then(|d| d.get("width_mm")).and_then(|v| v.as_f64()).unwrap_or(60.0);
                     let bh = info.get("data").and_then(|d| d.get("height_mm")).and_then(|v| v.as_f64()).unwrap_or(45.0);
-                    let eco_scale = if eco_tier == 3 {
+                    let eco_scale = if eco_tier == 2 || prev_unrouted >= 20 {
                         1.14
-                    } else if prev_unrouted >= 24 {
-                        1.14
-                    } else if prev_unrouted >= 10 {
+                    } else if prev_unrouted >= 8 {
                         1.10
                     } else {
                         1.06
@@ -1103,7 +1167,7 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                     let nh = (bh * eco_scale).ceil();
                     let _ = super::mcp_pcb::pcb_edit(&target, "set_board_size", &json!({ "width_mm": nw, "height_mm": nh, "corner_radius_mm": 2.0 }));
                 }
-                let eco_gap = (courtyard_gap_mm + 0.08 * eco_tier as f64).min(0.75);
+                let eco_gap = (courtyard_gap_mm + 0.09 * eco_tier as f64).min(0.75);
                 let _ = super::mcp_pcb::pcb_edit(
                     &target,
                     "auto_place_board",
@@ -1131,8 +1195,8 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 4,
                 &format!("FastRoute {}L Autorouting (ECO {})", active_cu_layers, eco_tier),
             );
-            let eco_passes = match eco_tier { 1 => 14, 2 => 18, _ => 22 };
-            let eco_timeout = match eco_tier { 1 => 20, 2 => 24, _ => 28 };
+            let eco_passes = if very_dense_board { 16 } else if eco_tier == 1 { 12 } else { 16 };
+            let eco_timeout = if very_dense_board { 28 } else if eco_tier == 1 { 20 } else { 26 };
             if let Ok(eco_res) = super::mcp_pcb::pcb_edit(
                 &target,
                 "autoroute",
@@ -1171,31 +1235,25 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
                 let _ = std::fs::write(&target, backup_bytes);
                 active_cu_layers = pre_eco_layers;
             }
-            if applied && route_unrouted > 0 && route_unrouted <= 12 {
-                emit_pipeline_stage(app, 4, "Healing Remaining Airwires");
-                if let Ok(fin_res) = super::mcp_pcb::pcb_edit(
-                    &target,
-                    "autoroute",
-                    &json!({
-                        "sch_path": root_sch_path.to_string_lossy(),
-                        "engine": "fastroute",
-                        "apply": true,
-                        "best_effort_apply": true,
-                        "incremental": true,
-                        "skip_external_drc": true,
-                        "skip_post_chamfer": true,
-                        "skip_post_sync": true,
-                        "max_passes": 12,
-                        "multi_start": 1,
-                        "timeout_secs": 10
-                    }),
-                ) {
-                    let (uf, vf) = extract_congestion(&fin_res);
-                    if uf <= route_unrouted {
-                        route_unrouted = uf;
-                        route_fr_viol = vf;
-                    }
-                }
+        }
+        final_cu_layers = active_cu_layers;
+        if let CopperLayersPreference::Explicit(req_layers) = layer_pref {
+            if req_layers == 2 && (initial_congested || expanded_for_current_layers || route_unrouted > 0 || route_fr_viol > 0) {
+                let reason = if route_unrouted > 0 {
+                    format!("2-layer routing is congested ({} unrouted). Switch to 4 layers for cleaner routing.", route_unrouted)
+                } else if expanded_for_current_layers {
+                    "2-layer routing required board expansion due to congestion. Switch to 4 layers for a more compact board.".to_string()
+                } else {
+                    "2-layer routing encountered high trace congestion. Switching to 4 layers is recommended.".to_string()
+                };
+                layer_warning = Some(super::live_build_events::LayerCongestionWarning {
+                    current_layers: 2,
+                    recommended_layers: 4,
+                    reason,
+                    unrouted_count: route_unrouted,
+                    violations_count: route_fr_viol,
+                    expanded_for_current_layers,
+                });
             }
         }
         let _ = route_fr_viol;
@@ -1233,14 +1291,17 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         std::fs::read_to_string(&target)
             .ok()
             .map(|raw| {
-                raw.split("(zone")
-                    .skip(1)
-                    .any(|chunk| {
-                        let head = &chunk[..chunk.len().min(600)];
-                        !head.contains("(keepout")
-                            && head.contains("(net ")
-                            && !head.contains("(net 0)")
-                    })
+                let bytes = raw.as_bytes();
+                raw.match_indices("(zone").any(|(idx, _)| {
+                    if !bytes.get(idx + 5).is_some_and(|b| b.is_ascii_whitespace()) {
+                        return false;
+                    }
+                    let chunk = &raw[idx + 5..];
+                    let head = &chunk[..chunk.len().min(600)];
+                    !head.contains("(keepout")
+                        && head.contains("(net ")
+                        && !head.contains("(net 0)")
+                })
             })
             .unwrap_or(false)
     };
@@ -1377,7 +1438,8 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         .name("ecad-pcbjson-vcs-bg".into())
         .spawn(move || {
             let t_bg_json = Instant::now();
-            if let Some((raw, board)) = parsed_final {
+            let _ = final_cu_layers;
+        if let Some((raw, board)) = parsed_final {
                 let _ = super::pcb_json::decompile_pcb_to_pcb_json_with_board(&bg_target, &raw, &board, Some("fastroute"));
             } else {
                 let _ = super::pcb_json::decompile_pcb_to_pcb_json(&bg_target);
@@ -1401,6 +1463,8 @@ pub fn run_full_pcb_auto_pipeline_with_progress(
         board_height_mm: board_h,
         parts_count: parts_cnt,
         nets_count: nets_cnt,
+        copper_layers: final_cu_layers,
+        layer_warning,
         stages: vec![
             super::live_build_events::PipelineStageTiming { stage: 1, label: "Sync Schematic & Footprints".into(), duration_ms: sync_ms, detail: None },
             super::live_build_events::PipelineStageTiming { stage: 2, label: "Size Board Outline".into(), duration_ms: sizing_ms, detail: None },

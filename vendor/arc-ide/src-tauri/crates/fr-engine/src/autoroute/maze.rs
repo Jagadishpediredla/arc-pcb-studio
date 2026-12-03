@@ -244,11 +244,11 @@ impl<'a> MazeSearchEngine<'a> {
         // Early cutoff for hopeless searches: corridor searches fail fast to unconstrained fallback,
         // and dense-board ripup searches stay responsive instead of stalling 50+ s on one connection.
         let max_expansions = if self.ctrl.corridor_box.is_some() {
-            4_000
-        } else if self.ctrl.ripup_allowed {
-            10_000
-        } else {
             6_000
+        } else if self.ctrl.ripup_allowed {
+            22_000
+        } else {
+            12_000
         };
         let mut expansions = 0usize;
         while self.occupy_next_element() {

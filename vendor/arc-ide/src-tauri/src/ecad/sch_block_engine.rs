@@ -146,6 +146,7 @@ pub(super) fn build_block_with_fallback(
     let failure = match build_block_candidate(sch_path, sym_dir, spec, cross_block_nets, 0.0) {
         Err(error) if error.starts_with("No clear wire and label lane")
             || error.starts_with("Collinear overlapping wires detected inside block")
+            || error.starts_with("Passive bank needs more vertical routing space")
             || (cross_block_nets.is_some()
                 && error.starts_with("Block '")
                 && error.contains(" connects ")

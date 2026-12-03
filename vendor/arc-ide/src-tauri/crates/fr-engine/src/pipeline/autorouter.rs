@@ -468,9 +468,13 @@ impl BatchAutorouter {
                         // Java rips the whole net after every failure from the second one on; a
                         // connection that can never be routed then tears down its (possibly
                         // large) net every pass. fastroute rips it once.
-                        let rip_net = if self.enhancements { failure_count == 2 && !self.suppress_net_rip } else { failure_count >= 2 };
+                        let net_no_chk = board.item(current).net_number(i);
+                        let is_multi_pin_or_plane = board.connectable_item_count(net_no_chk) >= 5
+                            || board.rules.nets.get(net_no_chk).is_some_and(|n| n.contains_plane());
+                        let rip_net = !is_multi_pin_or_plane
+                            && if self.enhancements { failure_count == 2 && !self.suppress_net_rip } else { failure_count >= 2 };
                         if rip_net {
-                            let net_no = board.item(current).net_number(i);
+                            let net_no = net_no_chk;
                             let to_rip: Vec<ItemKey> = board
                                 .get_connectable_items(net_no)
                                 .into_iter()
@@ -882,9 +886,12 @@ impl BatchAutorouter {
         record_failure(board, current, pass_no, result);
         let failure_count = board.failure_log.get_failure_count(&board.basic, current);
         self.note_failure(board, current, failure_count, settings);
-        let rip_net = failure_count == 2 && !self.suppress_net_rip;
+        let net_no_chk = board.item(current).net_number(net_index as i32);
+        let is_multi_pin_or_plane = board.connectable_item_count(net_no_chk) >= 5
+            || board.rules.nets.get(net_no_chk).is_some_and(|n| n.contains_plane());
+        let rip_net = !is_multi_pin_or_plane && failure_count == 2 && !self.suppress_net_rip;
         if rip_net {
-            let net_no = board.item(current).net_number(net_index as i32);
+            let net_no = net_no_chk;
             let to_rip: Vec<ItemKey> = board
                 .get_connectable_items(net_no)
                 .into_iter()
@@ -1008,6 +1015,7 @@ impl BatchAutorouter {
         let mut fewest_incomplete = i32::MAX;
         let mut incomplete_history: Vec<i32> = Vec::new();
         let mut rollbacks = 0;
+        let mut handoff_ran = false;
         // fastroute: router.autorouter.min_passes keeps the stagnation rules quiet this long
         let min_passes = settings.autorouter.min_passes.unwrap_or(0);
         while continue_autorouting && !stop.is_stop_autorouter_requested() {
@@ -1118,10 +1126,12 @@ impl BatchAutorouter {
                 let prev_open = incomplete_history.len().checked_sub(2).map(|i| incomplete_history[i]).unwrap_or(after.incomplete_count);
                 let pass_secs = pass_start.elapsed().as_secs_f64();
                 let should_atomic_handoff = open_routable > 0
-                    && current_pass >= 2
-                    && (open_routable <= 16 || (current_pass >= 3 && open_routable <= 24) || (pass_secs >= 6.0 && (prev_open - after.incomplete_count) <= 2));
+                    && current_pass >= 3
+                    && (!handoff_ran || current_pass == 6)
+                    && (open_routable <= 20 || (pass_secs >= 5.0 && (prev_open - after.incomplete_count) <= 2));
                 let mut repair_closed = 0i32;
                 if should_atomic_handoff && !stop.is_stop_requested() {
+                    handoff_ran = true;
                     repair_closed = super::repair::run_localized_repair(board, settings, ctx);
                     if repair_closed > 0 {
                         after = stats.score(board, settings);

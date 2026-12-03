@@ -392,7 +392,17 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
         const activePointers = new Map<number, { x: number; y: number }>();
         let lastPointerPinch: { dist: number; midX: number; midY: number } | null = null;
 
+        const isInsideOverlay = (target: EventTarget | null) => {
+            if (!(target instanceof Element)) return false;
+            return Boolean(
+                target.closest('[data-canvas-wheel-ignore="true"], [data-workspace-bottom-dock="true"], [role="dialog"]')
+            );
+        };
+
         const onWheel = (e: WheelEvent) => {
+            if (isInsideOverlay(e.target)) {
+                return;
+            }
             e.preventDefault();
             if (isLockedRef.current) {
                 e.stopPropagation();
@@ -429,6 +439,7 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
 
         // Safari / WebKit native trackpad pinch GestureEvent support
         const onGestureStart = (e: Event) => {
+            if (isInsideOverlay(e.target)) return;
             e.preventDefault();
             if (isLockedRef.current) return;
             const ge = e as unknown as { scale?: number };
@@ -436,6 +447,7 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
         };
 
         const onGestureChange = (e: Event) => {
+            if (isInsideOverlay(e.target)) return;
             e.preventDefault();
             if (isLockedRef.current) return;
             const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();

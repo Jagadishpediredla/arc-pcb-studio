@@ -1382,6 +1382,127 @@ fn apply_fine_pitch_power_dsn_patch(dsn_raw: &str, board: &PcbBoard) -> String {
     final_dsn
 }
 
+
+fn promote_gnd_internal_plane_layer(dsn_raw: &str, board: &PcbBoard) -> String {
+    let cu_count = board
+        .layers
+        .iter()
+        .filter(|l| l.canonical_name.ends_with(".Cu"))
+        .count();
+    if cu_count < 4 {
+        return dsn_raw.to_string();
+    }
+    // Preserve signal routing on In1.Cu if an existing board already has tracks routed there.
+    if board.segments.iter().any(|s| s.layer == "In1.Cu") {
+        return dsn_raw.to_string();
+    }
+    let quote = detect_dsn_string_quote(dsn_raw);
+    let Some(struct_pos) = find_form_outside_strings(dsn_raw, "(structure", quote, false) else {
+        return dsn_raw.to_string();
+    };
+    let Some(struct_end) = find_matching_close_paren(dsn_raw, struct_pos) else {
+        return dsn_raw.to_string();
+    };
+    let struct_sec = &dsn_raw[struct_pos..struct_end];
+    if struct_sec.contains("(type power)") || struct_sec.contains("(plane ") {
+        return dsn_raw.to_string();
+    }
+
+    // Count pads per net so we only bind a real primary ground net (>= 4 pads) to In1.Cu.
+    let mut net_pads: HashMap<u32, usize> = HashMap::new();
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            if pad.net_id > 0 {
+                *net_pads.entry(pad.net_id).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut best_gnd: Option<(u8, usize, String)> = None;
+    for (nid, &cnt) in &net_pads {
+        if cnt < 4 {
+            continue;
+        }
+        let Some(net) = board.nets.get(nid) else { continue };
+        let canon = net.name.trim().trim_start_matches('/').to_ascii_uppercase();
+        let prio = match canon.as_str() {
+            "GND" => 3,
+            "DGND" | "AGND" | "PGND" => 2,
+            "VSS" => 1,
+            _ => 0,
+        };
+        if prio == 0 {
+            continue;
+        }
+        if best_gnd.as_ref().map_or(true, |&(bp, bc, _)| (prio, cnt) > (bp, bc)) {
+            best_gnd = Some((prio, cnt, net.name.trim().to_string()));
+        }
+    }
+    let Some((_, _, gnd_board_name)) = best_gnd else {
+        return dsn_raw.to_string();
+    };
+
+    // Match the exact net atom as exported in (network (net ...)) so fr-dsn matches identically.
+    let mut gnd_dsn_tok = if gnd_board_name.chars().any(|c| c.is_ascii_whitespace() || matches!(c, '/' | '+' | '-' | '(' | ')')) {
+        format!(r#""{}""#, gnd_board_name.replace('"', r#"\""#))
+    } else {
+        gnd_board_name.clone()
+    };
+    if let Some(net_sec_pos) = find_form_outside_strings(dsn_raw, "(network", quote, false) {
+        if let Some(net_sec_end) = find_matching_close_paren(dsn_raw, net_sec_pos) {
+            let net_sec = &dsn_raw[net_sec_pos..net_sec_end];
+            let target_canon = gnd_board_name.trim_start_matches('/').to_ascii_uppercase();
+            let mut cursor = 0usize;
+            while let Some(rel) = net_sec[cursor..].find("(net ") {
+                let p = cursor + rel + 5;
+                let rest = net_sec[p..].trim_start();
+                let tok = if let Some(after_q) = rest.strip_prefix('"') {
+                    after_q.find('"').map(|e| format!(r#""{}""#, &after_q[..e]))
+                } else {
+                    let e = rest.find(|c: char| c.is_ascii_whitespace() || c == '(' || c == ')').unwrap_or(rest.len());
+                    (e > 0).then(|| rest[..e].to_string())
+                };
+                if let Some(t) = tok {
+                    let unq = t.trim_matches('"').trim_start_matches('/').to_ascii_uppercase();
+                    if unq == target_canon {
+                        gnd_dsn_tok = t;
+                        break;
+                    }
+                }
+                cursor = p;
+            }
+        }
+    }
+
+    let layer_needle = if struct_sec.contains("(layer In1.Cu") {
+        "(layer In1.Cu"
+    } else if struct_sec.contains(r#"(layer "In1.Cu""#) {
+        r#"(layer "In1.Cu""#
+    } else {
+        return dsn_raw.to_string();
+    };
+    let Some(l_rel) = struct_sec.find(layer_needle) else {
+        return dsn_raw.to_string();
+    };
+    let l_abs = struct_pos + l_rel;
+    let Some(l_end) = find_matching_close_paren(dsn_raw, l_abs) else {
+        return dsn_raw.to_string();
+    };
+    let l_block = &dsn_raw[l_abs..l_end];
+    if !l_block.contains("(type signal)") {
+        return dsn_raw.to_string();
+    }
+    let replaced_layer = l_block.replacen(
+        "(type signal)",
+        &format!("(type power)\n      (use_net {})", gnd_dsn_tok),
+        1,
+    );
+    let mut out = String::with_capacity(dsn_raw.len() + 64);
+    out.push_str(&dsn_raw[..l_abs]);
+    out.push_str(&replaced_layer);
+    out.push_str(&dsn_raw[l_end..]);
+    out
+}
+
 pub fn preprocess_specctra_dsn(
     dsn_raw: &str,
     board: &PcbBoard,
@@ -1396,6 +1517,7 @@ pub fn preprocess_specctra_dsn(
         dsn_raw.to_string()
     };
     out = apply_fine_pitch_power_dsn_patch(&out, board);
+    out = promote_gnd_internal_plane_layer(&out, board);
 
     let mut include_set: HashSet<String> = HashSet::new();
     for s in &opts.route_nets {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { InlineTooltip } from '../Common/InlineTooltip';
 import type {
+    PcbCopperLayersMode,
     PcbPlacementDensityMode,
     PcbPlacementSideMode,
 } from '../../stores/ecad/ecadTypes';
@@ -8,8 +9,10 @@ import type {
 export interface Pcb3dPlacementModeControlProps {
     sideMode: PcbPlacementSideMode;
     densityMode: PcbPlacementDensityMode;
+    copperLayersMode?: PcbCopperLayersMode;
     onChangeSideMode: (mode: PcbPlacementSideMode) => void;
     onChangeDensityMode: (mode: PcbPlacementDensityMode) => void;
+    onChangeCopperLayersMode?: (mode: PcbCopperLayersMode) => void;
     onApplyArrange: () => void;
     disabled?: boolean;
     hasMultiSelection?: boolean;
@@ -36,11 +39,23 @@ const DENSITY_OPTIONS: ReadonlyArray<{
     { id: 'relaxed', label: 'Relaxed' },
 ];
 
+const COPPER_LAYER_OPTIONS: ReadonlyArray<{
+    id: PcbCopperLayersMode;
+    label: string;
+}> = [
+    { id: '2', label: '2L' },
+    { id: '4', label: '4L' },
+    { id: '6', label: '6L' },
+    { id: 'auto', label: 'Auto' },
+];
+
 export const Pcb3dPlacementModeControl: React.FC<Pcb3dPlacementModeControlProps> = ({
     sideMode,
     densityMode,
+    copperLayersMode = '2',
     onChangeSideMode,
     onChangeDensityMode,
+    onChangeCopperLayersMode,
     onApplyArrange,
     disabled = false,
     hasMultiSelection = false,
@@ -72,6 +87,7 @@ export const Pcb3dPlacementModeControl: React.FC<Pcb3dPlacementModeControlProps>
 
     const sideShort = SIDE_OPTIONS.find((opt) => opt.id === sideMode)?.shortLabel ?? 'Top';
     const densityLabel = DENSITY_OPTIONS.find((opt) => opt.id === densityMode)?.label ?? 'Balanced';
+    const layerShort = COPPER_LAYER_OPTIONS.find((opt) => opt.id === copperLayersMode)?.label ?? '2L';
 
     const handleApply = () => {
         if (disabled) return;
@@ -101,7 +117,7 @@ export const Pcb3dPlacementModeControl: React.FC<Pcb3dPlacementModeControlProps>
                         tune
                     </span>
                     <span>
-                        {sideShort} · {densityLabel}
+                        {layerShort} · {sideShort} · {densityLabel}
                     </span>
                     <span
                         className={`material-symbols-outlined text-[13px] text-[#94A3B8] transition-transform ${
@@ -149,6 +165,33 @@ export const Pcb3dPlacementModeControl: React.FC<Pcb3dPlacementModeControlProps>
                             })}
                         </div>
                     </div>
+
+                    {onChangeCopperLayersMode && (
+                        <div className="flex flex-col gap-1.5">
+                            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#94A3B8]">
+                                Copper Layers
+                            </span>
+                            <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#0F131A] p-1">
+                                {COPPER_LAYER_OPTIONS.map((opt) => {
+                                    const active = copperLayersMode === opt.id;
+                                    return (
+                                        <button
+                                            key={opt.id}
+                                            type="button"
+                                            onClick={() => onChangeCopperLayersMode(opt.id)}
+                                            className={`h-7 px-1.5 rounded-md border-0 flex items-center justify-center text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                                                active
+                                                    ? 'bg-[#2563EB] text-white'
+                                                    : 'bg-transparent hover:bg-[#222834] text-[#CBD5E1] hover:text-white'
+                                            }`}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
 
                     <div className="flex flex-col gap-1.5">
                         <span className="text-[10px] uppercase tracking-wider font-semibold text-[#94A3B8]">

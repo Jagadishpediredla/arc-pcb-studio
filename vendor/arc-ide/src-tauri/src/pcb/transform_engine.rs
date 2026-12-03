@@ -754,7 +754,7 @@ pub fn apply_atomic_footprint_transforms_to_pcb_text(
     // 7. Immediately prune ONLY the moved component's old dangling traces/vias at its previous
     // pad positions (and any foreign copper collided by the new pose) so zero ghost wires are
     // ever left behind at the old location while keeping all unrelated components' traces intact.
-    if !moved_records.is_empty() && !keep_attached_vias && !updated_refs.is_empty() {
+    if !moved_records.is_empty() && !updated_refs.is_empty() {
         if let (Ok(before_ast), Ok(mut after_ast)) = (parse_sexpr(raw_pcb), parse_sexpr(&out)) {
             if let (Ok(before_board), Ok(after_board)) =
                 (PcbBoard::from_ast(&before_ast), PcbBoard::from_ast(&after_ast))

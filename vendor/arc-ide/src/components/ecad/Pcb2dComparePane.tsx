@@ -5,151 +5,85 @@ import {
     ResolvedPcbComponentBox,
     drawHighlightedComponentGeometry,
 } from './pcb2dHighlightRenderer';
-import { InlineTooltip } from '../Common/InlineTooltip';
+import {
+    classifyWheelInput,
+    computeWheelZoomFactor,
+    createWheelClassifierState,
+} from './useCanvasViewport';
+import {
+    CompareViewport,
+    drawSlicedOrFullAsset,
+    getCompareLayerRole,
+    screenToBoard,
+} from './pcb2dCompareCanvas';
 
-export interface CompareViewport {
-    cx: number;
-    cy: number;
-    scale: number;
-    initialized: boolean;
-}
-
-export function getCompareLayerRole(name: string): string {
-    if (name === 'F.Cu') return 'Top Copper';
-    if (name === 'B.Cu') return 'Bottom Copper';
-    if (/^In\d+\.Cu$/i.test(name)) return name.replace(/\.Cu$/i, '').toUpperCase();
-    if (name === 'F.SilkS' || name === 'F.Silkscreen') return 'Top Silk';
-    if (name === 'B.SilkS' || name === 'B.Silkscreen') return 'Bot Silk';
-    if (name === 'F.Mask') return 'Top Mask';
-    if (name === 'B.Mask') return 'Bot Mask';
-    if (name === 'F.Paste') return 'Top Paste';
-    if (name === 'B.Paste') return 'Bot Paste';
-    if (name === 'Edge.Cuts') return 'Outline';
-    if (name.includes('CrtYd') || name.includes('Courtyard')) return 'Courtyard';
-    if (name.includes('Fab')) return 'Fab';
-    return 'Layer';
-}
-
-function screenToBoard(
-    sx: number,
-    sy: number,
-    cw: number,
-    ch: number,
-    vp: CompareViewport,
-    flipped: boolean,
-    rotationDeg: number
-): { x: number; y: number } {
-    let dx = (sx - cw * 0.5) / Math.max(vp.scale, 1e-6);
-    let dy = (sy - ch * 0.5) / Math.max(vp.scale, 1e-6);
-    if (rotationDeg !== 0) {
-        const rad = (-rotationDeg * Math.PI) / 180;
-        const c = Math.cos(rad);
-        const s = Math.sin(rad);
-        const rx = dx * c - dy * s;
-        const ry = dx * s + dy * c;
-        dx = rx;
-        dy = ry;
-    }
-    if (flipped) dx = -dx;
-    return { x: vp.cx + dx, y: vp.cy + dy };
-}
-
-function boardToScreen(
-    bx: number,
-    by: number,
-    cw: number,
-    ch: number,
-    vp: CompareViewport,
-    flipped: boolean,
-    rotationDeg: number
-): { x: number; y: number } {
-    let dx = bx - vp.cx;
-    let dy = by - vp.cy;
-    if (flipped) dx = -dx;
-    if (rotationDeg !== 0) {
-        const rad = (rotationDeg * Math.PI) / 180;
-        const c = Math.cos(rad);
-        const s = Math.sin(rad);
-        const rx = dx * c - dy * s;
-        const ry = dx * s + dy * c;
-        dx = rx;
-        dy = ry;
-    }
-    return {
-        x: cw * 0.5 + dx * vp.scale,
-        y: ch * 0.5 + dy * vp.scale,
-    };
-}
+export { getCompareLayerRole };
+export type { CompareViewport };
 
 export interface ComparePaneProps {
-    paneId: 'left' | 'right';
     label: string;
     layer: Stack3DLayerEntry | null;
     outlineLayer: Stack3DLayerEntry | null;
-    showOutline: boolean;
     layers: Stack3DLayerEntry[];
     viewBox: SvgViewBox | null;
     flipped: boolean;
     rotationDeg: number;
     selectedComp: ResolvedPcbComponentBox | null;
-    viewportRef: React.MutableRefObject<CompareViewport>;
-    crosshairBoardRef: React.MutableRefObject<{ x: number; y: number; source: 'left' | 'right' } | null>;
-    drawToken: number;
     onSelectLayer: (name: string) => void;
-    onOpenSolo?: (name: string) => void;
-    onPanZoomChange: (paneId: 'left' | 'right') => void;
-    onFitAll: () => void;
-    onCrosshairMove: (pt: { x: number; y: number; source: 'left' | 'right' } | null) => void;
 }
 
 export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
-    paneId,
     label,
     layer,
     outlineLayer,
-    showOutline,
     layers,
     viewBox,
     flipped,
     rotationDeg,
     selectedComp,
-    viewportRef,
-    crosshairBoardRef,
-    drawToken,
     onSelectLayer,
-    onOpenSolo,
-    onPanZoomChange,
-    onFitAll,
-    onCrosshairMove,
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const rootRef = useRef<HTMLDivElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
-    const [dragging, setDragging] = useState(false);
+
+    const vpRef = useRef<CompareViewport>({
+        cx: 0,
+        cy: 0,
+        scale: 1,
+        fittedScale: 1,
+        initialized: false,
+    });
     const dragRef = useRef<{ startX: number; startY: number; startCx: number; startCy: number } | null>(null);
+    const rafRef = useRef<number>(0);
+    const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isMovingRef = useRef<boolean>(false);
 
-    const ensureFitted = useCallback(
-        (cw: number, ch: number) => {
-            if (!viewBox || cw <= 0 || ch <= 0) return;
-            const vp = viewportRef.current;
-            if (!vp.initialized) {
-                const pad = 28;
-                const availW = Math.max(40, cw - pad * 2);
-                const availH = Math.max(40, ch - pad * 2);
-                const rotated = rotationDeg === 90 || rotationDeg === 270;
-                const bw = rotated ? viewBox.height : viewBox.width;
-                const bh = rotated ? viewBox.width : viewBox.height;
-                vp.cx = viewBox.minX + viewBox.width * 0.5;
-                vp.cy = viewBox.minY + viewBox.height * 0.5;
-                vp.scale = Math.min(availW / Math.max(bw, 1e-4), availH / Math.max(bh, 1e-4));
-                vp.initialized = true;
+    const latestRef = useRef({ layer, outlineLayer, viewBox, flipped, rotationDeg, selectedComp });
+    latestRef.current = { layer, outlineLayer, viewBox, flipped, rotationDeg, selectedComp };
+
+    useEffect(() => {
+        if (!menuOpen) return;
+        const onDocDown = (e: MouseEvent) => {
+            if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+                setMenuOpen(false);
             }
-        },
-        [viewBox, rotationDeg, viewportRef]
-    );
+        };
+        window.addEventListener('mousedown', onDocDown);
+        return () => window.removeEventListener('mousedown', onDocDown);
+    }, [menuOpen]);
 
-    const paint = useCallback(() => {
+    const paintNow = useCallback(() => {
         const canvas = canvasRef.current;
-        if (!canvas || !viewBox) return;
+        const {
+            layer: curLayer,
+            outlineLayer: curOutline,
+            viewBox: curVb,
+            flipped: curFlipped,
+            rotationDeg: curRot,
+            selectedComp: curSel,
+        } = latestRef.current;
+        if (!canvas || !curVb) return;
         const ctx = canvas.getContext('2d', { alpha: false });
         if (!ctx) return;
 
@@ -158,208 +92,235 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
         const ch = canvas.clientHeight;
         if (cw <= 0 || ch <= 0) return;
 
-        if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-            canvas.width = Math.round(cw * dpr);
-            canvas.height = Math.round(ch * dpr);
+        const targetW = Math.round(cw * dpr);
+        const targetH = Math.round(ch * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
         }
 
-        ensureFitted(cw, ch);
-        const vp = viewportRef.current;
+        const vp = vpRef.current;
+        if (!vp.initialized) {
+            const pad = 28;
+            const availW = Math.max(40, cw - pad * 2);
+            const availH = Math.max(40, ch - pad * 2);
+            const rotated = curRot === 90 || curRot === 270;
+            const bw = rotated ? curVb.height : curVb.width;
+            const bh = rotated ? curVb.width : curVb.height;
+            const fitted = Math.min(availW / Math.max(bw, 1e-4), availH / Math.max(bh, 1e-4));
+            vp.cx = curVb.minX + curVb.width * 0.5;
+            vp.cy = curVb.minY + curVb.height * 0.5;
+            vp.fittedScale = fitted;
+            vp.scale = fitted;
+            vp.initialized = true;
+        }
 
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.fillStyle = '#090B0E';
         ctx.fillRect(0, 0, cw, ch);
 
-        const drawWorld = (fn: () => void) => {
+        const moving = isMovingRef.current;
+
+        if (curOutline && curLayer && curOutline.name !== curLayer.name) {
+            ctx.save();
+            ctx.globalAlpha = 0.24;
+            drawSlicedOrFullAsset(ctx, curOutline.asset, curVb, vp, cw, ch, dpr, curFlipped, curRot, moving);
+            ctx.restore();
+        }
+
+        if (curLayer) {
+            drawSlicedOrFullAsset(ctx, curLayer.asset, curVb, vp, cw, ch, dpr, curFlipped, curRot, moving);
+        }
+
+        if (curSel) {
             ctx.save();
             ctx.translate(cw * 0.5, ch * 0.5);
-            if (rotationDeg !== 0) ctx.rotate((rotationDeg * Math.PI) / 180);
-            if (flipped) ctx.scale(-1, 1);
+            if (curRot !== 0) ctx.rotate((curRot * Math.PI) / 180);
+            if (curFlipped) ctx.scale(-1, 1);
             ctx.scale(vp.scale, vp.scale);
             ctx.translate(-vp.cx, -vp.cy);
-            fn();
+            drawHighlightedComponentGeometry(ctx, curSel, vp.scale, {
+                mainColor: curSel.side === 'bottom' ? '#FBBF24' : '#22D3EE',
+                padFill:
+                    curSel.side === 'bottom'
+                        ? 'rgba(251, 191, 36, 0.18)'
+                        : 'rgba(34, 211, 238, 0.18)',
+                glowColor:
+                    curSel.side === 'bottom'
+                        ? 'rgba(251, 191, 36, 0.72)'
+                        : 'rgba(34, 211, 238, 0.72)',
+            });
             ctx.restore();
-        };
-
-        if (
-            showOutline &&
-            outlineLayer &&
-            layer &&
-            outlineLayer.name !== layer.name &&
-            outlineLayer.asset.baseCanvas.width > 0
-        ) {
-            drawWorld(() => {
-                ctx.globalAlpha = 0.28;
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(
-                    outlineLayer.asset.baseCanvas,
-                    viewBox.minX,
-                    viewBox.minY,
-                    viewBox.width,
-                    viewBox.height
-                );
-                ctx.globalAlpha = 1;
-            });
-        }
-
-        if (layer && layer.asset.baseCanvas.width > 0 && layer.asset.baseCanvas.height > 0) {
-            drawWorld(() => {
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(
-                    layer.asset.baseCanvas,
-                    viewBox.minX,
-                    viewBox.minY,
-                    viewBox.width,
-                    viewBox.height
-                );
-                if (selectedComp) {
-                    drawHighlightedComponentGeometry(ctx, selectedComp, vp.scale, {
-                        mainColor: selectedComp.side === 'bottom' ? '#FBBF24' : '#22D3EE',
-                        padFill:
-                            selectedComp.side === 'bottom'
-                                ? 'rgba(251, 191, 36, 0.18)'
-                                : 'rgba(34, 211, 238, 0.18)',
-                        glowColor:
-                            selectedComp.side === 'bottom'
-                                ? 'rgba(251, 191, 36, 0.72)'
-                                : 'rgba(34, 211, 238, 0.72)',
-                    });
-                }
-            });
-        }
-
-        const chPt = crosshairBoardRef.current;
-        if (chPt) {
-            const sp = boardToScreen(chPt.x, chPt.y, cw, ch, vp, flipped, rotationDeg);
-            if (sp.x >= -20 && sp.x <= cw + 20 && sp.y >= -20 && sp.y <= ch + 20) {
-                const isMirrored = chPt.source !== paneId;
-                ctx.save();
-                ctx.strokeStyle = isMirrored ? 'rgba(56, 189, 248, 0.55)' : 'rgba(148, 163, 184, 0.30)';
-                ctx.lineWidth = 1;
-                ctx.setLineDash(isMirrored ? [4, 4] : []);
-                ctx.beginPath();
-                ctx.moveTo(sp.x, 0);
-                ctx.lineTo(sp.x, ch);
-                ctx.moveTo(0, sp.y);
-                ctx.lineTo(cw, sp.y);
-                ctx.stroke();
-                if (isMirrored) {
-                    ctx.setLineDash([]);
-                    ctx.beginPath();
-                    ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
-                    ctx.strokeStyle = '#38BDF8';
-                    ctx.lineWidth = 1.4;
-                    ctx.stroke();
-                }
-                ctx.restore();
-            }
         }
 
         ctx.restore();
-    }, [
-        viewBox,
-        ensureFitted,
-        viewportRef,
-        rotationDeg,
-        flipped,
-        showOutline,
-        outlineLayer,
-        layer,
-        selectedComp,
-        crosshairBoardRef,
-        paneId,
-    ]);
+    }, []);
+
+    const schedulePaint = useCallback(
+        (moving: boolean) => {
+            if (moving) {
+                isMovingRef.current = true;
+                if (settleTimerRef.current) {
+                    clearTimeout(settleTimerRef.current);
+                    settleTimerRef.current = null;
+                }
+                settleTimerRef.current = setTimeout(() => {
+                    settleTimerRef.current = null;
+                    isMovingRef.current = false;
+                    if (!rafRef.current) {
+                        rafRef.current = requestAnimationFrame(() => {
+                            rafRef.current = 0;
+                            paintNow();
+                        });
+                    }
+                }, 90);
+            } else {
+                isMovingRef.current = false;
+            }
+
+            if (rafRef.current) return;
+            rafRef.current = requestAnimationFrame(() => {
+                rafRef.current = 0;
+                paintNow();
+            });
+        },
+        [paintNow]
+    );
 
     useEffect(() => {
-        paint();
-    }, [paint, drawToken]);
+        vpRef.current.initialized = false;
+        schedulePaint(false);
+    }, [viewBox, rotationDeg, schedulePaint]);
+
+    useEffect(() => {
+        schedulePaint(false);
+    }, [layer, outlineLayer, flipped, selectedComp, schedulePaint]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => paint()) : null;
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => schedulePaint(false)) : null;
         ro?.observe(canvas);
-        return () => ro?.disconnect();
-    }, [paint]);
+        return () => {
+            ro?.disconnect();
+            if (rafRef.current) {
+                cancelAnimationFrame(rafRef.current);
+                rafRef.current = 0;
+            }
+            if (settleTimerRef.current) {
+                clearTimeout(settleTimerRef.current);
+                settleTimerRef.current = null;
+            }
+        };
+    }, [schedulePaint]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) return;
+        const classifierState = createWheelClassifierState();
+
         const handleWheel = (e: WheelEvent) => {
             e.preventDefault();
+            e.stopPropagation();
+            const vp = vpRef.current;
+            if (!vp.initialized) return;
+
             const rect = canvas.getBoundingClientRect();
             const sx = e.clientX - rect.left;
             const sy = e.clientY - rect.top;
-            const vp = viewportRef.current;
-            if (!vp.initialized) return;
+            const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const mode = classifyWheelInput(e, classifierState, nowMs);
+            const { flipped: curFlipped, rotationDeg: curRot } = latestRef.current;
 
-            const before = screenToBoard(sx, sy, rect.width, rect.height, vp, flipped, rotationDeg);
-            const zoomFactor = Math.exp(-e.deltaY * 0.0018);
-            vp.scale = Math.max(0.35, Math.min(180, vp.scale * zoomFactor));
-            const after = screenToBoard(sx, sy, rect.width, rect.height, vp, flipped, rotationDeg);
+            const absX = Math.abs(e.deltaX);
+            const absY = Math.abs(e.deltaY);
+            const isHorizontalSwipe = !e.ctrlKey && !e.metaKey && absX > absY * 2.2 && absX > 2;
+
+            const isPureHorizontal = Math.abs(e.deltaY) < 0.01 && absX > 0.5 && !e.ctrlKey && !e.metaKey;
+            if (!e.ctrlKey && !e.metaKey && (e.shiftKey || isHorizontalSwipe || isPureHorizontal)) {
+                const rawDx = isPureHorizontal
+                    ? -e.deltaX
+                    : e.shiftKey && e.deltaX === 0
+                      ? -e.deltaY
+                      : -e.deltaX;
+                const rawDy = isPureHorizontal || (e.shiftKey && e.deltaX === 0) ? 0 : -e.deltaY;
+                let dx = rawDx / Math.max(vp.scale, 1e-6);
+                let dy = rawDy / Math.max(vp.scale, 1e-6);
+                if (curRot !== 0) {
+                    const rad = (-curRot * Math.PI) / 180;
+                    const c = Math.cos(rad), sn = Math.sin(rad);
+                    const rx = dx * c - dy * sn;
+                    dy = dx * sn + dy * c;
+                    dx = rx;
+                }
+                if (curFlipped) dx = -dx;
+                vp.cx -= dx;
+                vp.cy -= dy;
+                schedulePaint(true);
+                return;
+            }
+
+            const before = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
+            const factor = computeWheelZoomFactor(e, mode);
+            const minScale = Math.max(1e-4, vp.fittedScale * 0.25);
+            const maxScale = Math.max(minScale * 4, vp.fittedScale * 36);
+            vp.scale = Math.max(minScale, Math.min(maxScale, vp.scale * factor));
+            const after = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
             vp.cx += before.x - after.x;
             vp.cy += before.y - after.y;
-            onPanZoomChange(paneId);
+            schedulePaint(true);
         };
+
         canvas.addEventListener('wheel', handleWheel, { passive: false });
         return () => canvas.removeEventListener('wheel', handleWheel);
-    }, [viewportRef, flipped, rotationDeg, onPanZoomChange, paneId]);
+    }, [schedulePaint]);
 
     const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
         if (e.button !== 0 && e.button !== 1) return;
         setMenuOpen(false);
-        setDragging(true);
         dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
-            startCx: viewportRef.current.cx,
-            startCy: viewportRef.current.cy,
+            startCx: vpRef.current.cx,
+            startCy: vpRef.current.cy,
         };
+        if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
     };
 
     const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const rect = canvas.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
-        const vp = viewportRef.current;
+        const drag = dragRef.current;
+        const vp = vpRef.current;
+        if (!drag || !vp.initialized) return;
 
-        if (dragRef.current && vp.initialized) {
-            let dx = (e.clientX - dragRef.current.startX) / Math.max(vp.scale, 1e-6);
-            let dy = (e.clientY - dragRef.current.startY) / Math.max(vp.scale, 1e-6);
-            if (rotationDeg !== 0) {
-                const rad = (-rotationDeg * Math.PI) / 180;
-                const c = Math.cos(rad);
-                const s = Math.sin(rad);
-                const rx = dx * c - dy * s;
-                const ry = dx * s + dy * c;
-                dx = rx;
-                dy = ry;
-            }
-            if (flipped) dx = -dx;
-            vp.cx = dragRef.current.startCx - dx;
-            vp.cy = dragRef.current.startCy - dy;
-            onPanZoomChange(paneId);
-            return;
+        let dx = (e.clientX - drag.startX) / Math.max(vp.scale, 1e-6);
+        let dy = (e.clientY - drag.startY) / Math.max(vp.scale, 1e-6);
+        if (rotationDeg !== 0) {
+            const rad = (-rotationDeg * Math.PI) / 180;
+            const c = Math.cos(rad);
+            const s = Math.sin(rad);
+            const rx = dx * c - dy * s;
+            const ry = dx * s + dy * c;
+            dx = rx;
+            dy = ry;
         }
-
-        if (vp.initialized) {
-            const pt = screenToBoard(sx, sy, rect.width, rect.height, vp, flipped, rotationDeg);
-            onCrosshairMove({ x: pt.x, y: pt.y, source: paneId });
-        }
+        if (flipped) dx = -dx;
+        vp.cx = drag.startCx - dx;
+        vp.cy = drag.startCy - dy;
+        schedulePaint(true);
     };
 
-    const handleMouseUp = () => {
-        dragRef.current = null;
-        setDragging(false);
+    const stopDragging = () => {
+        if (dragRef.current) {
+            dragRef.current = null;
+            if (canvasRef.current) canvasRef.current.style.cursor = 'grab';
+            schedulePaint(false);
+        }
     };
 
     return (
         <div
+            ref={rootRef}
             className="relative flex-1 min-w-0 h-full rounded-xl bg-[#161B24] flex flex-col overflow-hidden"
             style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)' }}
         >
@@ -388,7 +349,8 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
 
                     {menuOpen && (
                         <div
-                            className="absolute left-0 top-9 w-52 max-h-72 overflow-y-auto rounded-xl bg-[#12161F] p-1.5 flex flex-col gap-0.5 z-40"
+                            data-canvas-wheel-ignore="true"
+                            className="absolute left-0 top-9 w-56 max-h-72 overflow-y-auto custom-scrollbar rounded-xl bg-[#12161F] p-1.5 flex flex-col gap-0.5 z-40"
                             style={{ boxShadow: '0 14px 36px rgba(0, 0, 0, 0.72)' }}
                         >
                             {layers.map((entry) => {
@@ -427,20 +389,6 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
                         </div>
                     )}
                 </div>
-
-                {layer && onOpenSolo && (
-                    <InlineTooltip label="Solo Layer" side="bottom">
-                        <button
-                            type="button"
-                            onClick={() => onOpenSolo(layer.name)}
-                            className="w-7 h-7 rounded-lg bg-[#222834] hover:bg-[#2563EB] text-[#CBD5E1] hover:text-white flex items-center justify-center cursor-pointer border-0 transition-colors shrink-0"
-                        >
-                            <span className="material-symbols-outlined text-[15px]">
-                                open_in_full
-                            </span>
-                        </button>
-                    </InlineTooltip>
-                )}
             </div>
 
             <div className="relative flex-1 min-h-0 bg-[#090B0E]">
@@ -448,13 +396,13 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
                     ref={canvasRef}
                     onMouseDown={handleMouseDown}
                     onMouseMove={handleMouseMove}
-                    onMouseUp={handleMouseUp}
-                    onMouseLeave={() => {
-                        handleMouseUp();
-                        onCrosshairMove(null);
+                    onMouseUp={stopDragging}
+                    onMouseLeave={stopDragging}
+                    onDoubleClick={() => {
+                        vpRef.current.initialized = false;
+                        schedulePaint(false);
                     }}
-                    onDoubleClick={onFitAll}
-                    className={`block w-full h-full ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                    className="block w-full h-full cursor-grab"
                 />
             </div>
         </div>

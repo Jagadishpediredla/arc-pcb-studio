@@ -229,19 +229,21 @@ fn compile_single_sheet_plan(
         fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     }
 
+    let total_parts: usize = blocks.iter().map(|b| b.components.len()).sum();
+    let max_block_parts: usize = blocks.iter().map(|b| b.components.len()).max().unwrap_or(0);
     let chosen_paper = paper
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(if blocks.len() <= 2 {
-            "A4"
-        } else if blocks.len() <= 9 {
-            "A3"
-        } else if blocks.len() <= 16 {
-            "A2"
-        } else if blocks.len() <= 25 {
-            "A1"
-        } else {
+        .unwrap_or(if blocks.len() > 25 || total_parts > 220 {
             "A0"
+        } else if blocks.len() > 16 || total_parts > 140 || max_block_parts >= 42 {
+            "A1"
+        } else if blocks.len() > 9 || total_parts > 75 || max_block_parts >= 22 {
+            "A2"
+        } else if blocks.len() > 2 || total_parts > 28 {
+            "A3"
+        } else {
+            "A4"
         });
     let effective_title = title
         .map(str::trim)
@@ -301,22 +303,29 @@ fn compile_single_sheet_plan(
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("blk_{}", idx + 1));
+                let n_parts = b.components.len();
+                let total_pins: usize = b.components.iter().map(|p| p.pins.len()).sum();
                 let est_weight = b
                     .weight
-                    .unwrap_or_else(|| (b.components.len().max(2) as f64).sqrt());
+                    .unwrap_or_else(|| ((n_parts.max(2) as f64) * (1.0 + total_pins as f64 * 0.018)).sqrt());
                 let tallest_symbol = b.components.iter().filter_map(|part| {
                     let detail = super::sym_lib::get_symbol_detail(symbols, &part.lib_id).ok()?;
                     Some(super::sch_block_grid::symbol_extents_at_angle(
                         &detail, part.angle.unwrap_or(0.0)
                     ).height())
                 }).fold(0.0, f64::max);
-                let passive_headroom = if b.components.len() >= 6 { 15.24 } else { 0.0 };
+                let passive_headroom = if n_parts >= 6 {
+                    15.24 + ((n_parts - 6) as f64 / 8.0).floor().clamp(0.0, 8.0) * 10.16
+                } else {
+                    0.0
+                };
+                let pin_headroom = ((total_pins.saturating_sub(24) as f64) / 18.0).floor().clamp(0.0, 6.0) * 5.08;
                 super::sch_sheet_planner::SheetBlockRequest {
                     id: id_str,
                     title: title_str,
                     row: b.row,
                     weight: Some(est_weight),
-                    min_height_mm: Some(tallest_symbol + 45.72 + passive_headroom),
+                    min_height_mm: Some(tallest_symbol + 45.72 + passive_headroom + pin_headroom),
                 }
             })
             .collect();
@@ -366,7 +375,9 @@ fn compile_single_sheet_plan(
                 && original_source.is_none()
                 && !path.exists()
                 && block.row.is_some()
-                && error.starts_with("No clear wire and label lane")
+                && (error.starts_with("No clear wire and label lane")
+                    || error.starts_with("Passive bank needs more vertical routing space")
+                    || error.starts_with("Block '") && error.contains("too little space"))
                 && blocks.iter().all(|block| {
                     block.bounds.is_none()
                         && !block.preserve_layout

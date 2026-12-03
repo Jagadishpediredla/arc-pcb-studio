@@ -1133,11 +1133,12 @@ pub async fn ecad_create_pcb_from_schematic(
     sync_only: Option<bool>,
     side_mode: Option<String>,
     density_mode: Option<String>,
+    copper_layers_mode: Option<String>,
 ) -> Result<String, String> {
     let inc = incremental.unwrap_or(false);
     let sync_only_flag = sync_only.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
-        super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_progress(
+        super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_options(
             Path::new(&project_root),
             Path::new(&root_sch_path),
             pcb_path,
@@ -1146,6 +1147,7 @@ pub async fn ecad_create_pcb_from_schematic(
             sync_only_flag,
             side_mode.as_deref(),
             density_mode.as_deref(),
+            copper_layers_mode.as_deref(),
             Some(&app),
         )
     })
@@ -1163,11 +1165,12 @@ pub async fn ecad_auto_layout_and_route(
     incremental: Option<bool>,
     side_mode: Option<String>,
     density_mode: Option<String>,
+    copper_layers_mode: Option<String>,
 ) -> Result<String, String> {
     let resync = resync_schematic.unwrap_or(false);
     let inc = incremental.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
-        super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_progress(
+        super::pcb_auto_pipeline::run_full_pcb_auto_pipeline_with_options(
             Path::new(&project_root),
             Path::new(&root_sch_path),
             pcb_path,
@@ -1176,6 +1179,7 @@ pub async fn ecad_auto_layout_and_route(
             false,
             side_mode.as_deref(),
             density_mode.as_deref(),
+            copper_layers_mode.as_deref(),
             Some(&app),
         )
     })
@@ -1233,7 +1237,7 @@ pub async fn ecad_transform_pcb_footprints(
     keep_attached_vias: Option<bool>,
     skip_post_sync: Option<bool>,
 ) -> Result<crate::pcb::transform_engine::FootprintTransformResult, String> {
-    let keep_vias = keep_attached_vias.unwrap_or(true);
+    let keep_vias = keep_attached_vias.unwrap_or(false);
     let skip_sync = skip_post_sync.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         let p = Path::new(&pcb_path);

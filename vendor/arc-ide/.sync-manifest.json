@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-03T14:00:31.708Z",
-  "sourceCommit": "a2d0788e9",
-  "sourceSummary": "perf(ecad): 10x+ placement broad-phase hoisting & instant old-trace pruning on interactive footprint moves",
+  "syncedAt": "2026-12-03T17:11:20.694Z",
+  "sourceCommit": "31004429b",
+  "sourceSummary": "fix(pcb-2d): lock bottom dock layer selector width so prev/next stepper buttons stay fixed",
   "sourceMode": "local"
 }

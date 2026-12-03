@@ -937,6 +937,7 @@ export function createEcadProjectActions(
                             syncOnly: Boolean(options?.syncOnly),
                             sideMode: get().pcbPlacementSideMode,
                             densityMode: get().pcbPlacementDensityMode,
+                            copperLayersMode: get().pcbCopperLayersMode,
                         })
                 );
                 if (createdPcbPath && get().project && !get().project?.pcb_path) {
@@ -1020,6 +1021,7 @@ export function createEcadProjectActions(
                             incremental: Boolean(options?.incremental),
                             sideMode: get().pcbPlacementSideMode,
                             densityMode: get().pcbPlacementDensityMode,
+                            copperLayersMode: get().pcbCopperLayersMode,
                         })
                 );
                 const ipcWallMs = endIpcSpan(backendTimings ? `backend=${backendTimings.totalMs}ms` : 'no_backend_timings');

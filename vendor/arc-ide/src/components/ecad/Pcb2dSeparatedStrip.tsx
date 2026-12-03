@@ -289,31 +289,6 @@ export const Pcb2dSeparatedStrip: React.FC<Pcb2dSeparatedStripProps> = ({
             onMouseUp={handleMouseUp}
             onMouseLeave={handleMouseUp}
         >
-            {/* Clear Top Mode Bar: Cards | Compare Side-by-Side */}
-            {onCompareLayers && layers.length >= 2 && (
-                <div className="px-4 pt-3 flex items-center justify-between gap-2 shrink-0 z-20">
-                    <div
-                        className="h-8 p-1 rounded-xl bg-[#161B24] flex items-center gap-1"
-                        style={{ boxShadow: '0 4px 16px rgba(0, 0, 0, 0.4)' }}
-                    >
-                        <button
-                            type="button"
-                            className="h-6 px-2.5 rounded-lg bg-[#2563EB] text-white text-[11px] font-medium flex items-center gap-1.5 cursor-default border-0"
-                        >
-                            <span className="material-symbols-outlined text-[14px]">view_column</span>
-                            <span>Cards</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onCompareLayers()}
-                            className="h-6 px-2.5 rounded-lg bg-transparent hover:bg-[#222834] text-[#CBD5E1] hover:text-white text-[11px] font-medium flex items-center gap-1.5 cursor-pointer border-0 transition-colors"
-                        >
-                            <span className="material-symbols-outlined text-[14px]">compare</span>
-                            <span>Compare</span>
-                        </button>
-                    </div>
-                </div>
-            )}
             {/* Left Scroll Floating Button */}
             {canScrollLeft && (
                 <button
@@ -344,7 +319,7 @@ export const Pcb2dSeparatedStrip: React.FC<Pcb2dSeparatedStripProps> = ({
                 ref={containerRef}
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
-                className="w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex items-center gap-5 px-8 pt-3 pb-16 scrollbar-thin cursor-grab"
+                className="w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex items-center gap-5 px-8 pt-14 pb-16 scrollbar-thin cursor-grab"
                 style={{ touchAction: 'pan-x', overscrollBehaviorX: 'contain' }}
             >
                 {layers.map((layer, idx) => {

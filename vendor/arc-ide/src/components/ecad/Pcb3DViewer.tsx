@@ -142,8 +142,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         setPcb3dDimOthers,
         pcbPlacementSideMode,
         pcbPlacementDensityMode,
+        pcbCopperLayersMode,
         setPcbPlacementSideMode,
         setPcbPlacementDensityMode,
+        setPcbCopperLayersMode,
+        lastAutoLayoutTimings,
+        dismissLayerCongestionWarning,
         updateViewportMeta,
         selectedRef,
         selectedNet,
@@ -186,8 +190,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         setPcb3dDimOthers: state.setPcb3dDimOthers,
         pcbPlacementSideMode: state.pcbPlacementSideMode,
         pcbPlacementDensityMode: state.pcbPlacementDensityMode,
+        pcbCopperLayersMode: state.pcbCopperLayersMode,
         setPcbPlacementSideMode: state.setPcbPlacementSideMode,
         setPcbPlacementDensityMode: state.setPcbPlacementDensityMode,
+        setPcbCopperLayersMode: state.setPcbCopperLayersMode,
+        lastAutoLayoutTimings: state.lastAutoLayoutTimings,
+        dismissLayerCongestionWarning: state.dismissLayerCongestionWarning,
         updateViewportMeta: state.updateViewportMeta,
         selectedRef: state.selectedRef,
         selectedNet: state.selectedNet,
@@ -3122,8 +3130,19 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     onSnapFlushToEdge={placementCtrl.handleSnapSelectedFlushToEdge}
                     placementSideMode={pcbPlacementSideMode}
                     placementDensityMode={pcbPlacementDensityMode}
+                    copperLayersMode={pcbCopperLayersMode}
                     onChangePlacementSideMode={setPcbPlacementSideMode}
                     onChangePlacementDensityMode={setPcbPlacementDensityMode}
+                    onChangeCopperLayersMode={setPcbCopperLayersMode}
+                    layerWarning={lastAutoLayoutTimings?.layerWarning ?? null}
+                    onUpgradeToFourLayers={() => {
+                        setPcbCopperLayersMode('4');
+                        dismissLayerCongestionWarning();
+                        if (project?.root_sch_path) {
+                            void autoLayoutAndRoutePcb({ resyncSchematic: false, incremental: false });
+                        }
+                    }}
+                    onDismissLayerWarning={dismissLayerCongestionWarning}
                     onAutoArrange={() => {
                         void placementCtrl.handleAutoArrange3d();
                     }}

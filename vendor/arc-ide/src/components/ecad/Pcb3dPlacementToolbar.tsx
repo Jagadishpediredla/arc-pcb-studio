@@ -10,6 +10,8 @@ import {
     type Pcb3dLockSide,
 } from './pcb3dPlacementEngine';
 import type {
+    PcbCopperLayersMode,
+    PcbLayerCongestionWarning,
     PcbPlacementDensityMode,
     PcbPlacementSideMode,
 } from '../../stores/ecad/ecadTypes';
@@ -62,8 +64,13 @@ export interface Pcb3dPlacementToolbarProps {
     onSnapFlushToEdge: () => void;
     placementSideMode: PcbPlacementSideMode;
     placementDensityMode: PcbPlacementDensityMode;
+    copperLayersMode: PcbCopperLayersMode;
     onChangePlacementSideMode: (mode: PcbPlacementSideMode) => void;
     onChangePlacementDensityMode: (mode: PcbPlacementDensityMode) => void;
+    onChangeCopperLayersMode: (mode: PcbCopperLayersMode) => void;
+    layerWarning?: PcbLayerCongestionWarning | null;
+    onUpgradeToFourLayers?: () => void;
+    onDismissLayerWarning?: () => void;
     onAutoArrange?: () => void;
     onApplyPlacementMode?: () => void;
     onAlignSelected: (mode: Pcb3dAlignmentMode) => void;
@@ -128,8 +135,13 @@ export const Pcb3dPlacementToolbar: React.FC<Pcb3dPlacementToolbarProps> = ({
     onSnapFlushToEdge,
     placementSideMode,
     placementDensityMode,
+    copperLayersMode,
     onChangePlacementSideMode,
     onChangePlacementDensityMode,
+    onChangeCopperLayersMode,
+    layerWarning,
+    onUpgradeToFourLayers,
+    onDismissLayerWarning,
     onAutoArrange,
     onApplyPlacementMode,
     onAlignSelected,
@@ -345,8 +357,10 @@ export const Pcb3dPlacementToolbar: React.FC<Pcb3dPlacementToolbarProps> = ({
                         <Pcb3dPlacementModeControl
                             sideMode={placementSideMode}
                             densityMode={placementDensityMode}
+                            copperLayersMode={copperLayersMode}
                             onChangeSideMode={onChangePlacementSideMode}
                             onChangeDensityMode={onChangePlacementDensityMode}
+                            onChangeCopperLayersMode={onChangeCopperLayersMode}
                             onApplyArrange={onApplyPlacementMode ?? onAutoArrange ?? (() => {})}
                             disabled={Boolean(isAutoArranging || isRoutingDeferred)}
                             hasMultiSelection={hasMultiSelection}
@@ -361,6 +375,33 @@ export const Pcb3dPlacementToolbar: React.FC<Pcb3dPlacementToolbarProps> = ({
                         >
                             <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
                             <span>Overlap ({collisionCount})</span>
+                        </div>
+                    )}
+
+                    {layerWarning && onUpgradeToFourLayers && (
+                        <div
+                            className="h-9 rounded-xl bg-[#161B24] px-2.5 flex items-center gap-2 text-[11px] text-[#E2E8F0] font-medium pointer-events-auto"
+                            style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)' }}
+                        >
+                            <span className="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0" />
+                            <span className="whitespace-nowrap">2L Congested</span>
+                            <button
+                                type="button"
+                                onClick={onUpgradeToFourLayers}
+                                className="h-6 px-2 rounded-lg border-0 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                                Switch to 4L
+                            </button>
+                            {onDismissLayerWarning && (
+                                <button
+                                    type="button"
+                                    onClick={onDismissLayerWarning}
+                                    aria-label="Dismiss layer warning"
+                                    className="w-5 h-5 rounded-md border-0 bg-transparent hover:bg-[#222834] text-[#94A3B8] hover:text-white flex items-center justify-center cursor-pointer"
+                                >
+                                    <span className="material-symbols-outlined text-[13px]">close</span>
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>
