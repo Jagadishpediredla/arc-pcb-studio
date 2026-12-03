@@ -30,7 +30,7 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
     const normalizedTarget = String(target || '').trim().toLowerCase();
     const targetMap: Record<string, { tileId: string; view: string; mode: string; expectedSessionId?: string }> = {
         shoppee: { tileId: 'extensions', view: 'extensions', mode: 'extensions', expectedSessionId: 'spec_shoppee_primary' },
-        pico: { tileId: 'circuit', view: 'circuit', mode: 'circuit', expectedSessionId: 'spec_pico_primary' },
+        pico: { tileId: 'circuit', view: 'circuit', mode: 'circuit', expectedSessionId: 'spec_pico_arc_circuit_primary' },
         office: { tileId: 'office', view: 'office', mode: 'office', expectedSessionId: 'spec_office_primary' },
         main: { tileId: 'code', view: 'code', mode: 'code' },
     };

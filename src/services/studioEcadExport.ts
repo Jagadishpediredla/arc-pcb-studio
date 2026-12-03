@@ -137,15 +137,38 @@ export async function exportSchematicHierarchyArchive(
 /**
  * Exports the `.kicad_pcb` board layout file directly to Downloads.
  */
+async function copyNativeFileToDownloads(sourcePath: string, fileName: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const destPath = await tauriInvoke<string>('copy_file_to_downloads', {
+      sourcePath,
+      fileName,
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('arc-download-completed', {
+          detail: { fileName, filePath: destPath || '' },
+        })
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function exportPcbSourceFile(
   project: EcadProjectInfo | null
 ): Promise<string> {
   if (!project?.pcb_path) {
     throw new Error('No PCB layout file found in this project.');
   }
-  const bytes = await readBinaryOrTextBytes(project.pcb_path);
   const stem = getEcadProjectStem(project);
   const fileName = `${stem}.kicad_pcb`;
+  if (await copyNativeFileToDownloads(project.pcb_path, fileName)) {
+    return fileName;
+  }
+  const bytes = await readBinaryOrTextBytes(project.pcb_path);
   await saveFileToDownloads(fileName, bytes, 'application/octet-stream');
   return fileName;
 }
@@ -185,9 +208,12 @@ export async function exportPcb3dModelFile(
     throw new Error('3D model is still preparing. Try again in a moment.');
   }
 
-  const bytes = await readBinaryOrTextBytes(glbPath);
   const stem = getEcadProjectStem(project);
   const fileName = `${stem}_3d.glb`;
+  if (await copyNativeFileToDownloads(glbPath, fileName)) {
+    return fileName;
+  }
+  const bytes = await readBinaryOrTextBytes(glbPath);
   await saveFileToDownloads(fileName, bytes, 'model/gltf-binary');
   return fileName;
 }

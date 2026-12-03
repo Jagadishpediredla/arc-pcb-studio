@@ -13,10 +13,12 @@ export const ARC_CIRCUIT_STANDALONE_EMAIL = 'arc-circuit-standalone@arc-electro.
 export const ARC_CIRCUIT_STANDALONE_UID = 'arc-circuit-standalone-app';
 export const ARC_CIRCUIT_STANDALONE_NAME = 'ARC Circuit';
 export const ARC_CIRCUIT_CLIENT_APP_HEADER = 'arc-circuit-standalone';
+export const ARC_CIRCUIT_PICO_SESSION_ID = 'spec_pico_arc_circuit_primary';
 
 const AUTH_SESSION_KEYS = ['arc-auth-user-json', 'arcAuthUserJson', 'arc_auth_user_json'];
 const EMAIL_KEYS = ['arc-user-email', 'aura-user-email', 'userEmail', 'arc_user_email'];
 const UID_KEYS = ['arc-user-id', 'userId', 'arc_user_id'];
+const TOKEN_KEYS = ['arc-firebase-id-token', 'firebaseIdToken', 'arc_firebase_id_token'];
 
 let fetchPatched = false;
 
@@ -80,6 +82,54 @@ function installCloudIdentityFetchInterceptor(): void {
   };
 }
 
+
+let wsPatched = false;
+
+function installCloudIdentityWebSocketInterceptor(): void {
+  if (wsPatched || typeof window === 'undefined' || typeof window.WebSocket !== 'function') {
+    return;
+  }
+  wsPatched = true;
+  const NativeWebSocket = window.WebSocket;
+  const PatchedWebSocket = function (
+    this: WebSocket,
+    url: string | URL,
+    protocols?: string | string[]
+  ): WebSocket {
+    let finalUrl = typeof url === 'string' ? url : url.toString();
+    try {
+      const parsed = new URL(finalUrl, window.location.origin);
+      const httpEquiv = finalUrl.replace(/^ws(s?):/i, 'http$1:');
+      if (isCloudEngineUrl(httpEquiv)) {
+        if (!parsed.searchParams.has('client_app')) {
+          parsed.searchParams.set('client_app', ARC_CIRCUIT_CLIENT_APP_HEADER);
+        }
+        if (!parsed.searchParams.has('user_email')) {
+          parsed.searchParams.set('user_email', ARC_CIRCUIT_STANDALONE_EMAIL);
+        }
+        if (!parsed.searchParams.has('user_id')) {
+          parsed.searchParams.set('user_id', ARC_CIRCUIT_STANDALONE_UID);
+        }
+        finalUrl = parsed.toString();
+      }
+    } catch {
+      // Keep original URL on parse failure
+    }
+    return protocols !== undefined
+      ? new NativeWebSocket(finalUrl, protocols)
+      : new NativeWebSocket(finalUrl);
+  } as unknown as typeof WebSocket;
+
+  PatchedWebSocket.prototype = NativeWebSocket.prototype;
+  Object.defineProperties(PatchedWebSocket, {
+    CONNECTING: { value: NativeWebSocket.CONNECTING },
+    OPEN: { value: NativeWebSocket.OPEN },
+    CLOSING: { value: NativeWebSocket.CLOSING },
+    CLOSED: { value: NativeWebSocket.CLOSED },
+  });
+  window.WebSocket = PatchedWebSocket;
+}
+
 export function bootstrapArcCircuitAuth(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -87,20 +137,22 @@ export function bootstrapArcCircuitAuth(): void {
     for (const k of AUTH_SESSION_KEYS) localStorage.setItem(k, sessionJson);
     for (const k of EMAIL_KEYS) localStorage.setItem(k, ARC_CIRCUIT_STANDALONE_EMAIL);
     for (const k of UID_KEYS) localStorage.setItem(k, ARC_CIRCUIT_STANDALONE_UID);
-
+    for (const k of TOKEN_KEYS) localStorage.setItem(k, 'arc-circuit-standalone-session');
     localStorage.setItem('arc-onboarding-completed', 'true');
     localStorage.setItem('arc_stt_engine', 'cloud');
     localStorage.setItem('arc_tts_engine', 'cloud');
     localStorage.setItem('arc_ecad_kicad_tag_dismissed', '1');
-    if (!localStorage.getItem('arc_circuit_isolated_v1')) {
+    localStorage.removeItem('arc-bypass-splash-screen');
+
+    if (!localStorage.getItem('arc_circuit_isolated_v2')) {
       localStorage.removeItem('arc:active_chat_boot_cache_v1');
       localStorage.removeItem('arc_active_sid_global::__pico__');
       localStorage.removeItem('arc_active_chat_id_global::__pico__');
-      localStorage.setItem('arc_circuit_isolated_v1', '1');
+      localStorage.setItem('arc_circuit_isolated_v2', '1');
     }
   } catch {
     // Ignore storage unavailability
   }
-
   installCloudIdentityFetchInterceptor();
+  installCloudIdentityWebSocketInterceptor();
 }

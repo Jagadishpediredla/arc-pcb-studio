@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Cpu, RotateCcw, Sparkles, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
+import { Cpu, RotateCcw, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { ChatMessage } from '@arc-ide/types';
 import { useEcadStore } from '@arc-ide/stores/ecadStore';
 import { mentionCircuitComponentToArc } from '@arc-ide/components/ecad/ecadMentionHelper';
@@ -16,6 +16,16 @@ interface ShowcaseComponentItem {
   footprint: string;
   libId: string;
   pinCount: number;
+}
+
+interface GroupedShowcaseComponent {
+  groupKey: string;
+  displayValue: string;
+  libId: string;
+  footprint: string;
+  refs: string[];
+  items: ShowcaseComponentItem[];
+  primary: ShowcaseComponentItem;
 }
 
 const SCHEMATIC_WRITE_TOOLS = [
@@ -38,6 +48,11 @@ function isPhysicalRef(ref: string, value: string, libId: string): boolean {
   if (value.trim().toUpperCase() === 'PWR_FLAG') return false;
   if (libId.toLowerCase().startsWith('power:')) return false;
   return true;
+}
+
+function refPrefix(ref: string): string {
+  const m = ref.trim().match(/^([A-Za-z_]+)/);
+  return (m?.[1] || ref).toUpperCase();
 }
 
 function naturalRefSort(a: ShowcaseComponentItem, b: ShowcaseComponentItem): number {
@@ -87,7 +102,12 @@ function didMessageWriteSchematic(message: ChatMessage): boolean {
   const txt = (message.text || '').toLowerCase();
   if (
     txt.includes('.kicad_sch') &&
-    (txt.includes('schematic') && (txt.includes('created') || txt.includes('built') || txt.includes('generated') || txt.includes('completed') || txt.includes('placed')))
+    txt.includes('schematic') &&
+    (txt.includes('created') ||
+      txt.includes('built') ||
+      txt.includes('generated') ||
+      txt.includes('completed') ||
+      txt.includes('placed'))
   ) {
     return true;
   }
@@ -95,118 +115,116 @@ function didMessageWriteSchematic(message: ChatMessage): boolean {
   return false;
 }
 
-const ComponentTile: React.FC<{
-  item: ShowcaseComponentItem;
+const ComponentGroupTile: React.FC<{
+  group: GroupedShowcaseComponent;
   index: number;
   replaySeed: number;
   schPath?: string | null;
-  isSelected: boolean;
+  selectedRef?: string | null;
   onSelect: (ref: string) => void;
   onAskArc: (item: ShowcaseComponentItem) => void;
-}> = React.memo(({ item, index, replaySeed, schPath, isSelected, onSelect, onAskArc }) => {
+}> = React.memo(({ group, index, replaySeed, schPath, selectedRef, onSelect, onAskArc }) => {
   const [resolved, setResolved] = useState<ResolvedSymbolImage | null>(null);
-  const [landed, setLanded] = useState(false);
+  const [activeRefIndex, setActiveRefIndex] = useState(0);
+
+  const activeItem = group.items[activeRefIndex] || group.primary;
+  const upperSel = selectedRef?.toUpperCase() || '';
+  const isGroupSelected = Boolean(upperSel && group.refs.some((r) => r.toUpperCase() === upperSel));
 
   useEffect(() => {
     let active = true;
-    void resolveKicadCdnSymbolImage(item.libId, item.reference, schPath).then((img) => {
+    void resolveKicadCdnSymbolImage(group.libId, group.primary.reference, schPath).then((img) => {
       if (active) setResolved(img);
     });
     return () => {
       active = false;
     };
-  }, [item.libId, item.reference, schPath]);
+  }, [group.libId, group.primary.reference, schPath]);
 
-  const staggerDelay = Math.min(index * 0.055, 1.35);
-  const shortFp = item.footprint ? item.footprint.split(':').pop() || item.footprint : '';
-  const libLabel = item.libId ? item.libId.split(':')[0] : 'KiCad';
+  const staggerDelay = Math.min(index * 0.045, 0.95);
+  const refsSummary = group.refs.join(', ');
+
+  const handleTileClick = () => {
+    const nextIdx = isGroupSelected ? (activeRefIndex + 1) % group.items.length : 0;
+    setActiveRefIndex(nextIdx);
+    onSelect((group.items[nextIdx] || group.primary).reference);
+  };
 
   return (
     <motion.div
-      key={`${replaySeed}-${item.reference}`}
-      initial={{ opacity: 0, y: -22, scale: 1.12, rotate: index % 2 === 0 ? -2.2 : 2.2 }}
-      animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }}
+      key={`${replaySeed}-${group.groupKey}`}
+      initial={{ opacity: 0, y: -16, scale: 1.06 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{
         type: 'spring',
         stiffness: 340,
-        damping: 24,
+        damping: 25,
         mass: 0.72,
         delay: staggerDelay,
       }}
-      onAnimationComplete={() => setLanded(true)}
-      onClick={() => onSelect(item.reference)}
-      className={`group relative rounded-xl p-2 cursor-pointer transition-colors overflow-hidden border ${
-        isSelected
-          ? 'bg-sky-500/15 border-sky-400/70 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
-          : 'bg-[#121824]/90 hover:bg-[#172030] border-white/[0.07] hover:border-sky-400/40'
+      onClick={handleTileClick}
+      className={`group/tile relative rounded-[12px] p-2.5 cursor-pointer transition-colors overflow-hidden border-0 ${
+        isGroupSelected
+          ? 'bg-[#1D2738] shadow-[0_6px_18px_rgba(0,0,0,0.45)]'
+          : 'bg-[#121824] hover:bg-[#192131]'
       }`}
     >
-      {/* Silkscreen placement lock-in pulse */}
-      <motion.div
-        key={`pulse-${replaySeed}-${item.reference}`}
-        initial={{ opacity: 0.75, scale: 0.75 }}
-        animate={{ opacity: 0, scale: 1.18 }}
-        transition={{ duration: 0.52, delay: staggerDelay + 0.12, ease: 'easeOut' }}
-        className="pointer-events-none absolute inset-0 rounded-xl border border-cyan-400/75"
-      />
-
-      {/* Corner registration marks like PCB pick-and-place fiducials */}
-      <span className="pointer-events-none absolute top-1 left-1 w-1.5 h-1.5 border-t border-l border-cyan-400/40" />
-      <span className="pointer-events-none absolute bottom-1 right-1 w-1.5 h-1.5 border-b border-r border-cyan-400/40" />
-
-      {/* Top row: RefDes + Ask Arc hover button */}
-      <div className="flex items-center justify-between gap-1 mb-1">
-        <span className="text-[11px] font-mono font-semibold text-sky-300 tracking-tight truncate">
-          {item.reference}
-        </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onAskArc(item);
-          }}
-          title={`Tag ${item.reference} in Chat`}
-          className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity px-1.5 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/35 text-[9.5px] font-semibold text-sky-200 flex items-center gap-0.5 border-0 cursor-pointer shrink-0"
+      {/* Top row: Value + Quantity badge (Ask Arc appears strictly on tile hover) */}
+      <div className="flex items-center justify-between gap-1.5 mb-1.5 min-h-[18px]">
+        <span
+          className="text-[11.5px] font-semibold text-[#F8FAFC] truncate leading-tight"
+          title={group.displayValue}
         >
-          <Sparkles className="w-2.5 h-2.5" />
-          <span>Ask Arc</span>
-        </button>
+          {group.displayValue}
+        </span>
+
+        <div className="relative flex items-center justify-end shrink-0">
+          {group.refs.length > 1 && (
+            <span className="group-hover/tile:opacity-0 transition-opacity px-1.5 py-0.5 rounded-[6px] bg-white/[0.07] text-[9.5px] font-mono font-semibold text-[#94A3B8]">
+              ×{group.refs.length}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAskArc(activeItem);
+            }}
+            title={`Ask Arc about ${activeItem.reference} (${group.displayValue})`}
+            className="opacity-0 pointer-events-none group-hover/tile:opacity-100 group-hover/tile:pointer-events-auto focus:opacity-100 focus:pointer-events-auto transition-opacity px-1.5 py-0.5 rounded-[6px] bg-[#222B3B] hover:bg-[#2B364A] text-[9.5px] font-medium text-[#E2E8F0] flex items-center gap-0.5 border-0 cursor-pointer"
+          >
+            <Sparkles className="w-2.5 h-2.5 text-sky-400" />
+            <span>Ask Arc</span>
+          </button>
+        </div>
       </div>
 
-      {/* KiCad CDN Schematic Symbol Image Stage */}
-      <div className="relative h-[58px] w-full rounded-[10px] bg-[#12151D] border-0 flex items-center justify-center overflow-hidden mb-1.5">
+      {/* KiCad Schematic Symbol Stage (Single symbol per grouped component type) */}
+      <div className="relative h-[54px] w-full rounded-[9px] bg-[#0F131B] border-0 flex items-center justify-center overflow-hidden mb-1.5">
         {resolved ? (
           <img
             src={resolved.dataUrl}
-            alt={`${item.reference} ${item.value || item.libId}`}
+            alt={group.displayValue}
             loading="lazy"
-            className="max-h-[48px] max-w-[90%] object-contain transition-transform duration-200 group-hover:scale-110 select-none"
+            className="max-h-[44px] max-w-[88%] object-contain transition-transform duration-200 group-hover/tile:scale-105 select-none"
           />
         ) : (
-          <div className="w-6 h-6 rounded-md bg-sky-400/10 animate-pulse" />
-        )}
-        {resolved?.source === 'kicad-cdn' && landed && (
-          <span
-            title={resolved.cdnUrl || 'Fetched from KiCad CDN'}
-            className="absolute bottom-1 right-1 text-[8px] font-mono uppercase tracking-wider px-1 py-[1px] rounded bg-emerald-500/15 text-emerald-300/90"
-          >
-            CDN
-          </span>
+          <div className="w-6 h-6 rounded-md bg-white/[0.05] animate-pulse" />
         )}
       </div>
 
-      {/* Bottom metadata: Value + Library/Footprint */}
-      <div className="text-[10.5px] font-medium text-slate-100 truncate leading-tight" title={item.value}>
-        {item.value || item.libId.split(':').pop() || 'Component'}
-      </div>
-      <div className="text-[9.5px] text-slate-400 truncate mt-0.5" title={shortFp || item.libId}>
-        {shortFp || libLabel}
+      {/* Grouped Designators (e.g. C1, C2, C3) — zero footprint clutter */}
+      <div
+        className="text-[10px] font-mono text-[#94A3B8] truncate leading-tight"
+        title={refsSummary}
+      >
+        {refsSummary}
       </div>
     </motion.div>
   );
 });
 
-ComponentTile.displayName = 'ComponentTile';
+ComponentGroupTile.displayName = 'ComponentGroupTile';
 
 export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProps> = React.memo(({ message }) => {
   const project = useEcadStore((s) => s.project);
@@ -272,6 +290,36 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
     return Array.from(byRef.values()).sort(naturalRefSort);
   }, [shouldShow, netlist, project]);
 
+  const groupedComponents = useMemo<GroupedShowcaseComponent[]>(() => {
+    if (components.length === 0) return [];
+    const map = new Map<string, GroupedShowcaseComponent>();
+
+    for (const item of components) {
+      const prefix = refPrefix(item.reference);
+      const rawVal = (item.value || item.libId.split(':').pop() || prefix).trim();
+      const normKey = `${prefix}::${rawVal.toUpperCase()}::${(item.libId || '').toUpperCase()}`;
+      const existing = map.get(normKey);
+      if (existing) {
+        existing.refs.push(item.reference);
+        existing.items.push(item);
+        if (!existing.libId && item.libId) existing.libId = item.libId;
+        if (!existing.footprint && item.footprint) existing.footprint = item.footprint;
+      } else {
+        map.set(normKey, {
+          groupKey: normKey,
+          displayValue: rawVal,
+          libId: item.libId,
+          footprint: item.footprint,
+          refs: [item.reference],
+          items: [item],
+          primary: item,
+        });
+      }
+    }
+
+    return Array.from(map.values());
+  }, [components]);
+
   const handleSelect = useCallback(
     (ref: string) => {
       selectRef(ref);
@@ -296,30 +344,28 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
     [project, netlist, activeTab, activeSheetIndex, pcb2dStack3d]
   );
 
-  if (!shouldShow || components.length === 0) return null;
+  if (!shouldShow || groupedComponents.length === 0) return null;
 
   return (
     <motion.section
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: 'easeOut' }}
+      transition={{ duration: 0.24, ease: 'easeOut' }}
       className="mt-3 rounded-[14px] overflow-hidden border-0 bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
     >
-      {/* Blueprint Header Bar */}
+      {/* Clean Header Bar */}
       <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#1B2230] border-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-sky-500/15 flex items-center justify-center shrink-0">
             <Cpu className="w-3.5 h-3.5 text-sky-400" />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[12.5px] font-semibold text-white whitespace-nowrap">
-                Components
-              </span>
-              <span className="px-1.5 py-0.5 rounded-[8px] bg-white/[0.08] text-[#CBD5E1] text-[10px] font-mono font-semibold shrink-0">
-                {components.length}
-              </span>
-            </div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[12.5px] font-semibold text-white whitespace-nowrap">
+              Components
+            </span>
+            <span className="px-1.5 py-0.5 rounded-[7px] bg-white/[0.08] text-[#CBD5E1] text-[10px] font-mono font-semibold shrink-0">
+              {components.length}
+            </span>
           </div>
         </div>
 
@@ -327,8 +373,8 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
           <button
             type="button"
             onClick={() => setReplaySeed((s) => s + 1)}
-            title="Replay component placement animation"
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-sky-500/20 text-[10.5px] font-medium text-slate-200 hover:text-sky-200 transition-colors border-0 cursor-pointer"
+            title="Replay"
+            className="flex items-center gap-1 px-2 py-1 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.1] text-[10.5px] font-medium text-[#E2E8F0] transition-colors border-0 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Replay</span>
@@ -337,46 +383,32 @@ export const SchematicCdnComponentsCard: React.FC<SchematicCdnComponentsCardProp
             type="button"
             onClick={() => setCollapsed((v) => !v)}
             aria-label={collapsed ? 'Expand components' : 'Collapse components'}
-            className="w-7 h-7 rounded-lg bg-transparent hover:bg-white/[0.06] text-slate-400 hover:text-slate-100 flex items-center justify-center border-0 cursor-pointer transition-colors"
+            className="w-7 h-7 rounded-[8px] bg-transparent hover:bg-white/[0.06] text-slate-400 hover:text-slate-100 flex items-center justify-center border-0 cursor-pointer transition-colors"
           >
             {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
 
-      {/* Animated Silkscreen Grid Placement Stage */}
+      {/* Grouped Component Grid */}
       <AnimatePresence initial={false}>
         {!collapsed && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.22 }}
+            transition={{ duration: 0.2 }}
             className="relative p-3 overflow-hidden"
-            style={{
-              backgroundImage:
-                'radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px)',
-              backgroundSize: '16px 16px',
-            }}
           >
-            {/* Pick-and-place scanner sweep line on replay */}
-            <motion.div
-              key={`scan-${replaySeed}`}
-              initial={{ top: '0%', opacity: 0.85 }}
-              animate={{ top: '100%', opacity: 0 }}
-              transition={{ duration: 0.9, ease: 'easeInOut' }}
-              className="pointer-events-none absolute inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent z-10"
-            />
-
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-0.5">
-              {components.map((item, idx) => (
-                <ComponentTile
-                  key={item.reference}
-                  item={item}
+              {groupedComponents.map((group, idx) => (
+                <ComponentGroupTile
+                  key={group.groupKey}
+                  group={group}
                   index={idx}
                   replaySeed={replaySeed}
                   schPath={project?.root_sch_path}
-                  isSelected={selectedRef?.toUpperCase() === item.reference.toUpperCase()}
+                  selectedRef={selectedRef}
                   onSelect={handleSelect}
                   onAskArc={handleAskArc}
                 />

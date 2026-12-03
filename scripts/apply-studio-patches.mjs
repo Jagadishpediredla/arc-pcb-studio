@@ -124,4 +124,19 @@ patchFile(
   'EcadToolbar: hide external KiCad dropdown & badge'
 );
 
+
+// 6. Isolate ARC Circuit Pico chat session ID from arc-ide (~/.arc/sessions/spec_pico_arc_circuit_primary)
+for (const rel of [
+  "src/services/agents/canonicalAgentNames.ts",
+  "src/components/Chat/pipeline/picoContextDelta.ts",
+  "src/store/chatCache/chatBootPersistence.ts",
+  "src/utils/harness/harnessChatBridge.ts",
+]) {
+  patchFile(
+    rel,
+    (src) => src.replace(/spec_pico_primary/g, "spec_pico_arc_circuit_primary").replace(/global::__pico__/g, "global::__arc_circuit_pico__"),
+    `${rel}: isolate ARC Circuit Pico session ID`
+  );
+}
+
 console.log('ARC Circuit studio patches complete.');

@@ -335,3 +335,33 @@ pub async fn proxy_fetch_post(
     let content = resp.text().await.map_err(|e| e.to_string())?;
     Ok(ProxyResponse { content_type, content, final_url })
 }
+
+#[tauri::command]
+pub async fn copy_file_to_downloads(
+    source_path: String,
+    file_name: String,
+) -> Result<String, String> {
+    let src = std::path::PathBuf::from(source_path.trim());
+    if !src.exists() || !src.is_file() {
+        return Err(format!("Source file does not exist: {}", source_path));
+    }
+    let safe_name = std::path::Path::new(file_name.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .ok_or_else(|| "Invalid download file name".to_string())?;
+    let downloads_dir = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .ok_or_else(|| "Could not resolve Downloads directory".to_string())?;
+    std::fs::create_dir_all(&downloads_dir)
+        .map_err(|e| format!("Failed to prepare Downloads directory: {}", e))?;
+    let dest = downloads_dir.join(&safe_name);
+    tokio::task::spawn_blocking(move || {
+        std::fs::copy(&src, &dest)
+            .map_err(|e| format!("Failed to copy export file: {}", e))?;
+        Ok::<String, String>(dest.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Copy task join error: {}", e))?
+}

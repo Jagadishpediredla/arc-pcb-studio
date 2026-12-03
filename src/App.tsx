@@ -7,6 +7,7 @@ import { useAnyPaneFullscreen } from '@arc-ide/services/fullscreenPaneTracker';
 import { isTauriRuntime, tauriInvoke } from '@arc-ide/services/ipc/tauriClient';
 import type { ChatMessage, ControlPanelState } from '@arc-ide/types';
 import { ArcCircuitHeader } from './components/ArcCircuitHeader';
+import { ArcCircuitSplashScreen } from './components/ArcCircuitSplashScreen';
 import { StudioCircuitPane } from './components/StudioCircuitPane';
 
 const CHAT_WIDTH_STORAGE_KEY = 'arc-circuit-chat-width';
@@ -41,13 +42,14 @@ function readInitialChatWidth(): number {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
   const [showChat, setShowChat] = useState(true);
   const [chatWidth, setChatWidth] = useState<number>(readInitialChatWidth);
   const [isResizingChat, setIsResizingChat] = useState(false);
 
   // Isolated ARC Circuit standalone PICO chat history (never shares arc-ide global chats)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
-    hydrateBootChatMessages('arc_circuit_pico_primary', true)
+    hydrateBootChatMessages('spec_pico_arc_circuit_primary', true)
   );
   const [controlPanelConfig, setControlPanelConfig] =
     useState<ControlPanelState>(INITIAL_CONTROL_PANEL);
@@ -208,6 +210,13 @@ export default function App() {
   return (
     <div className="arc-circuit-root flex flex-col h-screen w-screen bg-[#12151D] text-text-primary overflow-hidden select-none">
       <Toaster theme="dark" position="bottom-right" richColors />
+
+      {showSplash && (
+        <ArcCircuitSplashScreen
+          ready={true}
+          onComplete={() => setShowSplash(false)}
+        />
+      )}
 
       {/* Custom Frameless Header: aRC CIRCUIT (SpaceX font) left + 3 Windows controls right */}
       <ArcCircuitHeader />

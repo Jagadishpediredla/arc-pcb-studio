@@ -15,7 +15,7 @@ export const MAX_BOOT_MSG_CHARS = 32768;
 
 const CANONICAL_SPECIALIST_SIDS = [
     'spec_shoppee_primary',
-    'spec_pico_primary',
+    'spec_pico_arc_circuit_primary',
     'spec_office_primary',
     'spec_knowledge_primary',
 ];

@@ -249,6 +249,7 @@ pub fn run() {
             studio_commands::delete_directory,
             studio_commands::read_binary_file,
             studio_commands::write_binary_file,
+            studio_commands::copy_file_to_downloads,
             studio_commands::read_directory,
             studio_commands::list_files,
             studio_commands::list_files_recursive,

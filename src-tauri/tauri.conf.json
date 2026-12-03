@@ -99,6 +99,9 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "resources": [
+      "../examples/industrial_plc_hub/**"
     ]
   }
 }

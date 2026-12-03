@@ -39,7 +39,7 @@ export function computePicoSystemContextDelta(sessionId?: string, forceInitial =
         const drcRep = ecad.drcReport;
         const drcStatus = drcRep ? `${drcRep.passed ? 'PASS' : 'FAIL'} (${drcRep.error_count}E/${drcRep.warning_count}W)` : 'none';
 
-        const sessionKey = sessionId || 'spec_pico_primary';
+        const sessionKey = sessionId || 'spec_pico_arc_circuit_primary';
         const cached = forceInitial ? undefined : ecadRasterCache.get(sessionKey);
 
         const hasChanged = !cached ||
@@ -98,7 +98,7 @@ if (typeof window !== 'undefined') {
         const detail = (e as CustomEvent)?.detail;
         if (Array.isArray(detail?.messages) && detail.messages.length === 0) {
             resetEcadRasterCache(detail.sessionId || undefined);
-            if (detail.sessionId === 'spec_pico_primary') {
+            if (detail.sessionId === 'spec_pico_arc_circuit_primary') {
                 resetEcadRasterCache('subagent_PICO');
             }
         }
