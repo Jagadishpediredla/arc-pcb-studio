@@ -1,0 +1,9 @@
+[package]
+name = "fr-settings"
+description = "Router settings of the Freerouting port (unit U10)"
+edition = "2021"
+license = "GPL-3.0-or-later"
+version = "0.1.14"
+
+[dependencies]
+fr-dsn = { path = "../fr-dsn" }

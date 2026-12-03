@@ -1,20 +1,11 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import fs from 'fs';
 
-const VENDORED_ARC_IDE_SRC = path.resolve(__dirname, 'vendor/arc-ide/src');
-const VENDORED_ARC_IDE_PUBLIC = path.resolve(__dirname, 'vendor/arc-ide/public');
-const USE_VENDORED =
-  (process.env.ARC_STANDALONE_VENDOR || '').trim() === '1' ||
-  fs.existsSync(path.resolve(__dirname, 'vendor/arc-ide/.standalone-rewritten')) ||
-  (!fs.existsSync(path.resolve(__dirname, '../arc-ide/src')) && fs.existsSync(VENDORED_ARC_IDE_SRC));
-
-const ARC_IDE_ROOT = USE_VENDORED
-  ? path.resolve(__dirname, 'vendor/arc-ide')
-  : path.resolve(__dirname, '../arc-ide');
-const ARC_IDE_SRC = USE_VENDORED ? VENDORED_ARC_IDE_SRC : path.resolve(__dirname, '../arc-ide/src');
-const ARC_IDE_PUBLIC = USE_VENDORED ? VENDORED_ARC_IDE_PUBLIC : path.resolve(__dirname, '../arc-ide/public');
+// 100% standalone — all required ARC Circuit core files live directly in ./vendor/arc-ide (zero dependency on ../arc-ide)
+const ARC_IDE_ROOT = path.resolve(__dirname, 'vendor/arc-ide');
+const ARC_IDE_SRC = path.resolve(__dirname, 'vendor/arc-ide/src');
+const ARC_IDE_PUBLIC = path.resolve(__dirname, 'vendor/arc-ide/public');
 
 const STANDALONE_SERVER_CONFIG = path.resolve(__dirname, 'src/standaloneServerConfig.ts');
 const STUDIO_CHAT_MODEL_CONTENT = path.resolve(__dirname, 'src/components/StudioChatModelContent.tsx');

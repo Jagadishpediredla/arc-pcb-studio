@@ -18,10 +18,10 @@
     "strict": false,
     "paths": {
       "@arc-ide/*": [
-        "../arc-ide/src/*"
+        "./vendor/arc-ide/src/*"
       ],
       "@arc-ide-direct/*": [
-        "../arc-ide/src/*"
+        "./vendor/arc-ide/src/*"
       ]
     }
   },

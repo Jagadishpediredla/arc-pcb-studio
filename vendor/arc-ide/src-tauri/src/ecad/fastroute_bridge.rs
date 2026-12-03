@@ -1,0 +1,243 @@
+//! In-process FastRoute autorouter bridge (uses embedded `crates/fr-*` directly, zero subprocesses).
+//! Single authoritative routing engine for both full-board `autoroute` and selective/single-net `route_net`.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use fr_engine::board::{TimeLimitMode, TimeLimitPolicy};
+use fr_engine::datastructures::StopToken;
+use fr_engine::ids::{FixedState, NetNo};
+use fr_engine::pipeline::{self, OptimizerMode, PipelineContext};
+use fr_settings::{
+    available_processors, headless_merger, CliSettings, DsnFileSettings, EnvironmentSettings,
+};
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FastRouteRunStats {
+    pub elapsed_ms: u128,
+    pub layers: usize,
+    pub components: usize,
+    pub nets: usize,
+    pub unrouted: usize,
+    pub violations: usize,
+    pub multi_start_requested: usize,
+}
+
+/// Locks non-selected / excluded nets in-process so FastRoute's autorouter and optimizer
+/// route only the target nets while preserving all existing copper on untouched nets.
+fn canonical_net_key(s: &str) -> String {
+    s.trim().trim_start_matches('/').to_ascii_uppercase()
+}
+
+fn apply_net_selection_filter(
+    board: &mut fr_engine::board::RoutingBoard,
+    route_nets: &[String],
+    exclude_nets: &[String],
+) {
+    if route_nets.is_empty() && exclude_nets.is_empty() {
+        return;
+    }
+    let include_set: HashSet<String> = route_nets
+        .iter()
+        .map(|s| canonical_net_key(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let exclude_set: HashSet<String> = exclude_nets
+        .iter()
+        .map(|s| canonical_net_key(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if include_set.is_empty() && exclude_set.is_empty() {
+        return;
+    }
+
+    let max_net = board.rules.nets.max_net_number();
+    let mut ignored_net_nos: HashSet<NetNo> = HashSet::new();
+    let mut active_net_nos: HashSet<NetNo> = HashSet::new();
+    for n in 1..=max_net {
+        if let Some(net) = board.rules.nets.get(n) {
+            let nu = canonical_net_key(&net.name);
+            let skip = (!include_set.is_empty() && !include_set.contains(&nu))
+                || exclude_set.contains(&nu);
+            if skip {
+                ignored_net_nos.insert(n);
+            } else {
+                active_net_nos.insert(n);
+            }
+        }
+    }
+    if ignored_net_nos.is_empty() && active_net_nos.is_empty() {
+        return;
+    }
+
+    if !ignored_net_nos.is_empty() {
+        let layer_structure = board.layer_structure.clone();
+        let rules = board.rules_mut();
+        let frozen_cls = rules
+            .net_classes
+            .append("__arc_frozen_nets__", &layer_structure, true);
+        rules.net_classes[frozen_cls].set_shove_fixed(true);
+        rules.net_classes[frozen_cls].set_pull_tight(false);
+        rules.net_classes[frozen_cls].is_ignored_by_autorouter = true;
+
+        for &net_no in &ignored_net_nos {
+            if let Some(net) = rules.nets.get_mut(net_no) {
+                net.set_class(frozen_cls);
+            }
+        }
+    }
+
+    for key in board.get_items() {
+        let (lock_frozen, unlock_active) = {
+            let it = board.item(key);
+            if it.is_trace() || it.is_via() {
+                let is_ignored = it.net_numbers().iter().any(|n| ignored_net_nos.contains(n));
+                let is_active = it.net_numbers().iter().any(|n| active_net_nos.contains(n));
+                (is_ignored, !is_ignored && is_active)
+            } else {
+                (false, false)
+            }
+        };
+        if lock_frozen {
+            board.item_mut(key).set_fixed_state(FixedState::UserFixed);
+        } else if unlock_active {
+            board.item_mut(key).set_fixed_state(FixedState::Unfixed);
+        }
+    }
+}
+
+/// Runs the embedded FastRoute engine in-process on `dsn_path` and writes Specctra `ses_path`.
+pub fn run_fastroute_inprocess(
+    dsn_path: &Path,
+    ses_path: &Path,
+    passes: u32,
+    multi_start: usize,
+    threads: usize,
+    max_time_sec: u64,
+    route_nets: &[String],
+    exclude_nets: &[String],
+    optimize: bool,
+) -> Result<FastRouteRunStats, String> {
+    let t_start = Instant::now();
+    let data = std::fs::read(dsn_path)
+        .map_err(|e| format!("Failed to read DSN {}: {}", dsn_path.display(), e))?;
+    let dsn = fr_dsn::Dsn::parse(&data)
+        .map_err(|e| format!("Failed to parse DSN {}: {}", dsn_path.display(), e))?;
+
+    let layers_count = dsn.structure.layers.len();
+    let components_count: usize = dsn.placement.iter().map(|c| c.places.len()).sum();
+    let nets_count = dsn.network.nets.len();
+    let effective_multi_start = multi_start.max(1);
+
+    let mut cli_args = vec![
+        "-mp".to_string(),
+        passes.max(1).to_string(),
+        format!("--router.autorouter.max_threads={}", threads.max(1)),
+        format!("--router.optimizer.max_threads={}", threads.max(1)),
+    ];
+    if !route_nets.is_empty() || !exclude_nets.is_empty() {
+        cli_args.push("--router.autorouter.ignore_net_classes=__ARC_FROZEN,__arc_frozen_nets__".to_string());
+    }
+    if !optimize {
+        cli_args.push("--router.optimizer.enabled=false".to_string());
+    }
+    if effective_multi_start > 1 {
+        cli_args.push(format!("--multi-start={}", effective_multi_start));
+    }
+    let cli = CliSettings::parse(&cli_args);
+    let env = EnvironmentSettings::from_process_env();
+    let procs = available_processors();
+    let dsn_settings = DsnFileSettings::from_dsn(&dsn);
+    let mut settings = headless_merger(&cli, &env, Some(&dsn_settings), None, procs).merge(procs);
+    // Never allow FastRoute neck-down or minimum trace width below 150um (0.15mm > 0.127mm fab limit LINT_009)
+    if settings.get_neck_width_um() < 150.0 {
+        settings.neck_width_um = Some(150.0);
+    }
+    if settings.get_min_trace_width_um() < 150.0 {
+        settings.min_trace_width_um = Some(150.0);
+    }
+
+    let mut board = fr_io::post_load::load_from_specctra_dsn(&data, &mut settings)
+        .map_err(|e| format!("Failed to load DSN into FastRoute board: {:?}", e))?;
+    let _ = fr_io::network::extend_class_pair_clearances(&mut board, &dsn);
+    let _ = fr_io::post_load::prepare_for_routing(&mut board, &mut settings, None);
+    let _ = board.keep_wiring_inside_outline();
+    pipeline::deferred_post_load_processing(&mut board);
+    board.fallback_vias_own_class = true;
+    board.set_overlap_contacts(true);
+    apply_net_selection_filter(&mut board, route_nets, exclude_nets);
+    let _ = board.mark_stitching_vias();
+    let _ = board.bridge_trace_ends_to_drill_centers();
+
+    let fired = Arc::new(AtomicBool::new(false));
+    board.time_limits = TimeLimitPolicy {
+        mode: TimeLimitMode::WallClock,
+        fired: Some(fired),
+    };
+
+    let stop = StopToken::new();
+    let done_flag = Arc::new(AtomicBool::new(false));
+    if max_time_sec > 0 {
+        let stop_timer = stop.clone();
+        let done_timer = done_flag.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(max_time_sec);
+            while Instant::now() < deadline {
+                if done_timer.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            if !done_timer.load(Ordering::Relaxed) {
+                stop_timer.request_stop();
+            }
+        });
+    }
+
+    let opt_threads = threads.max(1);
+    let ctx = PipelineContext {
+        stop: stop.clone(),
+        wall_clock_limits: true,
+        optimizer_mode: if opt_threads > 1 {
+            OptimizerMode::Parallel { threads: opt_threads }
+        } else {
+            OptimizerMode::JavaCompat
+        },
+        enhancements: true,
+        multi_start: effective_multi_start,
+        checkpoint: None,
+        observer: super::live_build_events::current_fastroute_observer(),
+    };
+
+    pipeline::run_pipeline(&mut board, &mut settings, &ctx);
+    done_flag.store(true, Ordering::Relaxed);
+
+    let total_incomplete = fr_engine::pipeline::stats::incomplete_count(&board, None);
+    let ignored_incomplete = fr_engine::pipeline::stats::ignored_incomplete_count(&board);
+    let unrouted = (total_incomplete - ignored_incomplete).max(0) as usize;
+    let violations = fr_engine::drc::all_clearance_violations(&board).len();
+
+    let design_name = dsn_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dsn.name.clone());
+    let bytes = fr_io::ses_writer::ses_bytes(&board, &design_name);
+    let tmp = ses_path.with_extension("ses.tmp");
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("Failed to write SES tmp: {}", e))?;
+    std::fs::rename(&tmp, ses_path).map_err(|e| format!("Failed to rename SES: {}", e))?;
+
+    Ok(FastRouteRunStats {
+        elapsed_ms: t_start.elapsed().as_millis(),
+        layers: layers_count,
+        components: components_count,
+        nets: nets_count,
+        unrouted,
+        violations,
+        multi_start_requested: effective_multi_start,
+    })
+}

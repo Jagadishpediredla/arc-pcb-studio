@@ -130,5 +130,3 @@ scratch/
 # Test & router runtimes
 artifacts/
 
-# Generated standalone shipping snapshot (created by scripts/vendor-standalone.mjs)
-vendor/

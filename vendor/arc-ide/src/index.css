@@ -1,0 +1,1989 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+
+@font-face {
+  font-family: 'SpaceX';
+  src: url('/fonts/SpaceX.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+.font-spacex {
+  font-family: 'SpaceX', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+}
+
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    /* Derived 3-Tier Theme Fallbacks (Synchronized dynamically by themeManager) */
+    --bg-app: #08090C;
+    --bg-app-rgb: 8 9 12;
+    --bg-panel: #0E1015;
+    --bg-panel-rgb: 14 16 21;
+    --bg-sidebar: #0A0B0E;
+    --bg-activity: #08090C;
+    --bg-input: #12141A;
+    --bg-card: #121621;
+    --bg-card-hover: #181D2B;
+    --bg-elevated: #181D29;
+    --bg-elevated-hover: #202736;
+    --bg-toast: rgba(20, 24, 34, 0.94);
+    --bg-hover: rgba(255, 255, 255, 0.06);
+    --bg-active: rgba(56, 189, 248, 0.14);
+    --bg-scrim: rgba(0, 0, 0, 0.65);
+
+    /* Derived Gradients */
+    --gradient-panel: linear-gradient(180deg, #161A25 0%, #11141C 55%, #0B0D13 100%);
+    --gradient-input: linear-gradient(180deg, #1B202E 0%, #141822 100%);
+    --gradient-input-focus: linear-gradient(180deg, #21283A 0%, #181E2B 100%);
+    --gradient-card: linear-gradient(180deg, #161B28 0%, #121621 100%);
+    --gradient-accent: linear-gradient(135deg, #38BDF8 0%, #818CF8 100%);
+    --gradient-fade-top: linear-gradient(180deg, rgba(14, 16, 21, 0.94) 0%, rgba(14, 16, 21, 0) 100%);
+
+    /* Borders - Ultra-clean & Subtle */
+    --border: rgba(255, 255, 255, 0.08);
+    --border-dim: rgba(255, 255, 255, 0.04);
+    --border-accent: rgba(56, 189, 248, 0.36);
+
+    /* Text hierarchy - Crisp High Contrast */
+    --text-main: #F8FAFC;
+    --text-secondary: #94A3B8;
+    --text-muted: #64748B;
+    --text-tertiary: #475569;
+    --text-accent: #38BDF8;
+    --text-highlight: #34D399;
+    --on-primary: #090D16;
+    --on-secondary: #090D16;
+
+    /* Icon hierarchy */
+    --icon-main: #E2E8F0;
+    --icon-secondary: #94A3B8;
+    --icon-muted: #64748B;
+    --icon-accent: #38BDF8;
+    --icon-on-primary: #090D16;
+
+    /* Primary & Secondary scale */
+    --primary: #38BDF8;
+    --primary-rgb: 56 189 248;
+    --primary-hover: #60CCF9;
+    --primary-active: #0EA5E9;
+    --primary-bright: #7DD3FC;
+    --primary-soft: rgba(56, 189, 248, 0.16);
+    --primary-subtle: rgba(56, 189, 248, 0.08);
+    --secondary: #818CF8;
+    --secondary-rgb: 129 140 248;
+    --secondary-hover: #99A3FA;
+    --secondary-soft: rgba(129, 140, 248, 0.16);
+
+    /* Adaptive Elevation Shadows */
+    --shadow-panel: 0 14px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-panel-floating: 0 20px 56px -8px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-card: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-card-hover: 0 12px 32px -4px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07) inset;
+    --shadow-input: 0 16px 48px rgba(0, 0, 0, 0.72), 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-input-focus: 0 20px 56px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(56, 189, 248, 0.36);
+    --shadow-popup: 0 18px 48px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-glow: 0 0 18px -2px rgba(56, 189, 248, 0.45);
+
+    /* Adaptive Status Accents */
+    --accent-cyan: #22D3EE;
+    --accent-green: #10B981;
+    --accent-emerald: #34D399;
+    --accent-orange: #FB923C;
+    --accent-amber: #FBBF24;
+    --accent-pink: #F472B6;
+    --accent-rose: #FB7185;
+    --accent-blue: #60A5FA;
+    --accent-indigo: #818CF8;
+    --accent-violet: #A78BFA;
+    --status-success-bg: rgba(16, 185, 129, 0.15);
+    --status-error-bg: rgba(244, 63, 94, 0.16);
+    --status-warning-bg: rgba(251, 191, 36, 0.16);
+
+    /* Scrollbar & Selection */
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.36);
+    --scrollbar-track: transparent;
+    --selection-bg: rgba(56, 189, 248, 0.38);
+    --selection-text: #FFFFFF;
+  }
+
+
+  html,
+  body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-app);
+    color: var(--text-main);
+    font-family: "Inter", sans-serif;
+    overscroll-behavior: none;
+  }
+
+  button, 
+  input, 
+  select, 
+  textarea,
+  a,
+  [role="button"],
+  div,
+  span {
+    outline: none !important;
+    box-shadow: none !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
+
+  ::-moz-focus-inner {
+    border: 0 !important;
+  }
+}
+
+/* ==========================================================================
+   CODEX STUDIO / CHATGPT CANVAS UI AESTHETIC
+   ========================================================================== */
+.codex-surface-card {
+  background: var(--gradient-card, var(--bg-card));
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.codex-surface-card:hover {
+  border-color: var(--border-accent);
+  background: var(--bg-card-hover);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.codex-pill-chip {
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codex-input-capsule {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-input);
+}
+
+/* Explicitly disable WebKit/Chromium focus ring & outline on chat input textarea */
+#chat-input-box,
+#chat-input-box:focus,
+#chat-input-box:focus-visible,
+#chat-input-box:focus-within,
+textarea#chat-input-box,
+textarea#chat-input-box:focus,
+textarea#chat-input-box:focus-visible {
+  outline: 0 !important;
+  outline-style: none !important;
+  outline-width: 0 !important;
+  outline-color: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-color: transparent !important;
+  -webkit-focus-ring-color: transparent !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+/* ==========================================================================
+   MATERIAL SYMBOLS ISOLATION GUARD & LOCAL FONT
+   Prevents external scripts (e.g. KiCanvas / WebGL engines) from globally
+   polluting or enlarging Material Symbols icon sizes across the entire IDE.
+   ========================================================================== */
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 100 700;
+  src: url('/fonts/material-symbols-outlined.woff2') format('woff2');
+  font-display: block;
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined' !important;
+  font-weight: normal !important;
+  font-style: normal !important;
+  line-height: 1 !important;
+  letter-spacing: normal !important;
+  text-transform: none !important;
+  display: inline-block !important;
+  white-space: nowrap !important;
+  word-wrap: normal !important;
+  direction: ltr !important;
+  -webkit-font-smoothing: antialiased !important;
+  text-rendering: optimizeLegibility !important;
+  -moz-osx-font-smoothing: grayscale !important;
+  font-feature-settings: 'liga' !important;
+}
+
+/* Specificity guards for Tailwind font-size utilities on icons */
+.material-symbols-outlined.text-\[8px\], [class*="text-\[8px\]"].material-symbols-outlined { font-size: 8px !important; }
+.material-symbols-outlined.text-\[9px\], [class*="text-\[9px\]"].material-symbols-outlined { font-size: 9px !important; }
+.material-symbols-outlined.text-\[10px\], [class*="text-\[10px\]"].material-symbols-outlined { font-size: 10px !important; }
+.material-symbols-outlined.text-\[11px\], [class*="text-\[11px\]"].material-symbols-outlined { font-size: 11px !important; }
+.material-symbols-outlined.text-\[12px\], [class*="text-\[12px\]"].material-symbols-outlined { font-size: 12px !important; }
+.material-symbols-outlined.text-\[13px\], [class*="text-\[13px\]"].material-symbols-outlined { font-size: 13px !important; }
+.material-symbols-outlined.text-\[14px\], [class*="text-\[14px\]"].material-symbols-outlined { font-size: 14px !important; }
+.material-symbols-outlined.text-\[15px\], [class*="text-\[15px\]"].material-symbols-outlined { font-size: 15px !important; }
+.material-symbols-outlined.text-\[16px\], [class*="text-\[16px\]"].material-symbols-outlined { font-size: 16px !important; }
+.material-symbols-outlined.text-\[18px\], [class*="text-\[18px\]"].material-symbols-outlined { font-size: 18px !important; }
+.material-symbols-outlined.text-\[20px\], [class*="text-\[20px\]"].material-symbols-outlined { font-size: 20px !important; }
+.material-symbols-outlined.text-\[22px\], [class*="text-\[22px\]"].material-symbols-outlined { font-size: 22px !important; }
+.material-symbols-outlined.text-\[24px\], [class*="text-\[24px\]"].material-symbols-outlined { font-size: 24px !important; }
+.material-symbols-outlined.text-\[28px\], [class*="text-\[28px\]"].material-symbols-outlined { font-size: 28px !important; }
+.material-symbols-outlined.text-\[32px\], [class*="text-\[32px\]"].material-symbols-outlined { font-size: 32px !important; }
+.material-symbols-outlined.text-xs, [class*="text-xs"].material-symbols-outlined { font-size: 0.75rem !important; }
+.material-symbols-outlined.text-sm, [class*="text-sm"].material-symbols-outlined { font-size: 0.875rem !important; }
+.material-symbols-outlined.text-base, [class*="text-base"].material-symbols-outlined { font-size: 1rem !important; }
+.material-symbols-outlined.text-lg, [class*="text-lg"].material-symbols-outlined { font-size: 1.125rem !important; }
+.material-symbols-outlined.text-xl, [class*="text-xl"].material-symbols-outlined { font-size: 1.25rem !important; }
+.material-symbols-outlined.text-2xl, [class*="text-2xl"].material-symbols-outlined { font-size: 1.5rem !important; }
+.material-symbols-outlined.text-3xl, [class*="text-3xl"].material-symbols-outlined { font-size: 1.875rem !important; }
+.material-symbols-outlined.text-4xl, [class*="text-4xl"].material-symbols-outlined { font-size: 2.25rem !important; }
+
+.font-display {
+  font-family: "Inter", sans-serif;
+}
+
+.font-outfit {
+  font-family: "Outfit", sans-serif;
+}
+
+.font-sans, .font-sans, code, pre, kbd, samp {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+}
+
+.frosted-glass {
+  background-color: var(--bg-activity);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+}
+
+/* mode-transition-enter removed — VS Code-style instant show/hide replaces animations */
+
+/* ── Global Floating Tooltip System active via GlobalTooltipProvider (Zero Overflow Clipping) ── */
+
+
+
+/* Designer Workspace Premium Tokens */
+.designer-surface {
+  background: radial-gradient(circle at 50% 50%, var(--primary-subtle) 0%, transparent 70%);
+  border: 1px solid var(--border-dim);
+}
+
+.designer-telemetry-pill {
+  background: var(--status-success-bg);
+  border: 1px solid color-mix(in srgb, var(--accent-green) 35%, transparent);
+  color: var(--accent-green);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.designer-header-glow {
+  box-shadow: var(--shadow-glow);
+}
+
+/* Standardized Modern Sleek Scrollbars across WebKit / Chromium (Tauri WebView2) */
+*::-webkit-scrollbar,
+::-webkit-scrollbar {
+  width: 6px !important;
+  height: 6px !important;
+}
+
+*::-webkit-scrollbar-track,
+::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+*::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb) !important;
+  border-radius: 9999px !important;
+}
+
+*::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover) !important;
+}
+
+*::-webkit-scrollbar-corner,
+::-webkit-scrollbar-corner {
+  background: transparent !important;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px !important;
+  height: 6px !important;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb) !important;
+  border-radius: 9999px !important;
+}
+
+.custom-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover) !important;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover) !important;
+}
+
+.custom-scrollbar-h::-webkit-scrollbar {
+  height: 4px;
+}
+
+.custom-scrollbar-h::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 2px;
+}
+
+.custom-scrollbar-h:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Sleek horizontal scrollbar for hardware component basket carousel */
+.basket-scroll-x {
+  scrollbar-width: auto;
+}
+
+.basket-scroll-x::-webkit-scrollbar {
+  height: 5px !important;
+  width: 5px !important;
+}
+
+.basket-scroll-x::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03) !important;
+  border-radius: 9999px !important;
+  margin: 0 12px !important;
+}
+
+.basket-scroll-x::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-radius: 9999px !important;
+  transition: background 0.2s ease !important;
+}
+
+.basket-scroll-x:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.30) !important;
+}
+
+.basket-scroll-x::-webkit-scrollbar-thumb:hover,
+.basket-scroll-x::-webkit-scrollbar-thumb:active {
+  background: rgba(56, 189, 248, 0.55) !important;
+}
+
+.chat-scroll-container::-webkit-scrollbar {
+  width: 4px;
+}
+
+.chat-scroll-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-scroll-container::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 4px;
+  transition: background 0.2s ease;
+}
+
+.chat-scroll-container:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.chat-scroll-container::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover) !important;
+}
+
+.pdf-scroll-container::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.pdf-scroll-container::-webkit-scrollbar-track {
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-dim);
+}
+
+.pdf-scroll-container::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 6px;
+  border: 2px solid var(--bg-panel);
+  transition: background 0.15s ease;
+}
+
+.pdf-scroll-container::-webkit-scrollbar-thumb:hover {
+  background: var(--primary) !important;
+}
+.pdf-scroll-container::-webkit-scrollbar-thumb:active {
+  background: var(--primary-active) !important;
+}
+
+/* ── Smooth Scrolling across containers (without break-wheel transforms) ── */
+.custom-scrollbar,
+.chat-scroll-container,
+.smooth-scroll,
+[class*="overflow-y-auto"] {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+.custom-scrollbar-h,
+[class*="overflow-x-auto"] {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto !important;
+}
+
+[class*="overflow-y-auto"][class*="overflow-x-auto"] {
+  overscroll-behavior-y: contain !important;
+  overscroll-behavior-x: contain !important;
+}
+
+/* Tactile instant click response without annoying bounce */
+button:active:not(:disabled),
+[role="button"]:active {
+  transform: scale(0.98);
+  transition: transform 0.04s ease-out;
+}
+
+/* Content-visibility optimization for rendering speed on long lists */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 44px;
+}
+
+/* Subtle purple glow for primary buttons - refined and professional */
+.shadow-glow {
+  box-shadow: var(--shadow-glow);
+  transition: box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.shadow-glow:hover {
+  box-shadow: var(--shadow-glow);
+}
+
+.shadow-glow:active {
+  box-shadow: var(--shadow-card);
+}
+
+/* Micro-interaction: Smooth scale on hover */
+.hover-lift {
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.hover-lift:hover {
+  transform: scale(1.02);
+}
+
+/* Micro-interaction: Smooth fade */
+.fade-in {
+  animation: fadeIn 0.15s ease-in;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Premium Header Menu Item - Derived Theme Style */
+.header-menu-item {
+  @apply px-3 py-1 rounded-md transition-all duration-200 text-xs font-medium cursor-pointer relative;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+}
+
+.header-menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+  border-color: var(--border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-card);
+}
+
+.header-menu-item.active {
+  background: var(--primary-soft);
+  color: var(--text-accent);
+  border-color: var(--border-accent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-glow);
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Chat Streaming Reveal - Human-like smoothness */
+.streaming-reveal {
+  animation: reveal-text 0.2s cubic-bezier(0.2, 0, 0.4, 1) forwards;
+}
+
+@keyframes reveal-text {
+  from { 
+    opacity: 0; 
+    filter: blur(4px);
+    transform: translateY(1px); 
+  }
+  to { 
+    opacity: 1; 
+    filter: blur(0);
+    transform: translateY(0); 
+  }
+}
+
+/* Button press feedback */
+.button-press {
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.button-press:active {
+  transform: scale(0.98);
+}
+
+/* Subtle texture overlay for depth */
+.texture-overlay {
+  position: relative;
+  overflow: hidden;
+}
+
+.texture-overlay::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-image:
+    radial-gradient(circle at 20% 50%, rgba(255, 255, 255, 0.03) 0%, transparent 50%),
+    radial-gradient(circle at 80% 80%, rgba(255, 255, 255, 0.02) 0%, transparent 50%);
+  pointer-events: none;
+}
+
+/* Smooth color transitions */
+.smooth-color {
+  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+}
+
+/* Focus ring - more subtle */
+.focus-ring:focus {
+  outline: none;
+  box-shadow:
+    0 0 0 3px rgba(168, 85, 247, 0.2);
+}
+
+/* Pulse animation for active indicators */
+.pulse-subtle {
+  animation: pulseSubtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulseSubtle {
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* Toast slide-in animation */
+@keyframes toast-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -20px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* Luminescent UI - Professional Tool Aesthetic */
+.luminescent-base {
+  @apply relative overflow-hidden transition-all duration-300;
+  background: rgba(255, 255, 255, 0.02);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.luminescent-base:hover {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.light-strip {
+  @apply absolute bottom-0 left-1/2 -translate-x-1/2 h-[1.5px] rounded-full transition-all duration-500;
+  width: 0%;
+  opacity: 0;
+}
+
+.luminescent-base:hover .light-strip,
+.luminescent-base.active .light-strip {
+  width: 60%;
+  opacity: 1;
+}
+
+.light-strip-amber {
+  background: var(--accent-amber);
+  box-shadow: 0 0 8px 1px rgba(245, 158, 11, 0.4);
+}
+
+.light-strip-emerald {
+  background: var(--accent-green);
+  box-shadow: 0 0 8px 1px rgba(16, 185, 129, 0.4);
+}
+
+@keyframes breathe-amber {
+  0%, 100% { opacity: 0.4; width: 40%; }
+  50% { opacity: 1; width: 70%; box-shadow: 0 0 12px 2px rgba(245, 158, 11, 0.6); }
+}
+
+.animate-breathe-amber {
+  animation: breathe-amber 2s ease-in-out infinite;
+}
+
+.icon-glow-amber {
+  filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.3));
+}
+
+.icon-glow-emerald {
+  filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.3));
+}
+
+/* Board selector blink animation - subtle */
+@keyframes board-blink {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+
+  50% {
+    box-shadow: 0 0 6px 2px rgba(239, 68, 68, 0.3);
+  }
+}
+
+.animate-board-blink {
+  animation: board-blink 0.6s ease-in-out 3;
+}
+
+/* Arc Electronics header/sidebar icon colorful pulse & shake when component/bundle added */
+@keyframes arc-cart-shake {
+  0% { transform: scale(1) rotate(0deg); }
+  14% { transform: scale(1.24) rotate(-14deg); }
+  28% { transform: scale(1.24) rotate(14deg); }
+  42% { transform: scale(1.18) rotate(-10deg); }
+  56% { transform: scale(1.14) rotate(8deg); }
+  72% { transform: scale(1.06) rotate(-4deg); }
+  86% { transform: scale(1.03) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes arc-cart-color-pulse {
+  0% { color: #34D399; filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.75)); }
+  35% { color: #FACC15; filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.75)); }
+  70% { color: #10B981; filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.65)); }
+  100% { color: #34D399; filter: drop-shadow(0 0 4px rgba(52, 211, 153, 0.45)); }
+}
+
+@keyframes arc-electronics-dock-glow {
+  0% {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.34), rgba(250, 204, 21, 0.28));
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.55), 0 0 8px rgba(250, 204, 21, 0.35);
+  }
+  45% {
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.30), rgba(251, 191, 36, 0.26));
+    box-shadow: 0 0 14px rgba(52, 211, 153, 0.50), 0 0 6px rgba(251, 191, 36, 0.30);
+  }
+  100% {
+    background: rgba(16, 185, 129, 0.16);
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.24);
+  }
+}
+
+.arc-electronics-dock-pulse {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.30), rgba(250, 204, 21, 0.24)) !important;
+  color: #34D399 !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.48) !important;
+  animation: arc-electronics-dock-glow 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.arc-electronics-icon-shake {
+  display: inline-block;
+  color: #34D399 !important;
+  animation:
+    arc-cart-shake 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    arc-cart-color-pulse 1.5s ease-out;
+}
+
+/* Sub-Agent directional consulting <-> responding animations */
+@keyframes arc-talk-forward {
+  0%, 100% { transform: translateX(-2px); opacity: 0.45; }
+  50% { transform: translateX(3px); opacity: 1; }
+}
+
+@keyframes arc-talk-reverse {
+  0%, 100% { transform: translateX(2px); opacity: 0.45; }
+  50% { transform: translateX(-3px); opacity: 1; }
+}
+
+.arc-talk-arrow-forward {
+  animation: arc-talk-forward 1.05s ease-in-out infinite;
+}
+
+.arc-talk-arrow-reverse {
+  animation: arc-talk-reverse 1.05s ease-in-out infinite;
+}
+
+/* ============================================================================
+   PREMIUM ANIMATIONS - Subtle & High-End
+   ============================================================================ */
+
+@layer utilities {
+  @keyframes shimmer {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+
+  .animate-shimmer {
+    background: linear-gradient(90deg, var(--primary), var(--secondary), var(--primary));
+    background-size: 200% auto;
+    animation: shimmer 10s linear infinite;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  @keyframes aura-slow {
+    0%, 100% { 
+      opacity: 0.2;
+      transform: scale(1) translate(0, 0) rotate(0deg); 
+    }
+    33% { 
+      opacity: 0.4;
+      transform: scale(1.3) translate(10%, -10%) rotate(5deg); 
+    }
+    66% { 
+      opacity: 0.3;
+      transform: scale(0.9) translate(-10%, 15%) rotate(-5deg); 
+    }
+  }
+
+  .animate-aura {
+    animation: aura-slow 25s ease-in-out infinite;
+  }
+}
+
+@keyframes skeleton-wave {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-hover) 0%,
+    var(--primary-subtle) 40%,
+    var(--bg-hover) 80%
+  );
+  background-size: 800px 100%;
+  animation: skeleton-wave 1.4s ease-in-out infinite;
+}
+
+/* ============================================================================
+   PANEL GRADIENTS - Visual Separation Between Layers
+   ============================================================================ */
+
+/* Left Panel (File Explorer, Sketchbook) */
+.panel-left {
+  background: var(--bg-sidebar) !important;
+  border-right: 1px solid var(--border-dim, rgba(255, 255, 255, 0.02)) !important;
+}
+
+/* Center Panel (Editor, Main Content) */
+.panel-center {
+  background: var(--bg-app) !important;
+}
+
+/* Right Panel (AI Chat, Properties) */
+.panel-right {
+  background: var(--bg-panel) !important;
+}
+
+/* Bottom Panel (Terminal, Output) */
+.panel-bottom {
+  background: var(--bg-sidebar) !important;
+}
+
+/* Activity bar (icon sidebar) */
+.panel-activity {
+  background: var(--bg-activity) !important;
+}
+
+/* Card backgrounds for library/board items */
+.card-item {
+  background: var(--bg-card, var(--bg-panel));
+  border: 1px solid var(--border-dim, var(--border));
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.card-item:hover {
+  border-color: var(--border);
+  background: var(--bg-activity);
+}
+
+/* Divider bars between panels - REMOVED FOR BORDERLESS UI */
+.divider-vertical {
+  width: 1px;
+}
+
+.divider-horizontal {
+  height: 1px;
+}
+
+/* ============================================================================
+   UI EFFECTS (Vignettes, Fades, Smooth Transitions)
+   ============================================================================ */
+
+.vignette-bottom {
+  mask-image: linear-gradient(to bottom, black 95%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 95%, transparent 100%);
+}
+
+.vignette-top {
+  mask-image: linear-gradient(to top, black 95%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, black 95%, transparent 100%);
+}
+
+.vignette-v {
+  /* Smoother, multi-stop gradient for buttery smooth transitions at top and bottom */
+  mask-image: linear-gradient(
+    to bottom, 
+    transparent 0%, 
+    rgba(0, 0, 0, 0.4) 3%,
+    black 10%, 
+    black 90%, 
+    rgba(0, 0, 0, 0.4) 97%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom, 
+    transparent 0%, 
+    rgba(0, 0, 0, 0.4) 3%,
+    black 10%, 
+    black 90%, 
+    rgba(0, 0, 0, 0.4) 97%,
+    transparent 100%
+  );
+}
+
+.vignette-chat {
+  /* Ultra-smooth top and bottom fade matching Monaco editor vignette standards */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.4) 1.5%,
+    black 4%,
+    black 96%,
+    rgba(0, 0, 0, 0.4) 98.5%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.4) 1.5%,
+    black 4%,
+    black 96%,
+    rgba(0, 0, 0, 0.4) 98.5%,
+    transparent 100%
+  );
+}
+
+.input-top-shadow {
+  position: relative;
+}
+
+.input-top-shadow::before {
+  display: none;
+}
+
+/* ============================================================================
+   TOOLTIP SYSTEM — Delegated to GlobalTooltipProvider
+   Uses portal rendering to prevent clipping by overflow:hidden, cards, or screen edges.
+   ============================================================================ */
+
+
+/* SONNER TOAST OVERRIDES — Derived Theme System */
+.arc-toast {
+  background: var(--bg-toast) !important;
+  border: 1px solid var(--border) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-popup) !important;
+  font-family: "Inter", sans-serif !important;
+  padding: 14px 16px !important;
+  min-width: 320px !important;
+  transition: all 0.3s cubic-bezier(0.19, 1, 0.22, 1) !important;
+}
+
+.arc-toast-success {
+  border: 1px solid color-mix(in srgb, var(--accent-emerald) 35%, transparent) !important;
+  box-shadow: var(--shadow-popup) !important;
+}
+
+.arc-toast-error {
+  border: 1px solid color-mix(in srgb, var(--accent-rose) 35%, transparent) !important;
+  box-shadow: var(--shadow-popup) !important;
+}
+
+.arc-toast-warning {
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent) !important;
+  box-shadow: var(--shadow-popup) !important;
+}
+
+.arc-toast-title {
+  color: var(--text-main) !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  margin-bottom: 3px !important;
+}
+
+.arc-toast-desc {
+  color: var(--text-secondary) !important;
+  font-size: 12px !important;
+  line-height: 1.5 !important;
+  font-weight: 400 !important;
+}
+
+.arc-toast-close {
+  position: absolute !important;
+  top: 12px !important;
+  right: 12px !important;
+  left: auto !important;
+  background: var(--bg-hover) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 50% !important;
+  color: var(--icon-secondary) !important;
+  width: 20px !important;
+  height: 20px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  opacity: 0;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  z-index: 10 !important;
+}
+
+.arc-toast-action,
+.arc-toast [data-button] {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  border-radius: 8px !important;
+  padding: 5px 12px !important;
+  border: none !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease !important;
+  margin-left: auto !important;
+  box-shadow: var(--shadow-card) !important;
+  white-space: nowrap !important;
+}
+
+.arc-toast-action:hover,
+.arc-toast [data-button]:hover {
+  background: var(--primary-hover) !important;
+  box-shadow: var(--shadow-glow) !important;
+}
+
+.arc-toast:hover .arc-toast-close {
+  opacity: 1;
+}
+
+.arc-toast-close:hover {
+  background: var(--bg-active) !important;
+  color: var(--icon-main) !important;
+  transform: scale(1.05);
+}
+
+[data-sonner-toast][data-type="success"] [data-icon] {
+  color: var(--accent-emerald) !important;
+}
+
+[data-sonner-toast][data-type="error"] [data-icon] {
+  color: var(--accent-rose) !important;
+}
+
+[data-sonner-toast][data-type="warning"] [data-icon] {
+  color: var(--accent-amber) !important;
+}
+
+[data-sonner-toast] [data-loader] {
+  border-top-color: var(--primary) !important;
+}
+
+/* Monaco editor high-contrast selection styling */
+.monaco-editor .selected-text {
+  background-color: #264F78 !important;
+}
+.monaco-editor .selectionHighlight {
+  background-color: rgba(24, 91, 158, 0.45) !important;
+}
+
+/* Monaco editor background: prevent white flash during mount */
+.monaco-editor,
+.monaco-editor-background,
+.monaco-editor .margin {
+  background-color: var(--bg-app) !important;
+}
+
+/* Ensure scrollbar track is solid and opaque so text doesn't show through it */
+.monaco-scrollable-element > .scrollbar {
+  background-color: var(--bg-app) !important;
+  opacity: 1 !important;
+}
+
+@keyframes vibrate-opacity {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1); }
+}
+.animate-vibrate-opacity {
+  animation: vibrate-opacity 1.2s ease-in-out infinite;
+}
+
+.markdown-body p,
+.markdown-body li {
+  line-height: 1.82;
+}
+
+.markdown-body li > p,
+.markdown-body li > div > p {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.markdown-body li > ul,
+.markdown-body li > ol,
+.markdown-body li > div > ul,
+.markdown-body li > div > ol {
+  margin-top: 0.45rem !important;
+  margin-bottom: 0.25rem !important;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-top: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+/* ============================================================================
+   MARKDOWN & RICH PREVIEW TEXT SELECTION STYLING (HIGH CONTRAST)
+   ============================================================================ */
+
+::selection {
+  background-color: var(--selection-bg) !important;
+  color: var(--selection-text) !important;
+  -webkit-text-fill-color: var(--selection-text) !important;
+  text-shadow: none !important;
+}
+
+::-moz-selection {
+  background-color: var(--selection-bg) !important;
+  color: var(--selection-text) !important;
+  text-shadow: none !important;
+}
+
+/* PDF TextLayer Selection Override (Keep canvas text visible without duplicate white overlay) */
+.textLayer ::selection,
+.textLayer *::selection,
+.textLayer span::selection,
+.arc-pdf-text-layer ::selection,
+.arc-pdf-text-layer *::selection,
+.arc-pdf-text-layer span::selection {
+  background-color: rgba(37, 99, 235, 0.45) !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+/* Confine text selection to PDF document while dragging mouse across screen */
+body.arc-pdf-selecting {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+body.arc-pdf-selecting .textLayer,
+body.arc-pdf-selecting .textLayer * {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+.markdown-body,
+.markdown-body * {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+.markdown-body ::selection,
+.markdown-body *::selection,
+.markdown-body::selection,
+.markdown-body p::selection,
+.markdown-body span::selection,
+.markdown-body div::selection,
+.markdown-body code::selection,
+.markdown-body pre::selection,
+.markdown-body pre span::selection,
+.markdown-body code span::selection,
+.markdown-body h1::selection,
+.markdown-body h2::selection,
+.markdown-body h3::selection,
+.markdown-body h4::selection,
+.markdown-body h5::selection,
+.markdown-body h6::selection,
+.markdown-body li::selection,
+.markdown-body td::selection,
+.markdown-body th::selection,
+.markdown-body strong::selection,
+.markdown-body em::selection,
+.markdown-body blockquote::selection,
+.markdown-body a::selection,
+.yt-transcript-container ::selection,
+.yt-transcript-container *::selection {
+  background-color: var(--selection-bg) !important;
+  color: var(--selection-text) !important;
+  -webkit-text-fill-color: var(--selection-text) !important;
+  text-shadow: none !important;
+}
+
+/* ============================================================================
+   FLOATING CARD ARCHITECTURE
+   ============================================================================ */
+
+.panel-card {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  background: var(--bg-panel);
+  border-radius: 16px;
+  border: 1px solid var(--border-dim);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+.panel-card:hover {
+  border-color: var(--border-accent);
+  box-shadow: var(--shadow-panel-floating);
+}
+
+/* ============================================================================
+   ZEN MODE TRANSITIONS - Premium Layout Shifts
+   ============================================================================ */
+
+.zen-layout-transition {
+  /* NOTE: width and margin are intentionally NOT here.
+     They are controlled by direct DOM mutation during resize (VS Code pattern).
+     Adding width here causes 0.8s jitter on every drag pixel. */
+  transition: 
+    transform 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Applied to <body> during active drag — kills ALL CSS transitions globally.
+   This is the VS Code pattern: zero CSS interference during DOM direct-mutation.
+   NOTE: Do NOT add animation:none here — stopping CSS animations causes them to
+   RESTART from frame-0 when the class is removed (mouseup), which flashes the screen. */
+.arc-resizing,
+.arc-resizing * {
+  transition: none !important;
+  user-select: none !important;
+}
+
+.arc-resizing iframe {
+  pointer-events: none !important;
+}
+
+.mode-transitioning {
+  animation: modeSwitchFade 0.22s ease-out both;
+}
+
+@keyframes modeSwitchFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+
+/* --- HARDWARE DEBUG VISUALS: INDUSTRIAL NEON --- */
+:root {
+  --debug-yellow: #fbbf24;
+  --debug-yellow-glow: rgba(251, 191, 36, 0.4);
+}
+
+@keyframes debug-line-pulse {
+  0% { background: linear-gradient(90deg, rgba(251, 191, 36, 0.2) 0%, transparent 100%); }
+  50% { background: linear-gradient(90deg, rgba(251, 191, 36, 0.35) 0%, transparent 100%); }
+  100% { background: linear-gradient(90deg, rgba(251, 191, 36, 0.2) 0%, transparent 100%); }
+}
+
+.debug-execution-line {
+  animation: debug-line-pulse 2s infinite ease-in-out;
+  border-left: 4px solid var(--debug-yellow) !important;
+  box-shadow: inset 10px 0 20px -10px var(--debug-yellow-glow);
+  z-index: 10;
+}
+
+.debug-execution-glyph {
+  background: var(--debug-yellow);
+  width: 10px !important;
+  height: 10px !important;
+  margin-top: 4px;
+  margin-left: 4px;
+  border-radius: 2px;
+  box-shadow: 0 0 12px var(--debug-yellow);
+  transform: rotate(45deg);
+  cursor: pointer;
+}
+
+.debug-execution-margin {
+  background: rgba(251, 191, 36, 0.08) !important;
+}
+
+.debug-breakpoint-glyph {
+  background: #f43f5e;
+  width: 10px !important;
+  height: 10px !important;
+  margin-top: 4px;
+  margin-left: 4px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.6);
+  cursor: pointer;
+  opacity: 0.8;
+  transition: all 0.2s ease;
+}
+
+.debug-breakpoint-glyph:hover {
+  opacity: 1;
+  transform: scale(1.2);
+}
+
+.debug-breakpoint-hint-glyph {
+  background: rgba(244, 63, 94, 0.3);
+  width: 10px !important;
+  height: 10px !important;
+  margin-top: 4px;
+  margin-left: 4px;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.monaco-editor .margin-view-overlays:hover .debug-breakpoint-hint-glyph {
+  opacity: 1;
+}
+
+@keyframes debug-pulse {
+  0%, 100% { opacity: 0.5; box-shadow: 0 0 5px var(--accent-amber); }
+  50% { opacity: 1; box-shadow: 0 0 15px var(--accent-amber); }
+}
+
+:root {
+  --debug-yellow: #fbbf24;
+}
+
+.gradient-input-box,
+.hero-gradient-input-box {
+  position: relative;
+  background: var(--gradient-input) !important;
+  border: none !important;
+  border-radius: 1rem !important;
+  box-shadow: var(--shadow-input) !important;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.gradient-input-box:focus-within,
+.hero-gradient-input-box:focus-within {
+  background: var(--gradient-input-focus) !important;
+  border: none !important;
+  box-shadow: var(--shadow-input-focus) !important;
+}
+
+/* Floating chat overlay: unified seamless surface with ZERO separation lines or nested boxes */
+[data-floating-chat-overlay="true"] .gradient-input-box,
+[data-floating-chat-overlay="true"] .hero-gradient-input-box {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+  padding-top: 0.35rem !important;
+  padding-bottom: 0.25rem !important;
+}
+
+[data-floating-chat-overlay="true"] .chat-input-box-editor {
+  min-height: 26px !important;
+  line-height: 24px !important;
+}
+
+[data-floating-chat-overlay="true"] .gradient-input-box:focus-within,
+[data-floating-chat-overlay="true"] .hero-gradient-input-box:focus-within {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+/* --- KATEX MATHEMATICAL FORMULA SIZING & CONTRAST --- */
+html body .katex,
+.katex {
+  font-size: 1.24rem !important;
+  line-height: 1.45 !important;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-rendering: auto !important;
+}
+
+html body .katex-display,
+.katex-display {
+  font-size: 1rem !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  padding: 0.9rem 0.75rem !important;
+  margin: 1.35rem 0 !important;
+  max-width: 100% !important;
+}
+
+html body .katex-display > .katex,
+.katex-display > .katex {
+  font-size: 1.56rem !important;
+  display: block !important;
+  text-align: center !important;
+}
+
+html body .katex-display .katex-html,
+.katex-display .katex-html {
+  font-size: inherit !important;
+}
+
+html body .katex .mfrac .frac-line,
+.katex .mfrac .frac-line {
+  border-bottom-width: 1.8px !important;
+}
+
+html body .katex .msupsub,
+.katex .msupsub {
+  font-size: 0.88em !important;
+}
+
+/* Global Mermaid SVG fallback rules (100% theme-variable driven) */
+.mermaid-diagram .node rect,
+.mermaid-diagram .node circle,
+.mermaid-diagram .node ellipse,
+.mermaid-diagram .node polygon,
+.mermaid-diagram .node path {
+  fill: var(--bg-elevated) !important;
+  stroke: var(--primary-bright) !important;
+  stroke-width: 1.5px !important;
+}
+
+.mermaid-diagram .edgePath path,
+.mermaid-diagram .flowchart-link,
+.mermaid-diagram path.path,
+.mermaid-diagram .transition,
+.mermaid-diagram .relation {
+  fill: none !important;
+  stroke: var(--primary-bright) !important;
+  stroke-width: 1.75px !important;
+}
+
+.mermaid-diagram .arrowheadPath,
+.mermaid-diagram marker path,
+.mermaid-diagram .marker {
+  fill: var(--primary-bright) !important;
+  stroke: var(--primary-bright) !important;
+}
+
+.mermaid-diagram .edgeLabel rect,
+.mermaid-diagram .labelBkg {
+  fill: var(--bg-card) !important;
+}
+
+.mermaid-diagram .cluster rect {
+  fill: var(--bg-panel) !important;
+  stroke: var(--border-dim) !important;
+}
+
+/* ==========================================================================
+   HIGH-PERFORMANCE RUNTIME BLUEPRINT: GPU COMPOSITING & CSS CONTAINMENT
+   ========================================================================== */
+.serial-log-container,
+.telemetry-chart-card,
+.product-grid-tile,
+.virtual-stream-viewport,
+.chat-scroll-container,
+.monaco-editor-pane {
+  contain: layout paint style;
+  content-visibility: auto;
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+/* ==========================================================================
+   STANDARD MARKDOWN TABLES: WRAP TO FIT BY DEFAULT, SCROLL WHEN MULTI-COLUMN
+   ========================================================================== */
+table,
+.prose table,
+.markdown-body table {
+  width: 100%;
+  max-width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  margin: 0;
+}
+
+table th,
+.prose th,
+.markdown-body th {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  min-width: 0;
+  max-width: 260px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+table td,
+.prose td,
+.markdown-body td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  max-width: 280px;
+  vertical-align: top;
+}
+
+table td code,
+table th code,
+.markdown-body td code,
+.markdown-body th code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Switch to smooth horizontal scroll when table has 6+ columns while keeping wrapped cells */
+table:has(tr > :nth-child(6)),
+.prose table:has(tr > :nth-child(6)),
+.markdown-body table:has(tr > :nth-child(6)) {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+
+table:has(tr > :nth-child(6)) th,
+table:has(tr > :nth-child(6)) td,
+.prose table:has(tr > :nth-child(6)) th,
+.prose table:has(tr > :nth-child(6)) td,
+.markdown-body table:has(tr > :nth-child(6)) th,
+.markdown-body table:has(tr > :nth-child(6)) td {
+  min-width: 96px;
+  max-width: 240px;
+}
+
+/* ==========================================================================
+   SOTA MINIMAL MICRO-INTERACTIONS & COMPOSABLE SPRING ANIMATION ENGINE
+   ==========================================================================
+   Powers all popovers, attached dropdowns, context menus, command palettes,
+   modals, and floating tooltips with 120fps GPU-composited spring physics.
+   ========================================================================== */
+
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-panel-glide: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes arc-sota-enter {
+  from {
+    opacity: var(--arc-enter-opacity, 1);
+    transform: translate3d(
+        var(--arc-enter-translate-x, 0),
+        var(--arc-enter-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--arc-enter-scale, 1),
+        var(--arc-enter-scale, 1),
+        1
+      );
+    filter: blur(var(--arc-enter-blur, 0px));
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes arc-sota-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  to {
+    opacity: var(--arc-exit-opacity, 0);
+    transform: translate3d(
+        var(--arc-exit-translate-x, 0),
+        var(--arc-exit-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--arc-exit-scale, 0.96),
+        var(--arc-exit-scale, 0.96),
+        1
+      );
+  }
+}
+
+.animate-in {
+  --arc-enter-opacity: 1;
+  --arc-enter-scale: 1;
+  --arc-enter-translate-x: 0px;
+  --arc-enter-translate-y: 0px;
+  --arc-enter-blur: 0px;
+  animation-name: arc-sota-enter;
+  animation-duration: 160ms;
+  animation-timing-function: var(--ease-out-expo);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.animate-out {
+  --arc-exit-opacity: 1;
+  --arc-exit-scale: 1;
+  --arc-exit-translate-x: 0px;
+  --arc-exit-translate-y: 0px;
+  animation-name: arc-sota-exit;
+  animation-duration: 130ms;
+  animation-timing-function: var(--ease-spring-snappy);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
+/* Opacity modifiers */
+.animate-in.fade-in,
+.animate-in.fade-in-0 {
+  --arc-enter-opacity: 0;
+}
+
+.animate-out.fade-out,
+.animate-out.fade-out-0 {
+  --arc-exit-opacity: 0;
+}
+
+/* Scale / Zoom modifiers (subtle optical spring depth) */
+.animate-in.zoom-in,
+.animate-in.zoom-in-95 {
+  --arc-enter-scale: 0.955;
+  --arc-enter-translate-y: 3px;
+}
+
+.animate-in.zoom-in-90 {
+  --arc-enter-scale: 0.91;
+  --arc-enter-translate-y: 4px;
+}
+
+.animate-in.zoom-in-98 {
+  --arc-enter-scale: 0.98;
+  --arc-enter-translate-y: 2px;
+}
+
+.animate-out.zoom-out,
+.animate-out.zoom-out-95 {
+  --arc-exit-scale: 0.96;
+}
+
+/* Directional Slide Modifiers */
+.animate-in.slide-in-from-top-1 {
+  --arc-enter-translate-y: -4px;
+  transform-origin: top center;
+}
+.animate-in.slide-in-from-top-2 {
+  --arc-enter-translate-y: -8px;
+  transform-origin: top center;
+}
+.animate-in.slide-in-from-top-4 {
+  --arc-enter-translate-y: -12px;
+  transform-origin: top center;
+}
+
+.animate-in.slide-in-from-bottom-1 {
+  --arc-enter-translate-y: 4px;
+  transform-origin: bottom center;
+}
+.animate-in.slide-in-from-bottom-2 {
+  --arc-enter-translate-y: 8px;
+  transform-origin: bottom center;
+}
+.animate-in.slide-in-from-bottom-4 {
+  --arc-enter-translate-y: 12px;
+  transform-origin: bottom center;
+}
+
+.animate-in.slide-in-from-left-1 {
+  --arc-enter-translate-x: -4px;
+  transform-origin: center left;
+}
+.animate-in.slide-in-from-left-2 {
+  --arc-enter-translate-x: -8px;
+  transform-origin: center left;
+}
+.animate-in.slide-in-from-left-4 {
+  --arc-enter-translate-x: -12px;
+  transform-origin: center left;
+}
+
+.animate-in.slide-in-from-right-1 {
+  --arc-enter-translate-x: 4px;
+  transform-origin: center right;
+}
+.animate-in.slide-in-from-right-2 {
+  --arc-enter-translate-x: 8px;
+  transform-origin: center right;
+}
+.animate-in.slide-in-from-right-4 {
+  --arc-enter-translate-x: 12px;
+  transform-origin: center right;
+}
+
+/* Animation Duration Overrides */
+.animate-in.duration-75  { animation-duration: 90ms; }
+.animate-in.duration-100 { animation-duration: 135ms; }
+.animate-in.duration-150 { animation-duration: 165ms; }
+.animate-in.duration-200 { animation-duration: 200ms; }
+.animate-in.duration-300 { animation-duration: 280ms; }
+
+/* Subtle interactive menu / popover item transitions */
+[role="menuitem"],
+.arc-micro-item {
+  transition:
+    background-color 110ms var(--ease-spring-snappy),
+    color 110ms var(--ease-spring-snappy),
+    transform 90ms var(--ease-spring-snappy);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .animate-out {
+    animation-duration: 1ms !important;
+  }
+}
+
+
+/* Ultra-Smooth Derived Gradient for Floating Panels (Sidebar, Chat, Workspace) */
+.smooth-panel-gradient {
+  background: var(--gradient-panel) !important;
+}
+
+/* ==========================================================================
+   Modern Web Standards & Universal UI Architecture (Baseline 2024-2025)
+   ========================================================================== */
+
+/* 1. Native Top-Layer Overlays (Dialog & Popover API with Discrete Transitions & Starting Style) */
+dialog,
+[popover] {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.16s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+  border: none !important;
+  outline: none !important;
+  background-color: var(--bg-elevated) !important;
+  color: var(--text-main) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-popup) !important;
+  margin: auto;
+}
+
+dialog[open],
+[popover]:popover-open {
+  opacity: 1;
+  transform: scale(1);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+dialog::backdrop,
+[popover]::backdrop {
+  background-color: transparent;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.16s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop,
+[popover]:popover-open::backdrop {
+  background-color: var(--bg-scrim);
+
+  @starting-style {
+    background-color: transparent;
+  }
+}
+
+/* Prevent scroll chaining behind modal dialogs without root layout thrashing */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* 2. CSS Anchor Positioning (Tethered Flyouts & Dropdowns) */
+@supports (position-area: block-end) {
+  .arc-anchor-popup[popover] {
+    position: absolute;
+    margin: 0;
+    inset: auto;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .arc-anchor-popup[popover] {
+    position: absolute;
+    margin: 0;
+    inset: auto;
+    position-try-fallbacks: flip-block, flip-inline;
+  }
+}
+
+/* Application Menubar instant switching (disables transition when peer menu is open) */
+[role="menubar"]:has(> [popover]:popover-open) > [popover] {
+  transition: none !important;
+}
+
+/* 3. View Transitions API (60fps Workspace & Tab Switching) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.15s;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 4. High-Performance Virtualization & Deferred Rendering */
+.arc-virtual-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 36px;
+}
+
+.arc-virtual-card {
+  contain: layout style;
+}
+
+.arc-cached-view {
+  content-visibility: hidden;
+}
+
+.arc-cached-view.is-active {
+  content-visibility: visible;
+}
+
+/* 5. Typography Legibility (text-wrap: balance & pretty) */
+h1, h2, h3, h4, h5, h6, .text-balance {
+  text-wrap: balance;
+}
+
+p, blockquote, .prose p, .text-pretty {
+  text-wrap: pretty;
+}
+
+/* 6. Universal UI Standards Enforcement */
+.arc-card-solid {
+  background-color: var(--bg-card) !important;
+  border: none !important;
+  border-width: 0 !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+.arc-card-floating {
+  background-color: var(--bg-elevated) !important;
+  border: none !important;
+  border-width: 0 !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-panel-floating) !important;
+}
+
+/* 7. Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  [popover] {
+    transition-duration: 0.05s !important;
+    transform: none !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* 8. Modern Native Disclosure & Accordion (details::details-content) */
+details {
+  border: none !important;
+}
+
+details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details::details-content {
+    transition: block-size 0.2s cubic-bezier(0.16, 1, 0.3, 1), content-visibility 0.2s allow-discrete;
+  }
+}
+
+/* 9. Brand-Consistent Forms & Native Switch Controls */
+:root {
+  accent-color: var(--primary);
+}
+
+input[type="checkbox"][switch] {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+/* 10. Scrollability Affordance Hints (Fades via Scroll-Driven Animations) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.arc-scroll-fade-x {
+  overflow-x: auto;
+  --fade-size: 2rem;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+  animation: arc-reveal-fade-start linear both, arc-hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+@keyframes arc-reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes arc-hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
+
+/* Override highlight.js (github-dark.css) hardcoded #0d1117 background so tool results & code snippets inherit active theme surface */
+.hljs,
+pre .hljs,
+pre code.hljs,
+code.hljs {
+  background: transparent !important;
+  background-color: transparent !important;
+  padding: 0 !important;
+}
+
+/* 11. Streaming Activity Orbital Beam Animation */
+@keyframes arc-orbital-sweep {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(260%);
+    opacity: 0.35;
+  }
+}
+
+.arc-orbital-beam {
+  will-change: transform, opacity;
+  animation: arc-orbital-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-orbital-beam {
+    animation: none;
+    transform: translateX(50%);
+  }
+}

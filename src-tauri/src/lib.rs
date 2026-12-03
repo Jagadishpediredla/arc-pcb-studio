@@ -7,19 +7,19 @@ pub mod studio_commands;
 pub mod studio_ecad_standalone;
 pub use studio_commands::file_tools;
 
-#[path = "../../../arc-ide/src-tauri/src/ecad/mod.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/ecad/mod.rs"]
 pub mod ecad;
 
-#[path = "../../../arc-ide/src-tauri/src/pcb/mod.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/pcb/mod.rs"]
 pub mod pcb;
 
-#[path = "../../../arc-ide/src-tauri/src/artifact_commands.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/artifact_commands.rs"]
 pub mod artifact_commands;
 
-#[path = "../../../arc-ide/src-tauri/src/project_memory/mod.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/project_memory/mod.rs"]
 pub mod project_memory;
 
-#[path = "../../../arc-ide/src-tauri/src/app_migrations.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/app_migrations.rs"]
 pub mod app_migrations;
 
 use std::path::{Path, PathBuf};

@@ -55,10 +55,10 @@ sha2 = "0.10"
 hex = "0.4"
 
 # Embedded in-process FastRoute autorouter crates (live-linked from arc-ide)
-fr-dsn = { path = "../../arc-ide/src-tauri/crates/fr-dsn" }
-fr-engine = { path = "../../arc-ide/src-tauri/crates/fr-engine" }
-fr-io = { path = "../../arc-ide/src-tauri/crates/fr-io" }
-fr-settings = { path = "../../arc-ide/src-tauri/crates/fr-settings" }
+fr-dsn = { path = "../vendor/arc-ide/src-tauri/crates/fr-dsn" }
+fr-engine = { path = "../vendor/arc-ide/src-tauri/crates/fr-engine" }
+fr-io = { path = "../vendor/arc-ide/src-tauri/crates/fr-io" }
+fr-settings = { path = "../vendor/arc-ide/src-tauri/crates/fr-settings" }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
