@@ -35,18 +35,40 @@ fn read_file_binary(path: String) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 
+fn decode_header_path(raw: &str) -> String {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let src = raw.as_bytes();
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == b'%' && i + 2 < src.len() {
+            if let Ok(hex) = std::str::from_utf8(&src[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    bytes.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        bytes.push(src[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 #[tauri::command]
 fn write_file_binary_raw(request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let path = request
+    let raw_path = request
         .headers()
-        .get("x-file-path")
+        .get("x-arc-file-path")
+        .or_else(|| request.headers().get("x-file-path"))
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| "Missing x-file-path header".to_string())?;
+        .ok_or_else(|| "Missing x-arc-file-path / x-file-path header".to_string())?;
+    let decoded_path = decode_header_path(raw_path);
     let body = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
         tauri::ipc::InvokeBody::Json(_) => return Err("Expected raw binary body".to_string()),
     };
-    file_tools::write_file_sync_atomic_bytes(Path::new(path), body)
+    file_tools::write_file_sync_atomic_bytes(Path::new(&decoded_path), body)
 }
 
 #[tauri::command]

@@ -178,7 +178,7 @@ export async function exportPcb3dModelFile(
       pcbPath: project.pcb_path,
       force: false,
     });
-    glbPath = res?.output_path || null;
+    glbPath = res?.artifact_paths?.[0] || null;
   }
 
   if (!glbPath) {
