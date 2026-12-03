@@ -4,6 +4,7 @@ import {
   setPaneFullscreenState,
   resetAllFullscreenPaneStates,
 } from '@arc-ide/services/fullscreenPaneTracker';
+import { StudioExportMenu } from './StudioExportMenu';
 
 interface StudioCircuitPaneProps {
   paneId?: string;
@@ -13,9 +14,8 @@ interface StudioCircuitPaneProps {
  * StudioCircuitPane — Borderless single-surface Circuit workspace for ARC Circuit.
  *
  * Eliminates the redundant multi-tab `CIRCUIT` header bar and 4-block split-pane
- * controls, replacing them with a single clean Fullscreen toggle button aligned
- * directly in the top-right of the Circuit toolbar while preserving the Bottom
- * Floating Chat Overlay in fullscreen mode.
+ * controls, placing clean standalone Export and Fullscreen actions directly in the
+ * top-right of the Circuit toolbar while supporting Bottom Floating Chat in fullscreen.
  */
 export const StudioCircuitPane: React.FC<StudioCircuitPaneProps> = React.memo(
   ({ paneId = 'arc-circuit-main-pane' }) => {
@@ -67,19 +67,22 @@ export const StudioCircuitPane: React.FC<StudioCircuitPaneProps> = React.memo(
             : 'arc-circuit-pane relative flex-1 min-w-0 h-full flex flex-col rounded-[14px] bg-[#161B24] overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
         }
       >
-        {/* Fullscreen toggle button aligned cleanly in the top-right of the ECAD toolbar */}
-        <button
-          type="button"
-          onClick={handleToggleFullscreen}
-          title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-          aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-          data-studio-fullscreen-btn="true"
-          className="absolute top-[5px] right-2.5 z-40 h-7 w-7 rounded-lg flex items-center justify-center bg-transparent hover:bg-white/[0.08] text-[#94A3B8] hover:text-white transition-colors cursor-pointer border-0 outline-none"
-        >
-          <span className="material-symbols-outlined text-[16px] leading-none">
-            {isFullscreen ? 'close_fullscreen' : 'open_in_full'}
-          </span>
-        </button>
+        {/* Top-right Export dropdown + Fullscreen toggle aligned inside the ECAD toolbar */}
+        <div className="absolute top-[10px] right-2.5 z-40 flex items-center gap-1.5">
+          <StudioExportMenu />
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            data-studio-fullscreen-btn="true"
+            className="h-7 w-7 rounded-[8px] flex items-center justify-center bg-transparent hover:bg-white/[0.08] text-[#94A3B8] hover:text-white transition-colors cursor-pointer border-0 outline-none"
+          >
+            <span className="material-symbols-outlined text-[16px] leading-none">
+              {isFullscreen ? 'close_fullscreen' : 'open_in_full'}
+            </span>
+          </button>
+        </div>
 
         <div className="flex-1 min-h-0 w-full flex flex-col relative overflow-hidden">
           <EcadWorkspace isActive={true} />

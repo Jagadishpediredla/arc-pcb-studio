@@ -23,7 +23,7 @@ html, body, #root {
 /* Reserve clean right-side space in ECAD top toolbar for the integrated Fullscreen button */
 .arc-circuit-pane [data-ecad-toolbar="true"],
 .arc-circuit-pane > div > div > div:first-child {
-  padding-right: 40px;
+  padding-right: 124px;
 }
 
 /* Borderless elevated chat command box */
