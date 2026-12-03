@@ -310,7 +310,7 @@ pub fn run() {
             pcb::arc_pcb_get_board_info,
             pcb::arc_pcb_edit_and_verify,
             ];
-            move |invoke| match studio_ecad_standalone::try_handle_invoke(invoke) {
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| match studio_ecad_standalone::try_handle_invoke(invoke) {
                 Ok(()) => true,
                 Err(invoke) => base_handler(invoke),
             }
