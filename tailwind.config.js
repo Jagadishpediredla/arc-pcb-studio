@@ -6,6 +6,11 @@ export default {
         "../arc-ide/src/components/ecad/**/*.{js,ts,jsx,tsx}",
         "../arc-ide/src/components/CircuitRenderer/**/*.{js,ts,jsx,tsx}",
         "../arc-ide/src/components/Chat/**/*.{js,ts,jsx,tsx}",
+        "../arc-ide/src/components/SplashScreen.tsx",
+        "../arc-ide/src/components/Modals/**/*.{js,ts,jsx,tsx}",
+        "../arc-ide/src/components/Tools/**/*.{js,ts,jsx,tsx}",
+        "../arc-ide/src/components/Header/**/*.{js,ts,jsx,tsx}",
+        "../arc-ide/src/components/Editor/**/*.{js,ts,jsx,tsx}",
         "../arc-ide/src/components/Common/**/*.{js,ts,jsx,tsx}",
     ],
     darkMode: 'class',
@@ -84,6 +89,7 @@ export default {
             },
             fontFamily: {
                 spacex: [
+                    "SpaceX",
                     "Inter",
                     "-apple-system",
                     "BlinkMacSystemFont",

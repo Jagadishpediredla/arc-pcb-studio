@@ -3,12 +3,24 @@
 #![recursion_limit = "256"]
 
 pub mod cli_paths;
+pub mod studio_commands;
+pub mod studio_ecad_standalone;
+pub use studio_commands::file_tools;
 
 #[path = "../../../arc-ide/src-tauri/src/ecad/mod.rs"]
 pub mod ecad;
 
 #[path = "../../../arc-ide/src-tauri/src/pcb/mod.rs"]
 pub mod pcb;
+
+#[path = "../../../arc-ide/src-tauri/src/artifact_commands.rs"]
+pub mod artifact_commands;
+
+#[path = "../../../arc-ide/src-tauri/src/project_memory/mod.rs"]
+pub mod project_memory;
+
+#[path = "../../../arc-ide/src-tauri/src/app_migrations.rs"]
+pub mod app_migrations;
 
 use std::path::{Path, PathBuf};
 
@@ -34,18 +46,19 @@ fn write_file_binary_raw(request: tauri::ipc::Request<'_>) -> Result<(), String>
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
         tauri::ipc::InvokeBody::Json(_) => return Err("Expected raw binary body".to_string()),
     };
-    if let Some(parent) = Path::new(path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(path, body).map_err(|e| format!("Failed to write {}: {}", path, e))
+    file_tools::write_file_sync_atomic_bytes(Path::new(path), body)
 }
 
 #[tauri::command]
-fn write_file_binary(path: String, contents: Vec<u8>) -> Result<(), String> {
-    if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, contents).map_err(|e| format!("Failed to write {}: {}", path, e))
+fn write_file_binary(
+    path: String,
+    data: Option<Vec<u8>>,
+    contents: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let bytes = data
+        .or(contents)
+        .ok_or_else(|| "Missing binary data payload".to_string())?;
+    file_tools::write_file_sync_atomic_bytes(Path::new(&path), &bytes)
 }
 
 #[tauri::command]
@@ -60,10 +73,7 @@ fn read_file_text(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn write_file(path: String, content: String) -> Result<(), String> {
-    if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, content).map_err(|e| format!("Failed to write {}: {}", path, e))
+    file_tools::write_file_sync_atomic_bytes(Path::new(&path), content.as_bytes())
 }
 
 #[tauri::command]
@@ -132,20 +142,7 @@ fn copy_path(src: String, dst: String) -> Result<(), String> {
 
 #[tauri::command]
 fn list_directory(path: String) -> Result<Vec<serde_json::Value>, String> {
-    let entries = std::fs::read_dir(&path)
-        .map_err(|e| format!("Failed reading directory {}: {}", path, e))?;
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let meta = entry.metadata().ok();
-        out.push(serde_json::json!({
-            "name": entry.file_name().to_string_lossy().to_string(),
-            "path": p.to_string_lossy().to_string(),
-            "isDir": p.is_dir(),
-            "size": meta.map(|m| m.len()).unwrap_or(0),
-        }));
-    }
-    Ok(out)
+    studio_commands::read_directory(path)
 }
 
 #[tauri::command]
@@ -183,10 +180,16 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(ecad::EcadState::new())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(
+            tauri_plugin_sql::Builder::new()
+                .add_migrations("sqlite:arduino_ide.db", app_migrations::sql_migrations())
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             read_file_binary_raw,
             read_file_binary,
@@ -205,18 +208,64 @@ pub fn run() {
             copy_path,
             list_directory,
             reveal_in_explorer,
-            ecad::commands::ecad_check_dependencies,
-            ecad::commands::ecad_detect_kicad,
-            ecad::commands::ecad_set_kicad_path,
-            ecad::commands::ecad_install_kicad,
-            ecad::commands::ecad_check_autorouter,
-            ecad::commands::ecad_prepare_kicad_mcp_env,
+            studio_commands::read_file_legacy,
+            studio_commands::write_file_legacy,
+            studio_commands::write_file_atomic,
+            studio_commands::create_dir,
+            studio_commands::delete_directory,
+            studio_commands::read_binary_file,
+            studio_commands::write_binary_file,
+            studio_commands::read_directory,
+            studio_commands::list_files,
+            studio_commands::list_files_recursive,
+            studio_commands::join_paths,
+            studio_commands::read_file_smart,
+            studio_commands::get_file_read_metadata,
+            studio_commands::open_file_external,
+            studio_commands::ping,
+            studio_commands::get_system_info,
+            studio_commands::exit_app,
+            studio_commands::set_taskbar_progress,
+            studio_commands::update_desktop_status,
+            studio_commands::consume_pending_open_path,
+            studio_commands::proxy_fetch,
+            studio_commands::proxy_fetch_binary,
+            studio_commands::proxy_fetch_post,
+            artifact_commands::artifact_create_session,
+            artifact_commands::artifact_list_sessions,
+            artifact_commands::artifact_list,
+            artifact_commands::artifact_get,
+            artifact_commands::artifact_save,
+            artifact_commands::artifact_delete,
+            artifact_commands::artifact_delete_session,
+            artifact_commands::artifact_get_session_dir,
+            artifact_commands::session_set_name,
+            artifact_commands::session_get_upload_dir,
+            artifact_commands::session_get_logs_dir,
+            artifact_commands::session_save_messages,
+            artifact_commands::session_read_messages,
+            artifact_commands::artifact_get_current_session,
+            artifact_commands::artifact_set_current_session,
+            artifact_commands::artifact_list_versions,
+            artifact_commands::artifact_get_version,
+            artifact_commands::artifact_rollback,
+            project_memory::project_memory_list,
+            project_memory::project_memory_read,
+            project_memory::project_memory_search,
+            project_memory::project_memory_write_file,
+            project_memory::project_memory_delete_file,
+            studio_ecad_standalone::ecad_check_dependencies,
+            studio_ecad_standalone::ecad_detect_kicad,
+            studio_ecad_standalone::ecad_set_kicad_path,
+            studio_ecad_standalone::ecad_install_kicad,
+            studio_ecad_standalone::ecad_check_autorouter,
+            studio_ecad_standalone::ecad_prepare_kicad_mcp_env,
             ecad::commands::ecad_open_project,
             ecad::commands::ecad_stop_watch_project,
-            ecad::commands::ecad_open_in_kicad,
+            studio_ecad_standalone::ecad_open_in_kicad,
             ecad::commands::ecad_render_schematic,
             ecad::commands::ecad_render_pcb_2d,
-            ecad::commands::ecad_render_pcb_3d,
+            studio_ecad_standalone::ecad_render_pcb_3d,
             ecad::commands::ecad_get_components_and_nets,
             ecad::commands::ecad_get_schematic_ast,
             ecad::commands::ecad_inspect_schematic,
@@ -269,5 +318,5 @@ pub fn run() {
             pcb::arc_pcb_edit_and_verify,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running ARC PCB Studio");
+        .expect("error while running ARC Circuit");
 }

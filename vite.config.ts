@@ -1,13 +1,34 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import fs from 'fs';
 
-const ARC_IDE_SRC = path.resolve(__dirname, '../arc-ide/src');
+const VENDORED_ARC_IDE_SRC = path.resolve(__dirname, 'vendor/arc-ide/src');
+const VENDORED_ARC_IDE_PUBLIC = path.resolve(__dirname, 'vendor/arc-ide/public');
+const USE_VENDORED =
+  process.env.ARC_STANDALONE_VENDOR === '1' ||
+  (!fs.existsSync(path.resolve(__dirname, '../arc-ide/src')) && fs.existsSync(VENDORED_ARC_IDE_SRC));
+
+const ARC_IDE_ROOT = USE_VENDORED
+  ? path.resolve(__dirname, 'vendor/arc-ide')
+  : path.resolve(__dirname, '../arc-ide');
+const ARC_IDE_SRC = USE_VENDORED ? VENDORED_ARC_IDE_SRC : path.resolve(__dirname, '../arc-ide/src');
+const ARC_IDE_PUBLIC = USE_VENDORED ? VENDORED_ARC_IDE_PUBLIC : path.resolve(__dirname, '../arc-ide/public');
+
 const STANDALONE_SERVER_CONFIG = path.resolve(__dirname, 'src/standaloneServerConfig.ts');
+const STUDIO_CHAT_MODEL_CONTENT = path.resolve(__dirname, 'src/components/StudioChatModelContent.tsx');
+const STUDIO_CLOUD_VOICE_CONFIG = path.resolve(__dirname, 'src/services/studioCloudVoiceConfig.ts');
+const STUDIO_ATTACH_MENU = path.resolve(__dirname, 'src/components/chat/StudioChatInputAttachMenu.tsx');
+const STUDIO_FOOTER_TOOLBAR = path.resolve(__dirname, 'src/components/chat/StudioChatInputFooterToolbar.tsx');
+const STUDIO_DISABLED_POPUPS = path.resolve(__dirname, 'src/components/chat/StudioDisabledPopups.tsx');
 
 /**
- * Forces all live-sourced arc-ide modules to use ARC PCB Studio's
- * Cloud-Run-only serverConfig without modifying arc-ide itself.
+ * Non-invasive ARC Circuit subsystem overrides applied over live-sourced arc-ide modules
+ * without modifying a single file inside arc-ide:
+ * 1. Cloud-Run-only serverConfig
+ * 2. Cloud-only Voice (STT/TTS) — removes local/cloud voice settings & local model prompts
+ * 3. Tailored Chat Input: Plus menu (Image & File only), no / Slash Commands, no @ Add Context
+ * 4. Animated KiCad CDN Schematic Components showcase appended to ChatModelContent
  */
 function standaloneCloudOverridePlugin(): Plugin {
   return {
@@ -15,6 +36,8 @@ function standaloneCloudOverridePlugin(): Plugin {
     enforce: 'pre',
     resolveId(source, importer) {
       if (!importer) return null;
+      const normImporter = importer.replace(/\\/g, '/');
+
       if (
         source.endsWith('/serverConfig') ||
         source.endsWith('/serverConfig.ts') ||
@@ -24,20 +47,73 @@ function standaloneCloudOverridePlugin(): Plugin {
       ) {
         return STANDALONE_SERVER_CONFIG;
       }
+
+      if (
+        (source === './node/ChatModelContent' || source === './node/ChatModelContent.tsx') &&
+        normImporter.endsWith('/components/Chat/ChatNode.tsx')
+      ) {
+        return STUDIO_CHAT_MODEL_CONTENT;
+      }
+
+      if (
+        (source === './moonshineEcosystem' ||
+          source.endsWith('/voice/moonshineEcosystem') ||
+          source.endsWith('/voice/moonshineEcosystem.ts')) &&
+        !normImporter.endsWith('/studioCloudVoiceConfig.ts')
+      ) {
+        return STUDIO_CLOUD_VOICE_CONFIG;
+      }
+
+      if (
+        (source === './ChatInputAttachMenu' || source === './input/ChatInputAttachMenu') &&
+        normImporter.includes('/components/Chat/') &&
+        !normImporter.endsWith('/StudioChatInputAttachMenu.tsx')
+      ) {
+        return STUDIO_ATTACH_MENU;
+      }
+
+      if (
+        (source === './ChatInputFooterToolbar' || source === './input/ChatInputFooterToolbar') &&
+        normImporter.includes('/components/Chat/') &&
+        !normImporter.endsWith('/StudioChatInputFooterToolbar.tsx')
+      ) {
+        return STUDIO_FOOTER_TOOLBAR;
+      }
+
+      if (
+        (source === './input/SlashMenuPopup' ||
+          source === './SlashMenuPopup' ||
+          source === './input/AtMenuPopup' ||
+          source === './AtMenuPopup') &&
+        normImporter.includes('/components/Chat/')
+      ) {
+        return STUDIO_DISABLED_POPUPS;
+      }
+
       return null;
     },
   };
 }
 
 export default defineConfig({
-  publicDir: path.resolve(__dirname, '../arc-ide/public'),
+  publicDir: ARC_IDE_PUBLIC,
   plugins: [standaloneCloudOverridePlugin(), react()],
   define: {
     global: 'globalThis',
   },
   resolve: {
-    dedupe: ['react', 'react-dom', 'zustand', 'three', 'framer-motion', 'lucide-react', 'firebase'],
+    dedupe: [
+      'react',
+      'react-dom',
+      'zustand',
+      'three',
+      'framer-motion',
+      'lucide-react',
+      'firebase',
+      'sonner',
+    ],
     alias: {
+      '@arc-ide-direct': ARC_IDE_SRC,
       '@arc-ide': ARC_IDE_SRC,
       'motion/react': 'framer-motion',
       motion: 'framer-motion',
@@ -49,7 +125,7 @@ export default defineConfig({
     port: 1425,
     strictPort: true,
     fs: {
-      allow: ['.', path.resolve(__dirname, '../arc-ide')],
+      allow: ['.', ARC_IDE_ROOT],
     },
   },
 });
