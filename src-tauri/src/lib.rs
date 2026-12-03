@@ -190,7 +190,8 @@ pub fn run() {
                 .add_migrations("sqlite:arduino_ide.db", app_migrations::sql_migrations())
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let base_handler = tauri::generate_handler![
             read_file_binary_raw,
             read_file_binary,
             write_file_binary_raw,
@@ -254,18 +255,10 @@ pub fn run() {
             project_memory::project_memory_search,
             project_memory::project_memory_write_file,
             project_memory::project_memory_delete_file,
-            studio_ecad_standalone::ecad_check_dependencies,
-            studio_ecad_standalone::ecad_detect_kicad,
-            studio_ecad_standalone::ecad_set_kicad_path,
-            studio_ecad_standalone::ecad_install_kicad,
-            studio_ecad_standalone::ecad_check_autorouter,
-            studio_ecad_standalone::ecad_prepare_kicad_mcp_env,
             ecad::commands::ecad_open_project,
             ecad::commands::ecad_stop_watch_project,
-            studio_ecad_standalone::ecad_open_in_kicad,
             ecad::commands::ecad_render_schematic,
             ecad::commands::ecad_render_pcb_2d,
-            studio_ecad_standalone::ecad_render_pcb_3d,
             ecad::commands::ecad_get_components_and_nets,
             ecad::commands::ecad_get_schematic_ast,
             ecad::commands::ecad_inspect_schematic,
@@ -316,7 +309,12 @@ pub fn run() {
             pcb::arc_pcb_lint_and_snapshot_raw_sexpr,
             pcb::arc_pcb_get_board_info,
             pcb::arc_pcb_edit_and_verify,
-        ])
+            ];
+            move |invoke| match studio_ecad_standalone::try_handle_invoke(invoke) {
+                Ok(()) => true,
+                Err(invoke) => base_handler(invoke),
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running ARC Circuit");
 }

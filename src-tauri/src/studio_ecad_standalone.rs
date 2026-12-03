@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use tauri::{AppHandle, State};
+use serde::Deserialize;
+use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 
 use crate::ecad::install::{
     DependencyItemStatus, DependencyReport, KiCadCapabilities, KiCadInstallation,
@@ -8,7 +9,6 @@ use crate::ecad::install::{
 use crate::ecad::mcp_bridge::KiCadMcpEnvSpec;
 use crate::ecad::native_router::AutorouterStatus;
 use crate::ecad::render::{render_pcb_glb_with_options, try_cached_pcb_3d_glb, EcadRenderResult};
-use crate::ecad::EcadState;
 
 fn build_standalone_installation() -> KiCadInstallation {
     KiCadInstallation {
@@ -50,66 +50,33 @@ fn build_standalone_report() -> DependencyReport {
     }
 }
 
-/// Reports 100% verified standalone native Rust ECAD engine — suppresses all external KiCad CLI prompts.
-#[tauri::command]
-pub async fn ecad_check_dependencies(
-    _state: State<'_, EcadState>,
-) -> Result<DependencyReport, String> {
-    Ok(build_standalone_report())
-}
-
-#[tauri::command]
-pub async fn ecad_detect_kicad(
-    _state: State<'_, EcadState>,
-) -> Result<Vec<KiCadInstallation>, String> {
-    Ok(vec![build_standalone_installation()])
-}
-
-#[tauri::command]
-pub async fn ecad_set_kicad_path(
-    _state: State<'_, EcadState>,
-    _path: Option<String>,
-) -> Result<DependencyReport, String> {
-    Ok(build_standalone_report())
-}
-
-#[tauri::command]
-pub async fn ecad_install_kicad(
-    _app: AppHandle,
-    _state: State<'_, EcadState>,
-    _slim: Option<bool>,
-) -> Result<DependencyReport, String> {
-    Ok(build_standalone_report())
-}
-
-#[tauri::command]
-pub async fn ecad_check_autorouter() -> Result<AutorouterStatus, String> {
-    Ok(AutorouterStatus {
-        installed: true,
-        source: "embedded".to_string(),
-        path: None,
-        version: "ARC Embedded FastRoute (Rust)".to_string(),
-    })
-}
-
-#[tauri::command]
-pub async fn ecad_prepare_kicad_mcp_env() -> Result<KiCadMcpEnvSpec, String> {
-    Ok(KiCadMcpEnvSpec {
-        command: String::new(),
-        args: Vec::new(),
-        env: HashMap::new(),
-        mcp_json_updated: false,
-    })
-}
-
-/// Safely reveals the project or board file in OS Explorer instead of requiring external KiCad desktop app.
-#[tauri::command]
-pub async fn ecad_open_in_kicad(
-    _state: State<'_, EcadState>,
+#[derive(Deserialize)]
+struct OpenInKicadArgs {
     path: String,
-    _target: Option<String>,
-) -> Result<(), String> {
-    let p = Path::new(&path);
+}
+
+#[derive(Deserialize)]
+struct RenderPcb3dArgs {
+    #[serde(alias = "project_root")]
+    #[serde(rename = "projectRoot")]
+    project_root: String,
+    #[serde(alias = "pcb_path")]
+    #[serde(rename = "pcbPath")]
+    pcb_path: String,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+fn parse_json_args<T: for<'de> Deserialize<'de>>(body: &InvokeBody) -> Result<T, String> {
+    match body {
+        InvokeBody::Json(val) => serde_json::from_value(val.clone())
+            .map_err(|e| format!("Invalid command arguments: {}", e)),
+        InvokeBody::Raw(_) => Err("Expected JSON invoke arguments".to_string()),
+    }
+}
+
+fn reveal_path_in_os(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
     if !p.exists() {
         return Err(format!("Path does not exist: {}", path));
     }
@@ -122,7 +89,7 @@ pub async fn ecad_open_in_kicad(
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+        let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -130,22 +97,18 @@ pub async fn ecad_open_in_kicad(
         let dir = if p.is_file() {
             p.parent().unwrap_or(p).to_string_lossy().to_string()
         } else {
-            path
+            path.to_string()
         };
         let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
         return Ok(());
     }
 }
 
-/// Pure-Rust standalone 3D PCB GLB render (never spawns external `kicad-cli`, hydrates CDN 3D models directly).
-#[tauri::command]
-pub async fn ecad_render_pcb_3d(
-    _app: AppHandle,
-    _state: State<'_, EcadState>,
+async fn render_pcb_3d_standalone(
     project_root: String,
     pcb_path: String,
     force: Option<bool>,
-) -> Result<EcadRenderResult, String> {
+) -> Result<EcadRenderResult, InvokeError> {
     let ver = "arc-native-standalone-v1".to_string();
     if !force.unwrap_or(false) {
         let ver_c = ver.clone();
@@ -159,7 +122,6 @@ pub async fn ecad_render_pcb_3d(
             return Ok(hit);
         }
     }
-
     render_pcb_glb_with_options(
         "",
         &ver,
@@ -168,4 +130,62 @@ pub async fn ecad_render_pcb_3d(
         force.unwrap_or(false),
     )
     .await
+    .map_err(InvokeError::from)
+}
+
+/// Intercepts KiCad-CLI-dependent ECAD commands at the Tauri IPC router boundary so
+/// ARC Circuit runs 100% standalone using pure Rust without colliding with `ecad::commands`
+/// `#[macro_export]` symbols in `arc-ide`.
+pub fn try_handle_invoke(invoke: Invoke) -> Result<(), Invoke> {
+    match invoke.message.command() {
+        "ecad_check_dependencies" | "ecad_set_kicad_path" | "ecad_install_kicad" => {
+            invoke.resolver.resolve(build_standalone_report());
+            Ok(())
+        }
+        "ecad_detect_kicad" => {
+            invoke.resolver.resolve(vec![build_standalone_installation()]);
+            Ok(())
+        }
+        "ecad_check_autorouter" => {
+            invoke.resolver.resolve(AutorouterStatus {
+                installed: true,
+                source: "embedded".to_string(),
+                path: None,
+                version: "ARC Embedded FastRoute (Rust)".to_string(),
+            });
+            Ok(())
+        }
+        "ecad_prepare_kicad_mcp_env" => {
+            invoke.resolver.resolve(KiCadMcpEnvSpec {
+                command: String::new(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                mcp_json_updated: false,
+            });
+            Ok(())
+        }
+        "ecad_open_in_kicad" => {
+            match parse_json_args::<OpenInKicadArgs>(invoke.message.payload())
+                .and_then(|args| reveal_path_in_os(&args.path))
+            {
+                Ok(()) => invoke.resolver.resolve(()),
+                Err(err) => invoke.resolver.reject(err),
+            }
+            Ok(())
+        }
+        "ecad_render_pcb_3d" => {
+            match parse_json_args::<RenderPcb3dArgs>(invoke.message.payload()) {
+                Ok(args) => {
+                    invoke.resolver.respond_async(render_pcb_3d_standalone(
+                        args.project_root,
+                        args.pcb_path,
+                        args.force,
+                    ));
+                }
+                Err(err) => invoke.resolver.reject(err),
+            }
+            Ok(())
+        }
+        _ => Err(invoke),
+    }
 }
