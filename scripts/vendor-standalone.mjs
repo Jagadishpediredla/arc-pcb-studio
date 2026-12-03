@@ -52,7 +52,12 @@ const RUST_COPY_ITEMS = [
   'src-tauri/src/artifact_commands.rs',
   'src-tauri/src/project_memory',
   'src-tauri/src/app_migrations.rs',
-  'src-tauri/resources/ecad',
+  'src-tauri/resources/ecad/pcbnew_worker.py',
+  'src-tauri/resources/ecad/pcbnew_interop.py',
+  'src-tauri/resources/ecad/pcbnew_layout_helpers.py',
+  'src-tauri/resources/ecad/pcbnew_text_and_align.py',
+  'src-tauri/resources/ecad/kicad_pcb_ast.py',
+  'src-tauri/resources/ecad/pcb_script_sdk.py',
   'src-tauri/crates/fr-dsn',
   'src-tauri/crates/fr-engine',
   'src-tauri/crates/fr-geom',
@@ -93,8 +98,10 @@ function extractSpecifiers(content, ext) {
     return [...specs];
   }
   const patterns = [
-    /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /import\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\bfrom\s+['"]([^'"]+)['"]/g,
+    /(?:^|[;\r\n])\s*import\s+['"]([^'"]+)['"]/g,
+    /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /new\s+URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g,
   ];
   for (const re of patterns) {
     for (const m of content.matchAll(re)) {
