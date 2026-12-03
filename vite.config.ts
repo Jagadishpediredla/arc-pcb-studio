@@ -21,6 +21,7 @@ const STUDIO_CLOUD_VOICE_CONFIG = path.resolve(__dirname, 'src/services/studioCl
 const STUDIO_ATTACH_MENU = path.resolve(__dirname, 'src/components/chat/StudioChatInputAttachMenu.tsx');
 const STUDIO_FOOTER_TOOLBAR = path.resolve(__dirname, 'src/components/chat/StudioChatInputFooterToolbar.tsx');
 const STUDIO_DISABLED_POPUPS = path.resolve(__dirname, 'src/components/chat/StudioDisabledPopups.tsx');
+const STUDIO_OFFICE_SUITE_STUB = path.resolve(__dirname, 'src/components/StudioOfficeSuiteStub.tsx');
 
 /**
  * Non-invasive ARC Circuit subsystem overrides applied over live-sourced arc-ide modules
@@ -90,6 +91,13 @@ function standaloneCloudOverridePlugin(): Plugin {
         return STUDIO_DISABLED_POPUPS;
       }
 
+      if (
+        source.endsWith("/arc_office_suite") ||
+        source.endsWith("/arc_office_suite/index") ||
+        source.endsWith("/arc_office_suite/index.ts")
+      ) {
+        return STUDIO_OFFICE_SUITE_STUB;
+      }
       return null;
     },
   };

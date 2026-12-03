@@ -41,6 +41,11 @@ const RESOLVE_EXTS = [
   '/index.jsx',
 ];
 
+const EXTRA_ASSET_DIRS = [
+  'docs/pico_pcb',
+  'docs/pico_schematic',
+];
+
 const RUST_COPY_ITEMS = [
   'src-tauri/src/ecad',
   'src-tauri/src/pcb',
@@ -234,6 +239,12 @@ for (const absFile of frontendFiles) {
 const pubStats = copyTree(path.join(ARC_IDE_ROOT, 'public'), path.join(VENDOR_ROOT, 'public'));
 totalFiles += pubStats.files;
 totalBytes += pubStats.bytes;
+
+for (const relDocDir of EXTRA_ASSET_DIRS) {
+  const st = copyTree(path.join(ARC_IDE_ROOT, relDocDir), path.join(VENDOR_ROOT, relDocDir));
+  totalFiles += st.files;
+  totalBytes += st.bytes;
+}
 
 let rustFiles = 0;
 for (const relItem of RUST_COPY_ITEMS) {
