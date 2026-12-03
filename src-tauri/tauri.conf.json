@@ -101,7 +101,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "../examples/**/*"
+      "../examples/**/*",
+      "resources/ecad/*.py"
     ]
   }
 }

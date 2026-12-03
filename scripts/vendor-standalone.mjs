@@ -264,6 +264,23 @@ for (const relItem of RUST_COPY_ITEMS) {
   totalBytes += st.bytes;
 }
 
+// Also mirror Python PCB workers into src-tauri/resources/ecad so CARGO_MANIFEST_DIR & Tauri resources resolve them directly
+const PY_WORKER_ITEMS = [
+  'src-tauri/resources/ecad/pcbnew_worker.py',
+  'src-tauri/resources/ecad/pcbnew_interop.py',
+  'src-tauri/resources/ecad/pcbnew_layout_helpers.py',
+  'src-tauri/resources/ecad/pcbnew_text_and_align.py',
+  'src-tauri/resources/ecad/kicad_pcb_ast.py',
+  'src-tauri/resources/ecad/pcb_script_sdk.py',
+];
+for (const relPy of PY_WORKER_ITEMS) {
+  const srcPy = path.join(ARC_IDE_ROOT, relPy);
+  const dstPy = path.join(STUDIO_ROOT, relPy);
+  if (fs.existsSync(srcPy)) {
+    copyFileEnsureDir(srcPy, dstPy);
+  }
+}
+
 if (REWRITE) {
   console.log('Rewriting project paths to use ./vendor/arc-ide ...');
   rewritePaths(true);
