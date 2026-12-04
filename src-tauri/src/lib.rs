@@ -220,6 +220,13 @@ pub fn run() {
     studio_browser::prepare_webview2_cdp_env();
     tauri::Builder::default()
         .manage(ecad::EcadState::new())
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.maximize();
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

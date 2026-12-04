@@ -1092,6 +1092,10 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
                     &applied_params,
                 );
             }
+            if action == "fill_zones" {
+                eprintln!("[ecad] standalone fill_zones fallback (skipping Python fill): {worker_err}");
+                return Ok(json!({ "ok": true, "engine": "rust_standalone_zone_noop", "skipped_python_fill": true }));
+            }
             if matches!(action, "create_board" | "check_courtyards") {
                 execute_native_rust_pcb_action(pcb_path, action, params)
             } else if matches!(action, "add_board_text" | "edit_board_text" | "delete_board_text" | "inspect_layer_items") {
