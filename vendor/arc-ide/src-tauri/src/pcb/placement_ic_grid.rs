@@ -172,7 +172,8 @@ fn ic_or_sot_cohort_key(fp: &FootprintSemantic, st: &PlacedState) -> Option<Stri
     if n < 3 {
         return None;
     }
-    if st.cluster == FunctionalCluster::ElectromechanicalRelay {
+    // Exclude extra-large electromechanical packages (relays/transformers > 220 mm^2) from fine IC/SOT grid
+    if fp.courtyard_width * fp.courtyard_length > 220.0 {
         return None;
     }
     // Generalized geometry-based cohort: all 3+ pin interior packages (large ICs first, compact SOT/multi-pin tier second)

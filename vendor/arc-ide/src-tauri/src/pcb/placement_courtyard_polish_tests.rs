@@ -66,7 +66,7 @@ fn scattered_2x2_cluster_forms_clean_2d_courtyard_matrix() {
         mk_part("D4", 23.6, 21.3, 3.0, 2.0, 3, 30),
     ];
     let mut states: Vec<PlacedState> = fps.iter().enumerate()
-        .map(|(i, f)| mk_state(i, f, FunctionalCluster::AnalogFrontEnd)).collect();
+        .map(|(i, f)| mk_state(i, f, FunctionalCluster::AnalogSensorRf)).collect();
     let model = PcbSemanticModel {
         version: 20241229, generator: "test".into(), board_thickness_mm: 1.6, layers: Vec::new(),
         nets: HashMap::new(), edge_cuts: Vec::new(), footprints: fps,
