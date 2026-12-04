@@ -956,9 +956,9 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                     active_cu_layers = req_layers;
                 }
             }
-            CopperLayersPreference::Auto if active_cu_layers < 4 && pre_max_pads >= 64 => {
-                // Only ultra-dense fine-pitch BGA/QFP designs start directly on 4L in Auto mode;
-                // standard boards attempt cost-effective 2L first and only promote to 4L if congested.
+            CopperLayersPreference::Auto if active_cu_layers < 4 && (pre_max_pads >= 40 || pre_fp_cnt >= 75 || pre_routable_nets >= 55) => {
+                // Dense or high pin-density IC designs (>=40-pin QFN/LQFP or >=75 footprints) start directly
+                // on 4L in Auto mode so we do not waste time running a 2L trial; smaller boards attempt 2L first.
                 emit_pipeline_stage(app, 4, "4-Layer Stackup (High Pin-Density IC)");
                 if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
                     active_cu_layers = 4;
@@ -1060,6 +1060,7 @@ pub fn run_full_pcb_auto_pipeline_with_options(
             && (!applied || route_unrouted > 0 || route_fr_viol > 0)
         {
             emit_pipeline_stage(app, 4, "4-Layer Auto-Upgrade (Congestion Relief)");
+            let _ = super::native_router::strip_routed_copper_from_pcb_file(&target, true);
             if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 4 })).is_ok() {
                 active_cu_layers = 4;
                 if let Ok(four_res) = super::mcp_pcb::pcb_edit(
@@ -1120,6 +1121,7 @@ pub fn run_full_pcb_auto_pipeline_with_options(
         //   relieve congestion by proportionally widening channels within the user's layer count
         //   and surface a recommendation warning to upgrade (e.g. 2L -> 4L).
         // - In Auto mode, promote layers (4L -> 6L) before board expansion.
+        let mut tried_6l_without_expand = false;
         for eco_tier in 1..=2usize {
             if (applied && route_unrouted == 0) || preserve_existing_layout {
                 break;
@@ -1146,7 +1148,8 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                 } else if active_cu_layers < 6 {
                     if super::mcp_pcb::pcb_edit(&target, "set_copper_layers", &json!({ "layers": 6 })).is_ok() {
                         active_cu_layers = 6;
-                        promoted_layers = true;
+                        promoted_layers = !tried_6l_without_expand;
+                        tried_6l_without_expand = true;
                     }
                 }
             }

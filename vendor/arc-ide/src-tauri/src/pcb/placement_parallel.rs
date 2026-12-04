@@ -188,6 +188,9 @@ fn run_deterministic_staged_branch(
     let _ = crate::pcb::placement_bank_align::polish_passive_and_ic_grid_alignment(
         model, &mut st, bbox, margin, grid, gap, keepouts, behavior.density_mode,
     );
+    let _crtyd_rep = crate::pcb::placement_courtyard_polish::polish_courtyards_generalized(
+        model, &mut st, bbox, margin, grid, gap, keepouts, behavior.density_mode,
+    );
     // Final microsecond decoupling re-check so zero power bypass caps ever drifted > 4.5mm
     let _ = optimize_decoupling_loops_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
     crate::ecad::pipeline_profiler::record_span(3, "s7_bank_align", "rust_parallel", true, t_s7_bank, None);
@@ -208,7 +211,7 @@ fn run_deterministic_staged_branch(
         st,
         unplaced,
         aligned_banks,
-        grid_rep.equal_spacing_banks,
+        grid_rep.equal_spacing_banks + _crtyd_rep.runs_aligned + _crtyd_rep.matrices_aligned,
         studio_rep,
         dur,
         ws_metrics.whitespace_fragmentation_pct,

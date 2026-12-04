@@ -166,6 +166,27 @@ pub fn run_fastroute_inprocess(
         .map_err(|e| format!("Failed to load DSN into FastRoute board: {:?}", e))?;
     let _ = fr_io::network::extend_class_pair_clearances(&mut board, &dsn);
     let _ = fr_io::post_load::prepare_for_routing(&mut board, &mut settings, None);
+    // Unlock B.Cu & inner signal layers: remove the excessive +0.8..+1.2 outer_add_costs penalty
+    // from B.Cu (solder side) and cap against-preferred direction cost so all signal layers route freely.
+    if layers_count > 1 {
+        if let (Some(pref), Some(undesired)) = (
+            settings.scoring.preferred_direction_trace_cost.as_mut(),
+            settings.scoring.undesired_direction_trace_cost.as_mut(),
+        ) {
+            let n = pref.len().min(undesired.len());
+            if n > 2 {
+                pref[0] = 1.15;
+                pref[n - 1] = 1.0;
+                for i in 1..(n - 1) {
+                    pref[i] = 1.0;
+                }
+            }
+            for i in 0..n {
+                undesired[i] = (pref[i] + 0.35).min(undesired[i]);
+            }
+        }
+        settings.populate_effective_layer_costs();
+    }
     let _ = board.keep_wiring_inside_outline();
     pipeline::deferred_post_load_processing(&mut board);
     board.fallback_vias_own_class = true;

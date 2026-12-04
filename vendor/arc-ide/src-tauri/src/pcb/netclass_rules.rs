@@ -192,14 +192,17 @@ pub fn merge_profile_with_kicad_pro(
                 pos_f64("track_width"), pos_f64("clearance"), pos_f64("via_diameter"),
                 pos_f64("via_drill"), pos_f64("diff_pair_width"), pos_f64("diff_pair_gap"),
             );
+            let is_diff_class_key = key.contains("DIFF") || key.contains("USB") || key.contains("LVDS") || key.contains("ETH") || key.contains("HDMI");
             if let Some(&idx) = by_name.get(&key) {
                 let t = &mut merged.net_classes[idx];
                 if let Some(v) = tw { t.track_width_mm = v; }
                 if let Some(v) = clr { t.clearance_mm = v; }
                 if let Some(v) = vd { t.via_diameter_mm = v; }
                 if let Some(v) = vdr { t.via_drill_mm = v; }
-                if let Some(v) = dpw { t.diff_pair_width_mm = Some(v); }
-                if let Some(v) = dpg { t.diff_pair_gap_mm = Some(v); }
+                if is_diff_class_key || t.diff_pair_gap_mm.is_some() {
+                    if let Some(v) = dpw { t.diff_pair_width_mm = Some(v); }
+                    if let Some(v) = dpg { t.diff_pair_gap_mm = Some(v); }
+                }
                 if let Some(extra) = pro_patterns.get(&key) {
                     for p in extra {
                         if !t.assigned_net_patterns.iter().any(|x| x.eq_ignore_ascii_case(p)) {
@@ -216,9 +219,9 @@ pub fn merge_profile_with_kicad_pro(
                     clearance_mm: clr.unwrap_or(floors.min_clearance_mm),
                     via_diameter_mm: vd.unwrap_or(floors.min_via_diameter_mm),
                     via_drill_mm: vdr.unwrap_or(floors.min_via_drill_mm),
-                    diff_pair_width_mm: dpw,
-                    diff_pair_gap_mm: dpg,
-                    diff_pair_max_skew_mm: dpg.map(|_| 0.15),
+                    diff_pair_width_mm: is_diff_class_key.then_some(dpw).flatten(),
+                    diff_pair_gap_mm: is_diff_class_key.then_some(dpg).flatten(),
+                    diff_pair_max_skew_mm: is_diff_class_key.then(|| dpg.map(|_| 0.15)).flatten(),
                     max_current_amps: 1.0,
                     max_voltage_volts: 24.0,
                     assigned_net_patterns: pro_patterns.get(&key).cloned().unwrap_or_default(),
@@ -313,11 +316,17 @@ fn pad_half_extents(pad: &crate::pcb::model::PadSemantic) -> (f64, f64) {
     (0.5 * (pad.width * c + pad.height * s), 0.5 * (pad.width * s + pad.height * c))
 }
 
-fn pad_edge_gap_mm(a: &crate::pcb::model::PadSemantic, b: &crate::pcb::model::PadSemantic) -> f64 {
+fn pad_edge_gap_world_mm(
+    fp: &crate::pcb::model::FootprintSemantic,
+    a: &crate::pcb::model::PadSemantic,
+    b: &crate::pcb::model::PadSemantic,
+) -> f64 {
+    let ca = fp.world_pad_center(a);
+    let cb = fp.world_pad_center(b);
     let (hwa, hha) = pad_half_extents(a);
     let (hwb, hhb) = pad_half_extents(b);
-    let dx = ((a.rel_x - b.rel_x).abs() - (hwa + hwb)).max(0.0);
-    let dy = ((a.rel_y - b.rel_y).abs() - (hha + hhb)).max(0.0);
+    let dx = ((ca.x - cb.x).abs() - (hwa + hwb)).max(0.0);
+    let dy = ((ca.y - cb.y).abs() - (hha + hhb)).max(0.0);
     dx.hypot(dy)
 }
 
@@ -327,10 +336,10 @@ pub fn board_min_copper_pad_edge_gap_mm(board: &PcbSemanticModel) -> f64 {
     for fp in &board.footprints {
         for (i, a) in fp.pads.iter().enumerate() {
             if !pad_is_copper(a) { continue; }
-            for (j, b) in fp.pads.iter().enumerate().skip(i + 1) {
+            for (_j, b) in fp.pads.iter().enumerate().skip(i + 1) {
                 if !pad_is_copper(b) { continue; }
                 if a.net_id != 0 && a.net_id == b.net_id { continue; }
-                let g = pad_edge_gap_mm(a, b);
+                let g = pad_edge_gap_world_mm(fp, a, b);
                 if g > 1e-4 && g < best {
                     best = g;
                 }
@@ -345,14 +354,16 @@ fn compute_net_pad_geometry(board: &PcbSemanticModel) -> HashMap<u32, (f64, f64,
     for fp in &board.footprints {
         for (i, pad) in fp.pads.iter().enumerate() {
             if pad.net_id == 0 || !pad_is_copper(pad) { continue; }
+            let cp = fp.world_pad_center(pad);
             let dim = pad.width.min(pad.height).max(0.05);
             let mut min_pitch = f64::INFINITY;
             let mut min_edge_gap = f64::INFINITY;
             for (j, other) in fp.pads.iter().enumerate() {
                 if i == j || other.net_id == pad.net_id || !pad_is_copper(other) { continue; }
-                let d = (pad.rel_x - other.rel_x).hypot(pad.rel_y - other.rel_y);
+                let co = fp.world_pad_center(other);
+                let d = cp.dist(co);
                 if d > 1e-4 && d < min_pitch { min_pitch = d; }
-                let g = pad_edge_gap_mm(pad, other);
+                let g = pad_edge_gap_world_mm(fp, pad, other);
                 if g > 1e-4 && g < min_edge_gap { min_edge_gap = g; }
             }
             let e = stats.entry(pad.net_id).or_insert((f64::INFINITY, f64::INFINITY, f64::INFINITY));
@@ -404,7 +415,9 @@ pub fn resolve_board_net_rules(
         if net_id == 0 || net.name.trim().is_empty() { continue; }
         let nc = resolve_net_class_for_name(&net.name, profile, &assignments, explicit_diff_nets);
         let is_hv = nc.name.eq_ignore_ascii_case(CLASS_HIGH_VOLTAGE) || nc.max_voltage_volts >= 60.0;
-        let is_diff = nc.name.eq_ignore_ascii_case(CLASS_USB_DIFF_90R) || nc.diff_pair_gap_mm.is_some();
+        let is_diff = nc.name.eq_ignore_ascii_case(CLASS_USB_DIFF_90R)
+            || nc.name.to_ascii_uppercase().contains("DIFF")
+            || explicit_diff_nets.contains(&net.name.trim().to_ascii_uppercase());
         let is_power = !is_hv && !is_diff && (
             nc.name.eq_ignore_ascii_case(CLASS_POWER_RAIL)
             || nc.name.eq_ignore_ascii_case(CLASS_POWER_HIGH_CURRENT)

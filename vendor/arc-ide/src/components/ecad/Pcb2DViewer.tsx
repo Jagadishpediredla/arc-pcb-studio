@@ -2280,7 +2280,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                                 active={isLayerMenuOpen || pcb2dLayerMode === 'separate'}
                                 activeTone={pcb2dLayerMode === 'separate' && !isLayerMenuOpen ? 'violet' : 'blue'}
                                 onClick={() => setIsLayerMenuOpen(prev => !prev)}
-                                className={`h-7 w-[196px] shrink-0 px-2.5 font-medium ${
+                                className={`h-7 w-[220px] shrink-0 px-2.5 font-medium ${
                                     !isLayerMenuOpen && pcb2dLayerMode !== 'separate' ? 'bg-elevated' : ''
                                 }`}
                             >

@@ -11,16 +11,25 @@ import {
     createWheelClassifierState,
 } from './useCanvasViewport';
 import {
+    CompareCrosshairPoint,
     CompareViewport,
+    drawCompareCrosshairOverlay,
     drawSlicedOrFullAsset,
     getCompareLayerRole,
+    screenDeltaToBoard,
     screenToBoard,
 } from './pcb2dCompareCanvas';
 
 export { getCompareLayerRole };
-export type { CompareViewport };
+export type { CompareCrosshairPoint, CompareViewport };
+
+export interface ComparePaneSyncHooks {
+    schedulePaint: (moving: boolean) => void;
+    scheduleCrosshair: () => void;
+}
 
 export interface ComparePaneProps {
+    paneId: 'left' | 'right';
     label: string;
     layer: Stack3DLayerEntry | null;
     outlineLayer: Stack3DLayerEntry | null;
@@ -29,10 +38,16 @@ export interface ComparePaneProps {
     flipped: boolean;
     rotationDeg: number;
     selectedComp: ResolvedPcbComponentBox | null;
+    sharedVpRef: React.MutableRefObject<CompareViewport>;
+    crosshairBoardRef: React.MutableRefObject<CompareCrosshairPoint | null>;
+    registerSyncHooks: (paneId: 'left' | 'right', hooks: ComparePaneSyncHooks | null) => void;
+    onSyncViewportPaint: (moving: boolean) => void;
+    onSyncCrosshairPaint: () => void;
     onSelectLayer: (name: string) => void;
 }
 
 export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
+    paneId,
     label,
     layer,
     outlineLayer,
@@ -41,26 +56,46 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
     flipped,
     rotationDeg,
     selectedComp,
+    sharedVpRef,
+    crosshairBoardRef,
+    registerSyncHooks,
+    onSyncViewportPaint,
+    onSyncCrosshairPaint,
     onSelectLayer,
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const crosshairCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
 
-    const vpRef = useRef<CompareViewport>({
-        cx: 0,
-        cy: 0,
-        scale: 1,
-        fittedScale: 1,
-        initialized: false,
-    });
     const dragRef = useRef<{ startX: number; startY: number; startCx: number; startCy: number } | null>(null);
     const rafRef = useRef<number>(0);
+    const crosshairRafRef = useRef<number>(0);
     const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isMovingRef = useRef<boolean>(false);
 
-    const latestRef = useRef({ layer, outlineLayer, viewBox, flipped, rotationDeg, selectedComp });
-    latestRef.current = { layer, outlineLayer, viewBox, flipped, rotationDeg, selectedComp };
+    const latestRef = useRef({
+        paneId,
+        layer,
+        outlineLayer,
+        viewBox,
+        flipped,
+        rotationDeg,
+        selectedComp,
+        onSyncViewportPaint,
+        onSyncCrosshairPaint,
+    });
+    latestRef.current = {
+        paneId,
+        layer,
+        outlineLayer,
+        viewBox,
+        flipped,
+        rotationDeg,
+        selectedComp,
+        onSyncViewportPaint,
+        onSyncCrosshairPaint,
+    };
 
     useEffect(() => {
         if (!menuOpen) return;
@@ -72,6 +107,28 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
         window.addEventListener('mousedown', onDocDown);
         return () => window.removeEventListener('mousedown', onDocDown);
     }, [menuOpen]);
+
+    const paintCrosshairNow = useCallback(() => {
+        const overlay = crosshairCanvasRef.current;
+        if (!overlay) return;
+        const { paneId: curId, flipped: curFlipped, rotationDeg: curRot } = latestRef.current;
+        drawCompareCrosshairOverlay(
+            overlay,
+            sharedVpRef.current,
+            crosshairBoardRef.current,
+            curId,
+            curFlipped,
+            curRot
+        );
+    }, [sharedVpRef, crosshairBoardRef]);
+
+    const scheduleCrosshair = useCallback(() => {
+        if (crosshairRafRef.current) return;
+        crosshairRafRef.current = requestAnimationFrame(() => {
+            crosshairRafRef.current = 0;
+            paintCrosshairNow();
+        });
+    }, [paintCrosshairNow]);
 
     const paintNow = useCallback(() => {
         const canvas = canvasRef.current;
@@ -99,7 +156,7 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
             canvas.height = targetH;
         }
 
-        const vp = vpRef.current;
+        const vp = sharedVpRef.current;
         if (!vp.initialized) {
             const pad = 28;
             const availW = Math.max(40, cw - pad * 2);
@@ -155,7 +212,8 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
         }
 
         ctx.restore();
-    }, []);
+        paintCrosshairNow();
+    }, [sharedVpRef, paintCrosshairNow]);
 
     const schedulePaint = useCallback(
         (moving: boolean) => {
@@ -189,13 +247,13 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
     );
 
     useEffect(() => {
-        vpRef.current.initialized = false;
-        schedulePaint(false);
-    }, [viewBox, rotationDeg, schedulePaint]);
+        registerSyncHooks(paneId, { schedulePaint, scheduleCrosshair });
+        return () => registerSyncHooks(paneId, null);
+    }, [paneId, registerSyncHooks, schedulePaint, scheduleCrosshair]);
 
     useEffect(() => {
         schedulePaint(false);
-    }, [layer, outlineLayer, flipped, selectedComp, schedulePaint]);
+    }, [layer, outlineLayer, flipped, selectedComp, viewBox, rotationDeg, schedulePaint]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -207,6 +265,10 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
             if (rafRef.current) {
                 cancelAnimationFrame(rafRef.current);
                 rafRef.current = 0;
+            }
+            if (crosshairRafRef.current) {
+                cancelAnimationFrame(crosshairRafRef.current);
+                crosshairRafRef.current = 0;
             }
             if (settleTimerRef.current) {
                 clearTimeout(settleTimerRef.current);
@@ -223,7 +285,7 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
         const handleWheel = (e: WheelEvent) => {
             e.preventDefault();
             e.stopPropagation();
-            const vp = vpRef.current;
+            const vp = sharedVpRef.current;
             if (!vp.initialized) return;
 
             const rect = canvas.getBoundingClientRect();
@@ -231,13 +293,18 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
             const sy = e.clientY - rect.top;
             const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
             const mode = classifyWheelInput(e, classifierState, nowMs);
-            const { flipped: curFlipped, rotationDeg: curRot } = latestRef.current;
+            const {
+                paneId: curId,
+                flipped: curFlipped,
+                rotationDeg: curRot,
+                onSyncViewportPaint: syncVp,
+            } = latestRef.current;
 
             const absX = Math.abs(e.deltaX);
             const absY = Math.abs(e.deltaY);
             const isHorizontalSwipe = !e.ctrlKey && !e.metaKey && absX > absY * 2.2 && absX > 2;
-
             const isPureHorizontal = Math.abs(e.deltaY) < 0.01 && absX > 0.5 && !e.ctrlKey && !e.metaKey;
+
             if (!e.ctrlKey && !e.metaKey && (e.shiftKey || isHorizontalSwipe || isPureHorizontal)) {
                 const rawDx = isPureHorizontal
                     ? -e.deltaX
@@ -245,36 +312,28 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
                       ? -e.deltaY
                       : -e.deltaX;
                 const rawDy = isPureHorizontal || (e.shiftKey && e.deltaX === 0) ? 0 : -e.deltaY;
-                let dx = rawDx / Math.max(vp.scale, 1e-6);
-                let dy = rawDy / Math.max(vp.scale, 1e-6);
-                if (curRot !== 0) {
-                    const rad = (-curRot * Math.PI) / 180;
-                    const c = Math.cos(rad), sn = Math.sin(rad);
-                    const rx = dx * c - dy * sn;
-                    dy = dx * sn + dy * c;
-                    dx = rx;
-                }
-                if (curFlipped) dx = -dx;
+                const { dx, dy } = screenDeltaToBoard(rawDx, rawDy, vp.scale, curFlipped, curRot);
                 vp.cx -= dx;
                 vp.cy -= dy;
-                schedulePaint(true);
-                return;
+            } else {
+                const before = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
+                const factor = computeWheelZoomFactor(e, mode);
+                const minScale = Math.max(1e-4, vp.fittedScale * 0.25);
+                const maxScale = Math.max(minScale * 4, vp.fittedScale * 36);
+                vp.scale = Math.max(minScale, Math.min(maxScale, vp.scale * factor));
+                const after = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
+                vp.cx += before.x - after.x;
+                vp.cy += before.y - after.y;
             }
 
-            const before = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
-            const factor = computeWheelZoomFactor(e, mode);
-            const minScale = Math.max(1e-4, vp.fittedScale * 0.25);
-            const maxScale = Math.max(minScale * 4, vp.fittedScale * 36);
-            vp.scale = Math.max(minScale, Math.min(maxScale, vp.scale * factor));
-            const after = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
-            vp.cx += before.x - after.x;
-            vp.cy += before.y - after.y;
-            schedulePaint(true);
+            const curPt = screenToBoard(sx, sy, rect.width, rect.height, vp, curFlipped, curRot);
+            crosshairBoardRef.current = { x: curPt.x, y: curPt.y, source: curId };
+            syncVp(true);
         };
 
         canvas.addEventListener('wheel', handleWheel, { passive: false });
         return () => canvas.removeEventListener('wheel', handleWheel);
-    }, [schedulePaint]);
+    }, [sharedVpRef, crosshairBoardRef]);
 
     const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
         if (e.button !== 0 && e.button !== 1) return;
@@ -282,39 +341,63 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
         dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
-            startCx: vpRef.current.cx,
-            startCy: vpRef.current.cy,
+            startCx: sharedVpRef.current.cx,
+            startCy: sharedVpRef.current.cy,
         };
         if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
     };
 
     const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        const drag = dragRef.current;
-        const vp = vpRef.current;
-        if (!drag || !vp.initialized) return;
+        const canvas = canvasRef.current;
+        const vp = sharedVpRef.current;
+        if (!canvas || !vp.initialized) return;
 
-        let dx = (e.clientX - drag.startX) / Math.max(vp.scale, 1e-6);
-        let dy = (e.clientY - drag.startY) / Math.max(vp.scale, 1e-6);
-        if (rotationDeg !== 0) {
-            const rad = (-rotationDeg * Math.PI) / 180;
-            const c = Math.cos(rad);
-            const s = Math.sin(rad);
-            const rx = dx * c - dy * s;
-            const ry = dx * s + dy * c;
-            dx = rx;
-            dy = ry;
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const drag = dragRef.current;
+
+        if (drag) {
+            const { dx, dy } = screenDeltaToBoard(
+                e.clientX - drag.startX,
+                e.clientY - drag.startY,
+                vp.scale,
+                flipped,
+                rotationDeg
+            );
+            vp.cx = drag.startCx - dx;
+            vp.cy = drag.startCy - dy;
+
+            const pt = screenToBoard(sx, sy, rect.width, rect.height, vp, flipped, rotationDeg);
+            crosshairBoardRef.current = { x: pt.x, y: pt.y, source: paneId };
+            onSyncViewportPaint(true);
+            return;
         }
-        if (flipped) dx = -dx;
-        vp.cx = drag.startCx - dx;
-        vp.cy = drag.startCy - dy;
-        schedulePaint(true);
+
+        const pt = screenToBoard(sx, sy, rect.width, rect.height, vp, flipped, rotationDeg);
+        crosshairBoardRef.current = { x: pt.x, y: pt.y, source: paneId };
+        onSyncCrosshairPaint();
     };
 
-    const stopDragging = () => {
+    const handleMouseUp = () => {
         if (dragRef.current) {
             dragRef.current = null;
-            if (canvasRef.current) canvasRef.current.style.cursor = 'grab';
-            schedulePaint(false);
+            if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
+            onSyncViewportPaint(false);
+        }
+    };
+
+    const handleMouseLeave = () => {
+        const wasDragging = Boolean(dragRef.current);
+        dragRef.current = null;
+        if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
+        if (crosshairBoardRef.current?.source === paneId) {
+            crosshairBoardRef.current = null;
+        }
+        if (wasDragging) {
+            onSyncViewportPaint(false);
+        } else {
+            onSyncCrosshairPaint();
         }
     };
 
@@ -396,13 +479,17 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
                     ref={canvasRef}
                     onMouseDown={handleMouseDown}
                     onMouseMove={handleMouseMove}
-                    onMouseUp={stopDragging}
-                    onMouseLeave={stopDragging}
+                    onMouseUp={handleMouseUp}
+                    onMouseLeave={handleMouseLeave}
                     onDoubleClick={() => {
-                        vpRef.current.initialized = false;
-                        schedulePaint(false);
+                        sharedVpRef.current.initialized = false;
+                        onSyncViewportPaint(false);
                     }}
-                    className="block w-full h-full cursor-grab"
+                    className="block w-full h-full cursor-crosshair"
+                />
+                <canvas
+                    ref={crosshairCanvasRef}
+                    className="pointer-events-none absolute inset-0 w-full h-full z-10"
                 />
             </div>
         </div>

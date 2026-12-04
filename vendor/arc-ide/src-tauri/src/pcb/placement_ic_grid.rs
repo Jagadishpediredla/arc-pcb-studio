@@ -172,20 +172,15 @@ fn ic_or_sot_cohort_key(fp: &FootprintSemantic, st: &PlacedState) -> Option<Stri
     if n < 3 {
         return None;
     }
-    let r = fp.reference.trim().to_ascii_uppercase();
-    let lib = fp.library_link.trim().to_ascii_uppercase();
-    if r.starts_with('K') || r.starts_with("RLY") || lib.contains("RELAY") {
+    if st.cluster == FunctionalCluster::ElectromechanicalRelay {
         return None;
     }
-    if r.starts_with('U') || r.starts_with("VR") || r.starts_with("IC") {
-        // Unified global IC cohort per copper layer so ALL main ICs (SOIC-8, SOIC-16, SOIC-28, QFN, LQFP, SOT)
-        // lock onto shared minimal X-columns and Y-rows instead of zigzagging across fragmented package buckets.
-        return Some(format!("0_IC|{}", st.layer));
+    // Generalized geometry-based cohort: all 3+ pin interior packages (large ICs first, compact SOT/multi-pin tier second)
+    if n >= 7 {
+        Some(format!("0_IC|{}", st.layer))
+    } else {
+        Some(format!("1_SM|{}", st.layer))
     }
-    if r.starts_with('Q') {
-        return Some(format!("1_TRANS|{}", st.layer));
-    }
-    None
 }
 
 /// Clusters scalar coordinates within `band` and returns consensus rails sorted by member count (desc).

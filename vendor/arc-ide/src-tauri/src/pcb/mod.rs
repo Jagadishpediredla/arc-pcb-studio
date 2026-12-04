@@ -21,6 +21,7 @@ pub mod geometry;
 pub mod spatial_index;
 pub mod placement_row_aligner;
 pub mod placement_grid_aligner;
+pub mod placement_courtyard_polish;
 pub mod placement_rules;
 pub mod placement_profile;
 pub mod placement_side_allocator;
@@ -85,6 +86,8 @@ pub mod tests;
 mod placement_tests;
 #[cfg(test)]
 mod placement_stages_tests;
+#[cfg(test)]
+mod placement_courtyard_polish_tests;
 
 use serde::{Deserialize, Serialize};
 use crate::pcb::sexpr::parse_sexpr;

@@ -60,14 +60,14 @@ impl DestinationDistance {
                 max_solder_side_trace_cost = c.horizontal;
             }
         }
-        // Note: for inner layers we assume, that cost in preferred direction is 1
+        // Note: for inner layers we use the preferred direction trace cost (minimum of H/V)
         let mut max_inner_side_trace_cost = jmin(max_component_side_trace_cost, max_solder_side_trace_cost);
         for ind2 in 1..(layer_count - 1).max(1) as usize {
             if !layer_active[ind2] {
                 continue;
             }
-            let current_max_cost = super::control::jmax(trace_costs[ind2].horizontal, trace_costs[ind2].vertical);
-            max_inner_side_trace_cost = jmin(max_inner_side_trace_cost, current_max_cost);
+            let current_min_cost = jmin(trace_costs[ind2].horizontal, trace_costs[ind2].vertical);
+            max_inner_side_trace_cost = jmin(max_inner_side_trace_cost, current_min_cost);
         }
         let min_component_inner_trace_cost = jmin(min_component_side_trace_cost, max_inner_side_trace_cost);
         let min_solder_inner_trace_cost = jmin(min_solder_side_trace_cost, max_inner_side_trace_cost);
@@ -139,94 +139,119 @@ impl DestinationDistance {
         let v = self.min_normal_via_cost;
         let mut result = i32::MAX as f64;
         if layer == 0 {
-            // calculate shortest distance to component side box
             if !self.component_side_box_is_empty {
                 result = b.weighted_distance(&self.component_side_box, self.trace_costs[0].horizontal, self.trace_costs[0].vertical);
             }
             if self.active_layer_count <= 1 {
                 return result;
             }
-            // two layer distance on component and solder side
-            let mut tmp = if self.min_solder_side_trace_cost < self.min_component_side_trace_cost {
-                self.min_solder_side_trace_cost * ss_max + self.min_component_side_trace_cost * ss_min + v
-            } else {
-                self.min_component_side_trace_cost * ss_max + self.min_solder_side_trace_cost * ss_min + v
-            };
-            result = jmin(result, tmp);
-            // two layer distance on component and solder side with two vias
-            tmp = cs_max + cs_min * self.min_component_inner_trace_cost + 2.0 * v;
-            result = jmin(result, tmp);
+            if !self.solder_side_box_is_empty {
+                let tmp = if self.min_solder_side_trace_cost < self.min_component_side_trace_cost {
+                    self.min_solder_side_trace_cost * ss_max + self.min_component_side_trace_cost * ss_min + v
+                } else {
+                    self.min_component_side_trace_cost * ss_max + self.min_solder_side_trace_cost * ss_min + v
+                };
+                result = jmin(result, tmp);
+            }
+            if !self.component_side_box_is_empty {
+                let tmp = cs_max + cs_min * self.min_component_inner_trace_cost + 2.0 * v;
+                result = jmin(result, tmp);
+            }
             if self.active_layer_count == 2 {
                 return result;
             }
-            // two layer distance on component side and an inner side
-            tmp = is_max + is_min * self.min_component_inner_trace_cost + v;
-            result = jmin(result, tmp);
-            // three layer distance
-            tmp = ss_max + self.min_component_solder_inner_trace_cost * ss_min + 2.0 * v;
-            result = jmin(result, tmp);
-            tmp = cs_max + cs_min + 2.0 * v;
-            result = jmin(result, tmp);
+            if !self.inner_side_box_is_empty {
+                let tmp = is_max + is_min * self.min_component_inner_trace_cost + v;
+                result = jmin(result, tmp);
+            }
+            if !self.solder_side_box_is_empty {
+                let tmp = ss_max + self.min_component_solder_inner_trace_cost * ss_min + 2.0 * v;
+                result = jmin(result, tmp);
+            }
+            if !self.component_side_box_is_empty {
+                let tmp = cs_max + cs_min + 2.0 * v;
+                result = jmin(result, tmp);
+            }
             if self.active_layer_count == 3 {
                 return result;
             }
-            tmp = is_max + is_min + 2.0 * v;
-            result = jmin(result, tmp);
-            // four layer distance
-            tmp = ss_max + ss_min + 3.0 * v;
-            return jmin(result, tmp);
+            if !self.inner_side_box_is_empty {
+                let tmp = is_max + is_min + 2.0 * v;
+                result = jmin(result, tmp);
+            }
+            if !self.solder_side_box_is_empty {
+                let tmp = ss_max + ss_min + 3.0 * v;
+                result = jmin(result, tmp);
+            }
+            return result;
         }
         if layer == self.layer_count - 1 {
-            // calculate the shortest distance to solder side box
             if !self.solder_side_box_is_empty {
                 let c = self.trace_costs[layer as usize];
                 result = b.weighted_distance(&self.solder_side_box, c.horizontal, c.vertical);
             }
-            // two layer distance
-            let mut tmp = if self.min_component_side_trace_cost < self.min_solder_side_trace_cost {
-                self.min_component_side_trace_cost * cs_max + self.min_solder_side_trace_cost * cs_min + v
-            } else {
-                self.min_solder_side_trace_cost * cs_max + self.min_component_side_trace_cost * cs_min + v
-            };
-            result = jmin(result, tmp);
-            tmp = ss_max + ss_min * self.min_solder_inner_trace_cost + 2.0 * v;
-            result = jmin(result, tmp);
+            if !self.component_side_box_is_empty {
+                let tmp = if self.min_component_side_trace_cost < self.min_solder_side_trace_cost {
+                    self.min_component_side_trace_cost * cs_max + self.min_solder_side_trace_cost * cs_min + v
+                } else {
+                    self.min_solder_side_trace_cost * cs_max + self.min_component_side_trace_cost * cs_min + v
+                };
+                result = jmin(result, tmp);
+            }
+            if !self.solder_side_box_is_empty {
+                let tmp = ss_max + ss_min * self.min_solder_inner_trace_cost + 2.0 * v;
+                result = jmin(result, tmp);
+            }
             if self.active_layer_count <= 2 {
                 return result;
             }
-            tmp = is_min * self.min_solder_inner_trace_cost + is_max + v;
-            result = jmin(result, tmp);
-            // three layer distance
-            tmp = cs_max + self.min_component_solder_inner_trace_cost * cs_min + 2.0 * v;
-            result = jmin(result, tmp);
-            tmp = ss_max + ss_min + 2.0 * v;
-            result = jmin(result, tmp);
+            if !self.inner_side_box_is_empty {
+                let tmp = is_min * self.min_solder_inner_trace_cost + is_max + v;
+                result = jmin(result, tmp);
+            }
+            if !self.component_side_box_is_empty {
+                let tmp = cs_max + self.min_component_solder_inner_trace_cost * cs_min + 2.0 * v;
+                result = jmin(result, tmp);
+                let tmp2 = cs_max + cs_min + 2.0 * v;
+                result = jmin(result, tmp2);
+            }
+            if !self.solder_side_box_is_empty {
+                let tmp = ss_max + ss_min + 2.0 * v;
+                result = jmin(result, tmp);
+            }
             if self.active_layer_count == 3 {
                 return result;
             }
-            tmp = is_max + is_min + 2.0 * v;
-            result = jmin(result, tmp);
-            // four layer distance
-            tmp = cs_max + cs_min + 3.0 * v;
-            return jmin(result, tmp);
+            if !self.inner_side_box_is_empty {
+                let tmp = is_max + is_min + 2.0 * v;
+                result = jmin(result, tmp);
+            }
+            if !self.component_side_box_is_empty {
+                let tmp = cs_max + cs_min + 3.0 * v;
+                result = jmin(result, tmp);
+            }
+            return result;
         }
         // calculate distance to inner layer box: one layer distance
         if !self.inner_side_box_is_empty {
             let c = self.trace_costs[layer as usize];
             result = b.weighted_distance(&self.inner_side_box, c.horizontal, c.vertical);
+            let tmp = is_max + is_min + v;
+            result = jmin(result, tmp);
         }
-        // two layer distance
-        let mut tmp = is_max + is_min + v;
-        result = jmin(result, tmp);
-        tmp = cs_max + cs_min * self.min_component_inner_trace_cost + v;
-        result = jmin(result, tmp);
-        tmp = ss_max + ss_min * self.min_solder_inner_trace_cost + v;
-        result = jmin(result, tmp);
-        // three layer distance
-        tmp = cs_max + cs_min + 2.0 * v;
-        result = jmin(result, tmp);
-        tmp = ss_max + ss_min + 2.0 * v;
-        jmin(result, tmp)
+        if !self.component_side_box_is_empty {
+            let tmp = cs_max + cs_min * self.min_component_inner_trace_cost + v;
+            result = jmin(result, tmp);
+            let tmp2 = cs_max + cs_min + 2.0 * v;
+            result = jmin(result, tmp2);
+        }
+        if !self.solder_side_box_is_empty {
+            let tmp = ss_max + ss_min * self.min_solder_inner_trace_cost + v;
+            result = jmin(result, tmp);
+            let tmp2 = ss_max + ss_min + 2.0 * v;
+            result = jmin(result, tmp2);
+        }
+        result
     }
 
     /// The maximal trace costs (unused by the algorithm, kept for completeness).

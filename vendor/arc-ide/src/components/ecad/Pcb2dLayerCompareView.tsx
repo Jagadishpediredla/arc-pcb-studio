@@ -1,8 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SvgViewBox } from './svgCanvasUtils';
 import { Stack3DLayerEntry } from './Pcb2dLayerStack3D';
 import { ResolvedPcbComponentBox } from './pcb2dHighlightRenderer';
-import { Pcb2dComparePane } from './Pcb2dComparePane';
+import {
+    CompareCrosshairPoint,
+    ComparePaneSyncHooks,
+    CompareViewport,
+    Pcb2dComparePane,
+} from './Pcb2dComparePane';
 
 export interface Pcb2dLayerCompareViewProps {
     layers: Stack3DLayerEntry[];
@@ -12,8 +17,6 @@ export interface Pcb2dLayerCompareViewProps {
     selectedComp: ResolvedPcbComponentBox | null;
     initialLeftLayer?: string | null;
     initialRightLayer?: string | null;
-    onBackToCards?: () => void;
-    onSoloLayer?: (layerName: string, index?: number) => void;
 }
 
 export function pickSmartCounterpartLayer(
@@ -82,6 +85,37 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
         defaultComparePair(layers, initialLeftLayer, initialRightLayer)
     );
 
+    const sharedVpRef = useRef<CompareViewport>({
+        cx: 0,
+        cy: 0,
+        scale: 1,
+        fittedScale: 1,
+        initialized: false,
+    });
+    const crosshairBoardRef = useRef<CompareCrosshairPoint | null>(null);
+    const paneHooksRef = useRef<{ left?: ComparePaneSyncHooks; right?: ComparePaneSyncHooks }>({});
+
+    const registerSyncHooks = useCallback(
+        (paneId: 'left' | 'right', hooks: ComparePaneSyncHooks | null) => {
+            if (hooks) {
+                paneHooksRef.current[paneId] = hooks;
+            } else {
+                delete paneHooksRef.current[paneId];
+            }
+        },
+        []
+    );
+
+    const handleSyncViewportPaint = useCallback((moving: boolean) => {
+        paneHooksRef.current.left?.schedulePaint(moving);
+        paneHooksRef.current.right?.schedulePaint(moving);
+    }, []);
+
+    const handleSyncCrosshairPaint = useCallback(() => {
+        paneHooksRef.current.left?.scheduleCrosshair();
+        paneHooksRef.current.right?.scheduleCrosshair();
+    }, []);
+
     useEffect(() => {
         if (layers.length === 0) return;
         const names = layers.map((l) => l.name);
@@ -102,6 +136,11 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
             return [validLeft, validRight];
         });
     }, [layers, initialLeftLayer, initialRightLayer]);
+
+    useEffect(() => {
+        sharedVpRef.current.initialized = false;
+        handleSyncViewportPaint(false);
+    }, [viewBox, rotationDeg, handleSyncViewportPaint]);
 
     const leftLayer = useMemo(
         () => layers.find((l) => l.name === pair[0]) || layers[0] || null,
@@ -128,6 +167,7 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
         <div className="w-full h-full bg-[#0E1117] flex flex-col px-4 pt-14 pb-16 select-none overflow-hidden">
             <div className="flex-1 min-h-0 flex items-stretch gap-3">
                 <Pcb2dComparePane
+                    paneId="left"
                     label="Left"
                     layer={leftLayer}
                     outlineLayer={outlineLayer}
@@ -136,9 +176,15 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
                     flipped={flipped}
                     rotationDeg={rotationDeg}
                     selectedComp={selectedComp}
+                    sharedVpRef={sharedVpRef}
+                    crosshairBoardRef={crosshairBoardRef}
+                    registerSyncHooks={registerSyncHooks}
+                    onSyncViewportPaint={handleSyncViewportPaint}
+                    onSyncCrosshairPaint={handleSyncCrosshairPaint}
                     onSelectLayer={(name) => setPair(([, r]) => [name, r])}
                 />
                 <Pcb2dComparePane
+                    paneId="right"
                     label="Right"
                     layer={rightLayer}
                     outlineLayer={outlineLayer}
@@ -147,6 +193,11 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
                     flipped={flipped}
                     rotationDeg={rotationDeg}
                     selectedComp={selectedComp}
+                    sharedVpRef={sharedVpRef}
+                    crosshairBoardRef={crosshairBoardRef}
+                    registerSyncHooks={registerSyncHooks}
+                    onSyncViewportPaint={handleSyncViewportPaint}
+                    onSyncCrosshairPaint={handleSyncCrosshairPaint}
                     onSelectLayer={(name) => setPair(([l]) => [l, name])}
                 />
             </div>

@@ -2178,7 +2178,12 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
     if candidate.is_file()
         && rust_copper_audit
             .as_ref()
-            .map(|a| a.short_count == 0 && a.pad_short_count == 0 && a.unrouted_count > 0)
+            .map(|a| {
+                a.short_count == 0
+                    && a.pad_short_count == 0
+                    && a.unrouted_count > 0
+                    && (is_incremental_run || a.unrouted_count <= 32)
+            })
             .unwrap_or(false)
     {
         if let Ok(backup_bytes) = fs::read(&candidate) {

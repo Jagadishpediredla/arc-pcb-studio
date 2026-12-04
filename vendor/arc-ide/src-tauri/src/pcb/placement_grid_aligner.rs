@@ -338,7 +338,8 @@ pub(crate) fn compact_aligned_banks(
     for i in 0..states.len() {
         if visited[i] || states[i].locked || states[i].edge_locked
             || is_perimeter_component(states[i].cluster)
-            || !is_alignable_passive(&model.footprints[states[i].fp_idx])
+            || states[i].cluster == crate::pcb::placement_rules::FunctionalCluster::MechanicalLocked
+            || states[i].cluster == crate::pcb::placement_rules::FunctionalCluster::RfWirelessModule
         {
             continue;
         }
@@ -348,7 +349,8 @@ pub(crate) fn compact_aligned_banks(
             if visited[j] || states[j].locked || states[j].edge_locked
                 || states[j].layer != states[i].layer
                 || is_perimeter_component(states[j].cluster)
-                || !is_alignable_passive(&model.footprints[states[j].fp_idx])
+                || states[j].cluster == crate::pcb::placement_rules::FunctionalCluster::MechanicalLocked
+                || states[j].cluster == crate::pcb::placement_rules::FunctionalCluster::RfWirelessModule
             {
                 continue;
             }

@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-03T17:11:20.694Z",
-  "sourceCommit": "31004429b",
-  "sourceSummary": "fix(pcb-2d): lock bottom dock layer selector width so prev/next stepper buttons stay fixed",
+  "syncedAt": "2026-12-04T03:24:39.122Z",
+  "sourceCommit": "dfd15ef49",
+  "sourceSummary": "feat(pcb-placement): add 2D courtyard matrix packing and transitive rigid-bank pocket compaction",
   "sourceMode": "local"
 }

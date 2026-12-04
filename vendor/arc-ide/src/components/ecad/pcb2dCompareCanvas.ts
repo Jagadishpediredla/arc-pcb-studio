@@ -121,3 +121,127 @@ export function drawSlicedOrFullAsset(
     ctx.drawImage(src, vb.minX, vb.minY, vb.width, vb.height);
     ctx.restore();
 }
+
+export interface CompareCrosshairPoint {
+    x: number;
+    y: number;
+    source: 'left' | 'right';
+}
+
+export function boardToScreen(
+    bx: number,
+    by: number,
+    cw: number,
+    ch: number,
+    vp: CompareViewport,
+    flipped: boolean,
+    rotationDeg: number
+): { x: number; y: number } {
+    let dx = bx - vp.cx;
+    let dy = by - vp.cy;
+    if (flipped) dx = -dx;
+    if (rotationDeg !== 0) {
+        const rad = (rotationDeg * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const rx = dx * c - dy * s;
+        const ry = dx * s + dy * c;
+        dx = rx;
+        dy = ry;
+    }
+    return {
+        x: cw * 0.5 + dx * vp.scale,
+        y: ch * 0.5 + dy * vp.scale,
+    };
+}
+
+export function drawCompareCrosshairOverlay(
+    canvas: HTMLCanvasElement,
+    vp: CompareViewport,
+    pt: CompareCrosshairPoint | null,
+    paneId: 'left' | 'right',
+    flipped: boolean,
+    rotationDeg: number
+): void {
+    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (cw <= 0 || ch <= 0) return;
+
+    const targetW = Math.round(cw * dpr);
+    const targetH = Math.round(ch * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (!pt || !vp.initialized) return;
+
+    const sp = boardToScreen(pt.x, pt.y, cw, ch, vp, flipped, rotationDeg);
+    if (sp.x < -20 || sp.x > cw + 20 || sp.y < -20 || sp.y > ch + 20) return;
+
+    const isMirrored = pt.source !== paneId;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Full-pane orthogonal crosshair guides
+    ctx.strokeStyle = isMirrored ? 'rgba(56, 189, 248, 0.52)' : 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(sp.x) + 0.5, 0);
+    ctx.lineTo(Math.round(sp.x) + 0.5, ch);
+    ctx.moveTo(0, Math.round(sp.y) + 0.5);
+    ctx.lineTo(cw, Math.round(sp.y) + 0.5);
+    ctx.stroke();
+
+    // Crisp plus reticle (+) & ring at exact board position
+    ctx.setLineDash([]);
+    const sx = Math.round(sp.x) + 0.5;
+    const sy = Math.round(sp.y) + 0.5;
+    const arm = isMirrored ? 9 : 7;
+    ctx.strokeStyle = isMirrored ? '#38BDF8' : '#E2E8F0';
+    ctx.lineWidth = isMirrored ? 1.6 : 1.25;
+    ctx.beginPath();
+    ctx.moveTo(sx - arm, sy);
+    ctx.lineTo(sx + arm, sy);
+    ctx.moveTo(sx, sy - arm);
+    ctx.lineTo(sx, sy + arm);
+    ctx.stroke();
+
+    if (isMirrored) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+export function screenDeltaToBoard(
+    rawDx: number,
+    rawDy: number,
+    scale: number,
+    flipped: boolean,
+    rotationDeg: number
+): { dx: number; dy: number } {
+    let dx = rawDx / Math.max(scale, 1e-6);
+    let dy = rawDy / Math.max(scale, 1e-6);
+    if (rotationDeg !== 0) {
+        const rad = (-rotationDeg * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const sn = Math.sin(rad);
+        const rx = dx * c - dy * sn;
+        dy = dx * sn + dy * c;
+        dx = rx;
+    }
+    if (flipped) dx = -dx;
+    return { dx, dy };
+}

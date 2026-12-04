@@ -538,14 +538,28 @@ pub fn rescue_unrouted_airwires_on_board_file(
     let mut committed_segs: Vec<TrackSegmentSemantic> = Vec::new();
     let mut committed_vias: Vec<ViaSemantic> = Vec::new();
     let mut routed_net_names: Vec<String> = Vec::new();
-    let budget = std::time::Duration::from_secs(5);
+    let mut ripped_any_existing = false;
+    let budget = std::time::Duration::from_secs(6);
     let global_deadline = t0 + budget;
+
+    let net_has_hard_fault = |b: &PcbBoard, nu: &str| -> bool {
+        let audit = verify_board_copper_integrity_with_rules(b, Some(&net_clr_map));
+        audit.short_count > 0
+            || audit.pad_short_count > 0
+            || audit.violations.iter().any(|v| {
+                let touches = canonical_net_upper(&v.net_a) == nu || canonical_net_upper(&v.net_b) == nu;
+                touches && (v.kind == "short_circuit" || v.kind == "keepout" || v.gap_mm < MIN_COPPER_CLEARANCE_MM - 0.003)
+            })
+    };
 
     for (_, net_id, net_name) in target_nets {
         if Instant::now() >= global_deadline { break; }
-        let per_net_deadline = Some((Instant::now() + std::time::Duration::from_millis(1200)).min(global_deadline));
+        let per_net_deadline = Some((Instant::now() + std::time::Duration::from_millis(1400)).min(global_deadline));
         let segs_mark = board.segments.len();
         let vias_mark = board.vias.len();
+        let nu = canonical_net_upper(&net_name);
+        let mut routed_ok = false;
+
         if let Some((n_segs, n_vias)) = route_single_net_adaptive(
             &mut board,
             net_id,
@@ -557,32 +571,118 @@ pub fn rescue_unrouted_airwires_on_board_file(
             true,
             per_net_deadline,
         ) {
-            if n_segs.is_empty() && n_vias.is_empty() { continue; }
-            let nu = canonical_net_upper(&net_name);
-            let audit = verify_board_copper_integrity_with_rules(&board, Some(&net_clr_map));
-            let net_has_fault = audit.violations.iter().any(|v| {
-                let touches = canonical_net_upper(&v.net_a) == nu || canonical_net_upper(&v.net_b) == nu;
-                touches && (v.kind == "short_circuit" || v.kind == "keepout" || v.kind == "clearance")
-            });
-            if net_has_fault {
-                board.segments.truncate(segs_mark);
-                board.vias.truncate(vias_mark);
-            } else {
+            if (!n_segs.is_empty() || !n_vias.is_empty()) && !net_has_hard_fault(&board, &nu) {
                 committed_segs.extend(n_segs);
                 committed_vias.extend(n_vias);
-                routed_net_names.push(net_name);
+                routed_net_names.push(net_name.clone());
+                routed_ok = true;
             }
-        } else {
+        }
+        if !routed_ok {
             board.segments.truncate(segs_mark);
             board.vias.truncate(vias_mark);
+            // Tier-4 Local Blocker Rip-and-Reroute: if foreign F.Cu traces hem in this unrouted net's pads,
+            // temporarily rip up to 2 nearby foreign signal nets, route `net_id`, and reroute the ripped nets.
+            if Instant::now() + std::time::Duration::from_millis(350) < global_deadline {
+                let mut target_pads: Vec<Point2D> = Vec::new();
+                for fp in &board.footprints {
+                    for pad in &fp.pads {
+                        if pad.net_id == net_id && pad.pad_type != "np_thru_hole" {
+                            target_pads.push(fp.world_pad_center(pad));
+                        }
+                    }
+                }
+                let mut net_seg_counts: HashMap<u32, usize> = HashMap::new();
+                for s in &board.segments {
+                    *net_seg_counts.entry(s.net_id).or_insert(0) += 1;
+                }
+                let mut blocker_dists: HashMap<u32, f64> = HashMap::new();
+                for s in &board.segments {
+                    if s.net_id == 0 || s.net_id == net_id || s.layer != "F.Cu" { continue; }
+                    if net_seg_counts.get(&s.net_id).copied().unwrap_or(0) > 22 { continue; }
+                    let Some(bn) = board.nets.get(&s.net_id) else { continue };
+                    let bnu = canonical_net_upper(&bn.name);
+                    if bnu == "GND" || bnu == "DGND" || bnu == "AGND" || bnu == "PGND" { continue; }
+                    for &tp in &target_pads {
+                        let d = BoardGeometryEngine::point_to_segment_distance(tp, s.start, s.end);
+                        if d <= 1.85 {
+                            let e = blocker_dists.entry(s.net_id).or_insert(d);
+                            if d < *e { *e = d; }
+                        }
+                    }
+                }
+                let mut blockers: Vec<(f64, u32)> = blocker_dists.into_iter().map(|(id, d)| (d, id)).collect();
+                blockers.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                blockers.truncate(2);
+                if !blockers.is_empty() {
+                    let blocker_ids: HashSet<u32> = blockers.iter().map(|(_, id)| *id).collect();
+                    let snap_segs = board.segments.clone();
+                    let snap_vias = board.vias.clone();
+                    let pre_unr = IndependentConnectivityValidator::validate(&board).unrouted_airwires.len();
+                    board.segments.retain(|s| !blocker_ids.contains(&s.net_id));
+                    board.vias.retain(|v| !blocker_ids.contains(&v.net_id));
+                    let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(1500)).min(global_deadline));
+                    let mut all_ok = false;
+                    if let Some((t_segs, t_vias)) = route_single_net_adaptive(
+                        &mut board,
+                        net_id,
+                        &board_layers,
+                        board_bounds,
+                        &all_foreign_pads,
+                        net_rules.get(&net_id),
+                        net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
+                        false,
+                        rip_dl,
+                    ) {
+                        if !t_segs.is_empty() || !t_vias.is_empty() {
+                            all_ok = true;
+                            for &(_, bid) in &blockers {
+                                if route_single_net_adaptive(
+                                    &mut board,
+                                    bid,
+                                    &board_layers,
+                                    board_bounds,
+                                    &all_foreign_pads,
+                                    net_rules.get(&bid),
+                                    net_clr_map.get(&bid).copied().unwrap_or(eff_clearance_mm),
+                                    false,
+                                    rip_dl,
+                                ).is_none() {
+                                    all_ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let post_unr = if all_ok {
+                        IndependentConnectivityValidator::validate(&board).unrouted_airwires.len()
+                    } else {
+                        usize::MAX
+                    };
+                    if all_ok && post_unr < pre_unr && !net_has_hard_fault(&board, &nu) {
+                        ripped_any_existing = true;
+                        routed_net_names.push(net_name);
+                    } else {
+                        board.segments = snap_segs;
+                        board.vias = snap_vias;
+                    }
+                }
+            }
         }
     }
 
-    if committed_segs.is_empty() && committed_vias.is_empty() {
+    if committed_segs.is_empty() && committed_vias.is_empty() && !ripped_any_existing {
         return Ok(None);
     }
 
-    append_copper_sexpr(&mut ast, &committed_segs, &committed_vias)?;
+    if ripped_any_existing {
+        if let Some(items) = ast.children_mut() {
+            items.retain(|n| !matches!(n.tag(), Some("segment" | "via")));
+        }
+        append_copper_sexpr(&mut ast, &board.segments, &board.vias)?;
+    } else {
+        append_copper_sexpr(&mut ast, &committed_segs, &committed_vias)?;
+    }
     let parent = board_path.parent().unwrap_or_else(|| Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     tmp.write_all(ast.serialize_pretty(0).as_bytes()).map_err(|e| e.to_string())?;

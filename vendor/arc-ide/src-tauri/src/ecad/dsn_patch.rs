@@ -1019,6 +1019,7 @@ fn find_matching_close_paren(s: &str, open_idx: usize) -> Option<usize> {
 }
 
 fn find_form_outside_strings(s: &str, kw: &str, quote: u8, from_end: bool) -> Option<usize> {
+    let kw = kw.trim_start_matches('(');
     let bytes = s.as_bytes();
     let mut found = None;
     scan_specctra_outer(s, quote, |idx, ch, _depth| {
@@ -1397,7 +1398,7 @@ fn promote_gnd_internal_plane_layer(dsn_raw: &str, board: &PcbBoard) -> String {
         return dsn_raw.to_string();
     }
     let quote = detect_dsn_string_quote(dsn_raw);
-    let Some(struct_pos) = find_form_outside_strings(dsn_raw, "(structure", quote, false) else {
+    let Some(struct_pos) = find_form_outside_strings(dsn_raw, "structure", quote, false) else {
         return dsn_raw.to_string();
     };
     let Some(struct_end) = find_matching_close_paren(dsn_raw, struct_pos) else {
@@ -1447,7 +1448,7 @@ fn promote_gnd_internal_plane_layer(dsn_raw: &str, board: &PcbBoard) -> String {
     } else {
         gnd_board_name.clone()
     };
-    if let Some(net_sec_pos) = find_form_outside_strings(dsn_raw, "(network", quote, false) {
+    if let Some(net_sec_pos) = find_form_outside_strings(dsn_raw, "network", quote, false) {
         if let Some(net_sec_end) = find_matching_close_paren(dsn_raw, net_sec_pos) {
             let net_sec = &dsn_raw[net_sec_pos..net_sec_end];
             let target_canon = gnd_board_name.trim_start_matches('/').to_ascii_uppercase();
