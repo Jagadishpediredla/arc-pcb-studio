@@ -385,9 +385,12 @@ export async function runKicadJsonPostWriteHook(resolvedPath: string): Promise<s
                 ? `[KICAD.JSON COMPILED WITH ${postCompileAuditLines.length} SCHEMATIC LINT ISSUE(S) | ${compCount} component(s), ${blockCount} block(s), ${lint.sheet_count} sheet(s) in ${elapsedMs}ms]`
                 : `[KICAD.JSON LINT PASSED & COMPILED | ${compCount} component(s), ${blockCount} block(s), ${lint.sheet_count} sheet(s) in ${elapsedMs}ms]`;
             const detail = `Synced KiCad schematic(s): ${sheetsStr}${res.root_sch_path ? ` (root: ${res.root_sch_path})` : ''}. Permanent UUIDs & footprints synced (${uuidsSynced} updated in kicad.json).`;
-            return allWarnAndAudit.length > 0
+            const scaleWarning = compCount > 0 && compCount < 30
+                ? `\n[SCALE REQUIREMENT WARNING]: Compiled schematic only has ${compCount} components (ARC Circuit requires >= 30 components minimum — never create small 5-15 component circuits!). Immediately expand kicad.json via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and multi-channel I/O blocks so total components >= 30 before finishing.`
+                : '';
+            return (allWarnAndAudit.length > 0
                 ? `${header}\n${detail}\nPost-Compile Linter & Warnings (${allWarnAndAudit.length}):\n${allWarnAndAudit.join('\n')}\nAction: Resolve any collision (SCH_LINT_004/020) or power/ground short (ERC-POWER-SHORT/ERC-NET-LABEL-COLLISION) in kicad.json or via ecad_manage_layout.`
-                : `${header}\n${detail}`;
+                : `${header}\n${detail}`) + scaleWarning;
         }
 
         return `[KICAD.JSON LINT ${res.status} | ${lint.error_count} error(s), ${lint.warning_count} warning(s) in ${lint.elapsed_ms}ms]`;

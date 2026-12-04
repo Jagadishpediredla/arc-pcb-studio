@@ -20,6 +20,7 @@ export function useChatScrollManager({
     const scrollHideTimerRef = useRef<NodeJS.Timeout | null>(null);
     const lastScrollTopRef = useRef<number>(0);
     const lastScrollHeightRef = useRef<number>(0);
+    const lastScrollHeightRef = useRef<number>(0);
     const isAtBottomRef = useRef<boolean>(true);
     const hasScrolledInitiallyRef = useRef<boolean>(false);
     const programmaticScrollUntilRef = useRef<number>(0);

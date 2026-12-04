@@ -124,20 +124,31 @@ fn build_transform_from_item(
         .and_then(Value::as_f64)
         .unwrap_or(current.y + dy);
 
+    let d_rot_opt = item
+        .get("d_rotation_deg")
+        .or_else(|| item.get("delta_rotation_deg"))
+        .or_else(|| item.get("d_rot"))
+        .and_then(Value::as_f64);
     let rot_opt = item
         .get("rotation")
+        .or_else(|| item.get("rotation_deg"))
         .or_else(|| item.get("angle"))
         .or_else(|| item.get("rot"))
         .and_then(Value::as_f64);
     let relative = item.get("relative").and_then(Value::as_bool).unwrap_or(false);
-    let rotation = match rot_opt {
-        Some(r) if relative => normalize_deg(current.kicad_ccw_rotation_deg() + r),
-        Some(r) => normalize_deg(r),
-        None => current.kicad_ccw_rotation_deg(),
+    let rotation = if let Some(dr) = d_rot_opt {
+        normalize_deg(current.kicad_ccw_rotation_deg() + dr)
+    } else {
+        match rot_opt {
+            Some(r) if relative => normalize_deg(current.kicad_ccw_rotation_deg() + r),
+            Some(r) => normalize_deg(r),
+            None => current.kicad_ccw_rotation_deg(),
+        }
     };
 
     let side = normalize_side(
         item.get("side")
+            .or_else(|| item.get("target_side"))
             .or_else(|| item.get("layer"))
             .and_then(Value::as_str),
     );
@@ -343,16 +354,39 @@ pub fn execute_standalone_pcb_edit(
             }
             Ok(json!({ "ok": true, "count": results.len(), "results": results }))
         }
-        "move_component" | "move_rotate_footprint" | "nudge_footprint" => {
+        "move_component" | "move_rotate_footprint" | "nudge_footprint" | "place_footprint" => {
             let (raw, board) = load_board(pcb_path)?;
+            if let Some(items) = params
+                .get("moves")
+                .or_else(|| params.get("placements"))
+                .or_else(|| params.get("components"))
+                .or_else(|| params.get("items"))
+                .and_then(Value::as_array)
+            {
+                let mut reqs = Vec::with_capacity(items.len());
+                for item in items {
+                    reqs.push(build_transform_from_item(&board, item)?);
+                }
+                let keep_vias = params.get("keep_vias").and_then(Value::as_bool).unwrap_or(false);
+                return apply_transforms_and_save(pcb_path, &raw, &reqs, keep_vias);
+            }
+            if action == "place_footprint" {
+                let ref_str = params.get("reference").or_else(|| params.get("ref")).and_then(Value::as_str).unwrap_or("");
+                let exists = !ref_str.is_empty() && board.footprints.iter().any(|fp| fp.reference.eq_ignore_ascii_case(ref_str));
+                if !exists {
+                    return pcb_edit(pcb_path, action, params);
+                }
+            }
             let req = build_transform_from_item(&board, params)?;
             let keep_vias = params.get("keep_vias").and_then(Value::as_bool).unwrap_or(false);
             apply_transforms_and_save(pcb_path, &raw, &[req], keep_vias)
         }
-        "move_components" | "apply_placement_plan" => {
+        "move_components" | "move_footprints" | "apply_placement_plan" => {
             let items = params
                 .get("moves")
+                .or_else(|| params.get("placements"))
                 .or_else(|| params.get("components"))
+                .or_else(|| params.get("items"))
                 .and_then(Value::as_array)
                 .ok_or_else(|| format!("{} requires a 'moves' or 'components' array", action))?;
             let (raw, board) = load_board(pcb_path)?;
@@ -363,7 +397,7 @@ pub fn execute_standalone_pcb_edit(
             let keep_vias = params.get("keep_vias").and_then(Value::as_bool).unwrap_or(false);
             apply_transforms_and_save(pcb_path, &raw, &reqs, keep_vias)
         }
-        "rotate_component" => {
+        "rotate_component" | "rotate_footprint" => {
             let (raw, board) = load_board(pcb_path)?;
             let reference = params.get("reference").or_else(|| params.get("ref")).and_then(Value::as_str)
                 .ok_or_else(|| "rotate_component requires 'reference' (or 'ref')".to_string())?;
@@ -372,8 +406,9 @@ pub fn execute_standalone_pcb_edit(
                 .iter()
                 .find(|fp| fp.reference.eq_ignore_ascii_case(reference))
                 .ok_or_else(|| format!("Component '{}' not found on PCB", reference))?;
-            let angle = params.get("angle").or_else(|| params.get("rotation")).and_then(Value::as_f64).unwrap_or(90.0);
-            let relative = params.get("relative").and_then(Value::as_bool).unwrap_or(false);
+            let d_rot = params.get("d_rotation_deg").or_else(|| params.get("delta_rotation_deg")).and_then(Value::as_f64);
+            let angle = d_rot.or_else(|| params.get("angle").or_else(|| params.get("rotation")).or_else(|| params.get("rotation_deg")).and_then(Value::as_f64)).unwrap_or(90.0);
+            let relative = d_rot.is_some() || params.get("relative").and_then(Value::as_bool).unwrap_or(false);
             let new_rot = if relative {
                 normalize_deg(current.kicad_ccw_rotation_deg() + angle)
             } else {
@@ -394,7 +429,7 @@ pub fn execute_standalone_pcb_edit(
                 .ok_or_else(|| "flip_component requires 'reference' (or 'ref')".to_string())?;
             let current = board.footprints.iter().find(|fp| fp.reference.eq_ignore_ascii_case(reference))
                 .ok_or_else(|| format!("Component '{}' not found on PCB", reference))?;
-            let target_side = normalize_side(params.get("side").or_else(|| params.get("layer")).and_then(Value::as_str))
+            let target_side = normalize_side(params.get("side").or_else(|| params.get("target_side")).or_else(|| params.get("layer")).and_then(Value::as_str))
                 .unwrap_or_else(|| if current.layer.eq_ignore_ascii_case("B.Cu") { "top".into() } else { "bottom".into() });
             let req = FootprintTransformRequest {
                 reference: current.reference.clone(),

@@ -160,7 +160,7 @@ export function computePicoWorkspaceSnapshot(): PicoWorkspaceSnapshot {
 
   // Strict Stage Verification Integrity Gate:
   // Cannot report completion while still in Stage 1 or 2!
-  const isSchematicStageComplete = activeSubMode === "schematic" && activeStageId === "stage_3_verify_erc" && !hasPopulatedPcb;
+  const isSchematicStageComplete = !hasPopulatedPcb && componentCount >= 30 && ercStatus === "PASS" && ercErrors === 0;
   const isPcbStageComplete = activeSubMode === "pcb" && hasPopulatedPcb && drcStatus === "PASS" && drcErrors === 0;
 
   const allGoodCompleted =
@@ -177,15 +177,18 @@ export function computePicoWorkspaceSnapshot(): PicoWorkspaceSnapshot {
     recommendedNextAction = `Identity Mismatch: Loaded document belongs to another project. Please load or create the schematic for '${projectName}' before proceeding.`;
   } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
     recommendedNextAction =
-      `Empty schematic detected (0 components). Call deep_web_search({ mode: "circuit_design", query: "..." }) once (+ batched ecad_lookup_library if pin numbers/types needed), then author '${kicadJsonPath || "others/circuit/kicad.json"}' via write_file/edit_file (auto-linted & compiled in parallel).`;
+      `Empty workspace/schematic detected (0 components). Call ecad_create_schematic({ project_name: "<descriptive_name>" }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements — request a complete >= 35-50+ component production circuit across 4-8 blocks>" }) in parallel, then author '${kicadJsonPath || "kicad.json"}' with AT LEAST 30 components (>= 30 components minimum) via write_file.`;
   } else if (ercStatus === "NOT_RUN" && hasSch) {
     recommendedNextAction =
       `MODE B (Loaded File Audit): Inspect '${kicadJsonPath || "others/circuit/kicad.json"}' (auto-extracted from .kicad_sch) or ecad_manage_layout({ action: "list_structure" }), and run ecad_lint_and_repair_schematic + ecad_run_erc.`;
   } else if (ercStatus === "FAIL") {
     recommendedNextAction = `Repair ${ercErrors} schematic ERC/linter error(s) via edit_file on '${kicadJsonPath || "kicad.json"}', ecad_manage_component, ecad_nets, or ecad_lint_and_repair_schematic({ auto_repair: true }), then re-run ecad_run_erc until 0 errors.`;
+  } else if (componentCount > 0 && componentCount < 30) {
+    recommendedNextAction =
+      `WARNING: Current schematic only has ${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand '${kicadJsonPath || "kicad.json"}' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.`;
   } else if (!hasPopulatedPcb && ercStatus === "PASS") {
     recommendedNextAction =
-      "Schematic ERC is PASS (0 errors), and PCB currently has 0 synced footprints. Switch to PCB Stage 1 (pico_switch_mode({ target_mode: 'pcb', stage: 'stage_1_board_sync_dfm' })) to configure outline/DFM rules (add mounting holes only if mechanically needed) and sync schematic netlist/footprints.";
+      "ALL GOOD & SCHEMATIC COMPLETED: Schematic ERC is PASS (0 errors) with >= 30 components. Capture schematic visual verification via ecad_snip_view and present the completed design summary. Do NOT manually run PCB stages unless explicitly asked — ARC Circuit automatically synthesizes, places, and routes the PCB directly when the user clicks on the PCB view. If the user later asks to move or tweak a PCB component, use ecad_edit_pcb directly.";
   } else if (hasPopulatedPcb && drcStatus === "NOT_RUN") {
     recommendedNextAction =
       `Schematic ERC is PASS (0 errors) and PCB has ${pcbFootprintCount} footprints. Continue PCB stages (auto_place_board -> add_zone GND -> autoroute -> place_silkscreen_refs) and run unified PCB DRC (ecad_run_drc).`;

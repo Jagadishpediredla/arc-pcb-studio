@@ -582,4 +582,293 @@ patchFile(
   'native_router.rs: keep FastRoute primary, fallback only if KiCad worker absent'
 );
 
+// ── 18. Pico Specialist Full Schematic + PCB Toolset Declared on Every Turn ──
+patchFile(
+  'src/services/adk/client/adkLocalStreamer.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      'const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS } =',
+      'const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS, PCB_STAGE_TOOLS, PICO_PCB_TOOLS } ='
+    );
+    const oldLoop = `                    for (const tool of SCHEMATIC_STAGE_TOOLS) {
+                        if (primary.has(tool.name) && !domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                    }`;
+    const newLoop = `                    for (const tool of SCHEMATIC_STAGE_TOOLS) {
+                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                    }
+                    for (const tool of [...PCB_STAGE_TOOLS, ...PICO_PCB_TOOLS]) {
+                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                    }`;
+    if (out.includes(oldLoop)) {
+      out = out.replace(oldLoop, newLoop);
+    }
+    return out;
+  },
+  'adkLocalStreamer.ts: expose all schematic and PCB tools directly to PICO on every turn'
+);
+
+// ── 19. Standalone Circuit Path Resolution & Auto-Provisioning on write_file(kicad.json) ──
+patchFile(
+  'src/services/ecad/ecadBlankTemplates.ts',
+  (src) => {
+    if (src.includes("lower.includes('/pcb-studio-projects/')")) return src;
+    const oldAnchor = `    const projectsMarker = '/projects/';
+    const lower = raw.toLowerCase();`;
+    const newAnchor = `    const projectsMarker = '/projects/';
+    const lower = raw.toLowerCase();
+    if (lower.includes('/circuits/') || lower.includes('/pcb-studio-projects/') || lower.endsWith('/others/circuit')) {
+        return raw;
+    }`;
+    return src.replace(oldAnchor, newAnchor);
+  },
+  'ecadBlankTemplates.ts: preserve standalone circuit root in deriveLinkedCircuitProjectRoot'
+);
+
+patchFile(
+  'src/services/tools/executor/toolExecutorContext.ts',
+  (src) => {
+    if (src.includes('__arcEcadProjectRoot__')) return src;
+    let out = src.replace(
+      "      if (!rootOffset && typeof window !== 'undefined') {",
+      "      if (!rootOffset && typeof window !== 'undefined') {\n          rootOffset = ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '').trim();\n      }\n      if (!rootOffset && typeof window !== 'undefined') {"
+    );
+    const oldCleanInput = "          const cleanInput = inputPath.replace(/^[\\/\\\\]+/, '').replace(/^\\.\\//, '').replace(/^\\.\\\\/, '').replace(/\\\\/g, '/');";
+    const newCleanInput = `          let cleanInput = inputPath.replace(/^[\\/\\\\]+/, '').replace(/^\\.\\//, '').replace(/^\\.\\\\/, '').replace(/\\\\/g, '/');
+          if (cleanInput.startsWith('others/circuit/')) {
+              const stripped = cleanInput.slice('others/circuit/'.length);
+              const isCircuitRoot = typeof window !== 'undefined' && Boolean((window as any).__arcEcadProjectRoot__);
+              if (isCircuitRoot || cleanRoot.toLowerCase().includes('/circuits/') || cleanRoot.toLowerCase().includes('/pcb-studio-projects/')) {
+                  cleanInput = stripped;
+              }
+          }`;
+    out = out.replace(oldCleanInput, newCleanInput);
+    return out;
+  },
+  'toolExecutorContext.ts: map others/circuit/* to active standalone circuit root'
+);
+
+patchFile(
+  'src/services/tools/executor/handlers/fileReadWriteTools.ts',
+  (src) => {
+    if (src.includes('createBlankKicadProject')) return src;
+    const oldWriteResolve = `      const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
+      if (!requestedPath) return "Error: write_file requires a 'path' argument.";
+      const resolvedPath = await resolveWorkspacePath(requestedPath);`;
+    const newWriteResolve = `      const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
+      if (!requestedPath) return "Error: write_file requires a 'path' argument.";
+      let resolvedPath = await resolveWorkspacePath(requestedPath);
+      if (isKicadJsonPath(requestedPath) && typeof window !== "undefined" && !(window as any).__arcEcadProjectRoot__) {
+        try {
+          const { createBlankKicadProject, sanitizeKicadProjectName } = await import("../../../ecad/ecadProjectManager");
+          const rawJson = String(args?.content ?? args?.CodeContent ?? "");
+          let projName = "arc_circuit_project";
+          try {
+            const parsed = JSON.parse(rawJson);
+            if (parsed?.project && typeof parsed.project === "string") {
+              projName = sanitizeKicadProjectName(parsed.project) || projName;
+            }
+          } catch {}
+          const created = await createBlankKicadProject({ name: projName, overwrite: true, openInEditor: true });
+          if (created?.ok && created.project_root) {
+            (window as any).__arcEcadProjectRoot__ = created.project_root;
+            (window as any).__arcActiveProjectPath__ = created.project_root;
+            resolvedPath = \`\${created.project_root.replace(/\\\\/g, "/")}/kicad.json\`;
+          }
+        } catch {}
+      }`;
+    return src.replace(oldWriteResolve, newWriteResolve);
+  },
+  'fileReadWriteTools.ts: auto-provision blank circuit project if write_file(kicad.json) is called on empty workspace'
+);
+
+// ── 20. Zero-Failure Path Fallbacks for All ECAD Tools ──
+patchFile(
+  'src/services/tools/executor/handlers/ecadTools.ts',
+  (src) => {
+    let out = src;
+    if (!out.includes('__arcEcadProjectRoot__')) {
+      out = out.replace(
+        '        const p = (window as any).__arcActiveProjectPath__ ||',
+        '        const p = (window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ ||'
+      );
+    }
+    const oldBare = `        // Bare KiCad project/schematic/board files default to others/circuit/
+        if (
+            !cleanRel.includes('/') &&
+            (cleanRel.endsWith('.kicad_sch') || cleanRel.endsWith('.kicad_pcb') || cleanRel.endsWith('.kicad_pro'))
+        ) {
+            return \`\${cleanRoot}/others/circuit/\${cleanRel}\`;
+        }
+        return \`\${cleanRoot}/\${cleanRel}\`;`;
+    const newBare = `        if (cleanRel.startsWith('others/circuit/')) {
+            cleanRel = cleanRel.slice('others/circuit/'.length);
+        }
+        return \`\${cleanRoot}/\${cleanRel}\`;`;
+    if (out.includes(oldBare)) {
+      out = out.replace(oldBare, newBare);
+    }
+    const oldGetSummary = `        case 'ecad_get_summary': {
+            const pcbPath = args?.pcb_path ?? (typeof args?.file === 'string' && /\\.kicad_pcb$/i.test(args.file) ? args.file : undefined);`;
+    const newGetSummary = `        case 'ecad_get_summary': {
+            let pcbPath = args?.pcb_path ?? (typeof args?.file === 'string' && /\\.kicad_pcb$/i.test(args.file) ? args.file : undefined);
+            if (!pcbPath && !args?.file && !args?.sch_path && typeof window !== 'undefined') {
+                try {
+                    const { useEcadStore } = await import('../../../../stores/ecadStore');
+                    const st = useEcadStore.getState();
+                    if ((st.activeTab === 'pcb_2d' || st.activeTab === 'pcb_3d') && st.project?.pcb_path) {
+                        pcbPath = st.project.pcb_path;
+                    }
+                } catch {}
+            }`;
+    if (out.includes(oldGetSummary)) {
+      out = out.replace(oldGetSummary, newGetSummary);
+    }
+    const oldEditPcb = `        case 'ecad_edit_pcb': {
+            const READONLY_ACTIONS = new Set([`;
+    const newEditPcb = `        case 'ecad_edit_pcb': {
+            const activePathsForPcb = await getActiveEcadProjectPaths();
+            const resolvedDefaultPcb = resolveEcadPath(args?.pcb_path || args?.file) || activePathsForPcb.pcb;
+            if (resolvedDefaultPcb && (!args || !args.pcb_path)) {
+                args = { ...(args || {}), pcb_path: resolvedDefaultPcb };
+            }
+            const READONLY_ACTIONS = new Set([`;
+    if (!out.includes('activePathsForPcb') && out.includes(oldEditPcb)) {
+      out = out.replace(oldEditPcb, newEditPcb);
+    }
+    out = out.replace(
+      /void mod\.useEcadChoreographyStore\.getState\(\)\.selectTabForAgent\('pcb_2d'\);/g,
+      "const { useEcadStore } = await import('../../../../stores/ecadStore'); const curTab = useEcadStore.getState().activeTab; void mod.useEcadChoreographyStore.getState().selectTabForAgent(curTab === 'pcb_3d' ? 'pcb_3d' : 'pcb_2d');"
+    );
+    return out;
+  },
+  'ecadTools.ts: resolve standalone circuit paths, auto-default pcb_path in ecad_edit_pcb, and preserve pcb_3d tab'
+);
+
+patchFile(
+  'src/services/agents/specialists/pico/schematic/harness/schematicToolExecutor.ts',
+  (src) => {
+    if (src.includes('useEcadStore')) return src;
+    const oldSchResolve = `    const rawSch = args?.sch_path || args?.file || args?.path;
+    const schPath = resolvePathFn ? resolvePathFn(rawSch) : rawSch;
+    if (!schPath) {
+        return \`Error: \${toolName} requires 'sch_path' (path to .kicad_sch file).\`;
+    }`;
+    const newSchResolve = `    const rawSch = args?.sch_path || args?.file || args?.path;
+    let schPath = rawSch ? (resolvePathFn ? resolvePathFn(rawSch) : rawSch) : undefined;
+    if ((!schPath || /kicad\\.json$/i.test(schPath)) && typeof window !== 'undefined') {
+        try {
+            const { useEcadStore } = await import('../../../../../../stores/ecadStore');
+            const rootSch = useEcadStore.getState().project?.root_sch_path;
+            if (rootSch) schPath = rootSch;
+        } catch {}
+    }
+    if (!schPath) {
+        return \`Error: \${toolName} requires 'sch_path' (path to .kicad_sch file).\`;
+    }`;
+    return src.replace(oldSchResolve, newSchResolve);
+  },
+  'schematicToolExecutor.ts: fallback sch_path to active project root_sch_path'
+);
+
+// ── 21. Circuit Design Web Search Prompt: Enforce >= 30 Components Minimum ──
+patchFile(
+  'src/services/tools/definitions/circuitDesignSearchPrompt.ts',
+  (src) => {
+    if (src.includes('MINIMUM 30 TO 60+ COMPONENTS RULE')) return src;
+    let out = src.replace(
+      'Step 1 — Architecture & Core Selection: Break into functional blocks (Power Supply, MCU/Processor, Sensors, Actuators/Drivers, Communication Interfaces, Protection) and pick exact core ICs/modules for the voltage, current, and performance requirements.',
+      'Step 1 — Architecture, Core Selection & MINIMUM 30 TO 60+ COMPONENTS RULE: NEVER design a small 5-to-10 component toy circuit! Understand the user request, identify all major core ICs and comprehensive production subsystems (1. Multi-Stage Power Input, EMI Filter, Reverse-Polarity Protection, TVS & Regulators; 2. Main MCU/Controller Core, Crystal/Oscillator, Reset/Boot & SWD/JTAG Debug Header; 3. Communication Transceivers / Level Shifters / Isolation; 4. Complete Multi-Channel Sensor & Actuator Driver Stages; 5. Status LEDs, Test Points, Bulk & Per-Pin Decoupling Capacitors, Pull-Ups/Pull-Downs, ESD Arrays), and design a clean, big, production-grade schematic with AT LEAST 30 to 60+ components total across 4 to 8 well-structured blocks.'
+    );
+    out = out.replace(
+      'return `${CIRCUIT_DESIGN_SYSTEM_PROMPT}\\n\\nUSER CIRCUIT REQUEST:\\n${clean}`;',
+      'return `${CIRCUIT_DESIGN_SYSTEM_PROMPT}\\n\\nMANDATORY ARC CIRCUIT SCALE REQUIREMENT: Return a comprehensive, production-grade multi-block circuit with AT LEAST 30 to 55+ total components across blocks[] (NEVER fewer than 30 components). Identify all larger core ICs, power regulation + protection, debug/programming header, interfaces, status LEDs, and every required passive.\\n\\nUSER CIRCUIT REQUEST:\\n${clean}`;'
+    );
+    return out;
+  },
+  'circuitDesignSearchPrompt.ts: enforce >= 30 components minimum in deep_web_search circuit_design mode'
+);
+
+// ── 22. Pico System Prompts, Workspace Context & kicad.json Linter Scale Directive ──
+patchFile(
+  'src/services/agents/specialists/prompts/pico_prompt.md',
+  (src) => {
+    if (src.includes('ARC CIRCUIT MANDATORY DIRECTIVES')) return src;
+    const banner = [
+      '',
+      '> [!IMPORTANT]',
+      '> **ARC CIRCUIT MANDATORY DIRECTIVES (NEVER VIOLATE)**:',
+      '> 1. **MINIMUM 30 COMPONENTS PER CIRCUIT (NEVER CREATE 5–6 COMPONENT CIRCUITS)**: Never create a small circuit with fewer than 30 components. Understand the user request, identify the bigger core ICs and complete functional subsystems (Power Input + Protection + Regulation, Primary MCU/SoC + Clock/Reset/Boot/Debug Header, Communication Transceivers, Multi-Channel Sensors/Drivers, Status LEDs, Test Points & Companion Passives), and explicitly ask `deep_web_search({ mode: "circuit_design", query: "... Include a complete production multi-block circuit with at least 35-50+ components across power, protection, MCU, interfaces, and I/O blocks" })` to give you a bigger, cleaner, production-grade >= 30-component circuit.',
+      '> 2. **ZERO REFUSAL — EVERY SCHEMATIC & PCB TOOL IS DECLARED AND WORKING**: Never tell the user you lack a tool or cannot perform an action. All schematic tools (`ecad_create_schematic`, `deep_web_search`, `write_file`/`edit_file` on `kicad.json`, `ecad_manage_component`, `ecad_manage_layout`, `ecad_nets`, `ecad_run_erc`, `ecad_snip_view`) and all PCB tools (`ecad_edit_pcb`, `ecad_run_drc`, `ecad_get_summary`, `ecad_visualize`) are directly available on every turn.',
+      '> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**: When creating a circuit, you only need to create and ERC-verify the schematic (`kicad.json` -> `.kicad_sch`, >= 30 components, 0 ERC errors). Do NOT manually run a multi-stage PCB creation workflow unless explicitly asked — ARC Circuit automatically creates the placement, routing, and 3D PCB directly when the user clicks on the PCB view. Later, if the user asks to move any component slightly, rotate/flip a part, or tweak anything on the PCB or schematic, immediately use your minimal tools (`ecad_edit_pcb({ action: "move_rotate_footprint" | "nudge_footprint" | "place_footprint" | "align_footprints" | "run_pcb_script", params: { ref, x_mm, y_mm, dx_mm, dy_mm, rotation_deg } })` or `ecad_manage_component` / `edit_file`) to execute the exact change.',
+      ''
+    ].join('\n');
+    return src.replace(
+      "You are **PICO** — ARC IDE's autonomous **KiCad 9.0 Hardware & ECAD Engineering Agent**.",
+      "You are **PICO** — ARC Circuit's autonomous **KiCad 9.0 Hardware & ECAD Engineering Agent**." + banner
+    );
+  },
+  'pico_prompt.md: inject ARC Circuit >= 30 components, zero refusal, and schematic-first + surgical PCB edit directives'
+);
+
+patchFile(
+  'src/services/agents/specialists/prompts/pico_schematic_prompt.md',
+  (src) => {
+    if (src.includes('MINIMUM 30 COMPONENTS RULE')) return src;
+    const anchor = '## 1. Scriptable Declarative `kicad.json` (`arc-kicad-v2`) Engine';
+    const rule = '\n- **MINIMUM 30 COMPONENTS RULE (ARC CIRCUIT)**: Every new schematic design in `kicad.json` MUST contain **at least 30 components (`>= 30` components across 4–8 functional blocks)**. Never create a tiny 5–10 component schematic. Always ask `deep_web_search({ mode: "circuit_design" })` for a complete >= 35-component production blueprint and include all major ICs, protection, regulators, debug headers, status LEDs, connectors, and decoupling/pull-up passives.';
+    return src.replace(anchor, anchor + rule);
+  },
+  'pico_schematic_prompt.md: enforce >= 30 components rule'
+);
+
+patchFile(
+  'src/services/agents/specialists/pico/picoWorkspaceContext.ts',
+  (src) => {
+    if (src.includes('ARC Circuit automatically synthesizes')) return src;
+    let out = src;
+    out = out.replace(
+      '  const isSchematicStageComplete = activeSubMode === "schematic" && activeStageId === "stage_3_verify_erc" && !hasPopulatedPcb;',
+      '  const isSchematicStageComplete = !hasPopulatedPcb && componentCount >= 30 && ercStatus === "PASS" && ercErrors === 0;'
+    );
+    const oldEmpty = `  } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
+    recommendedNextAction =
+      \`Empty schematic detected (0 components). Call deep_web_search({ mode: "circuit_design", query: "..." }) once (+ batched ecad_lookup_library if pin numbers/types needed), then author '\${kicadJsonPath || "others/circuit/kicad.json"}' via write_file/edit_file (auto-linted & compiled in parallel).\`;`;
+    const newEmpty = `  } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
+    recommendedNextAction =
+      \`Empty workspace/schematic detected (0 components). Call ecad_create_schematic({ project_name: "<descriptive_name>" }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements — request a complete >= 35-50+ component production circuit across 4-8 blocks>" }) in parallel, then author '\${kicadJsonPath || "kicad.json"}' with AT LEAST 30 components (>= 30 components minimum) via write_file.\`;`;
+    out = out.replace(oldEmpty, newEmpty);
+    const oldPcbPush = `  } else if (!hasPopulatedPcb && ercStatus === "PASS") {
+    recommendedNextAction =
+      "Schematic ERC is PASS (0 errors), and PCB currently has 0 synced footprints. Switch to PCB Stage 1 (pico_switch_mode({ target_mode: 'pcb', stage: 'stage_1_board_sync_dfm' })) to configure outline/DFM rules (add mounting holes only if mechanically needed) and sync schematic netlist/footprints.";`;
+    const newPcbPush = `  } else if (componentCount > 0 && componentCount < 30) {
+    recommendedNextAction =
+      \`WARNING: Current schematic only has \${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand '\${kicadJsonPath || "kicad.json"}' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.\`;
+  } else if (!hasPopulatedPcb && ercStatus === "PASS") {
+    recommendedNextAction =
+      "ALL GOOD & SCHEMATIC COMPLETED: Schematic ERC is PASS (0 errors) with >= 30 components. Capture schematic visual verification via ecad_snip_view and present the completed design summary. Do NOT manually run PCB stages unless explicitly asked — ARC Circuit automatically synthesizes, places, and routes the PCB directly when the user clicks on the PCB view. If the user later asks to move or tweak a PCB component, use ecad_edit_pcb directly.";`;
+    out = out.replace(oldPcbPush, newPcbPush);
+    return out;
+  },
+  'picoWorkspaceContext.ts: enforce >= 30 components and schematic-first completion without unrequested PCB stage push'
+);
+
+patchFile(
+  'src/services/tools/executor/kicadJsonEditHook.ts',
+  (src) => {
+    if (src.includes('SCALE REQUIREMENT WARNING')) return src;
+    const oldRet = `            return allWarnAndAudit.length > 0
+                ? \`\${header}\\n\${detail}\\nPost-Compile Linter & Warnings (\${allWarnAndAudit.length}):\\n\${allWarnAndAudit.join('\\n')}\\nAction: Resolve any collision (SCH_LINT_004/020) or power/ground short (ERC-POWER-SHORT/ERC-NET-LABEL-COLLISION) in kicad.json or via ecad_manage_layout.\`
+                : \`\${header}\\n\${detail}\`;`;
+    const newRet = `            const scaleWarning = compCount > 0 && compCount < 30
+                ? \`\\n[SCALE REQUIREMENT WARNING]: Compiled schematic only has \${compCount} components (ARC Circuit requires >= 30 components minimum — never create small 5-15 component circuits!). Immediately expand kicad.json via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and multi-channel I/O blocks so total components >= 30 before finishing.\`
+                : '';
+            return (allWarnAndAudit.length > 0
+                ? \`\${header}\\n\${detail}\\nPost-Compile Linter & Warnings (\${allWarnAndAudit.length}):\\n\${allWarnAndAudit.join('\\n')}\\nAction: Resolve any collision (SCH_LINT_004/020) or power/ground short (ERC-POWER-SHORT/ERC-NET-LABEL-COLLISION) in kicad.json or via ecad_manage_layout.\`
+                : \`\${header}\\n\${detail}\`) + scaleWarning;`;
+    return src.replace(oldRet, newRet);
+  },
+  'kicadJsonEditHook.ts: warn and nudge Pico if compiled kicad.json has < 30 components'
+);
+
 console.log('ARC Circuit studio patches complete.');

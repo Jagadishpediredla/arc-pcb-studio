@@ -208,7 +208,26 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
     case 'write_file': {
       const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
       if (!requestedPath) return "Error: write_file requires a 'path' argument.";
-      const resolvedPath = await resolveWorkspacePath(requestedPath);
+      let resolvedPath = await resolveWorkspacePath(requestedPath);
+      if (isKicadJsonPath(requestedPath) && typeof window !== "undefined" && !(window as any).__arcEcadProjectRoot__) {
+        try {
+          const { createBlankKicadProject, sanitizeKicadProjectName } = await import("../../../ecad/ecadProjectManager");
+          const rawJson = String(args?.content ?? args?.CodeContent ?? "");
+          let projName = "arc_circuit_project";
+          try {
+            const parsed = JSON.parse(rawJson);
+            if (parsed?.project && typeof parsed.project === "string") {
+              projName = sanitizeKicadProjectName(parsed.project) || projName;
+            }
+          } catch {}
+          const created = await createBlankKicadProject({ name: projName, overwrite: true, openInEditor: true });
+          if (created?.ok && created.project_root) {
+            (window as any).__arcEcadProjectRoot__ = created.project_root;
+            (window as any).__arcActiveProjectPath__ = created.project_root;
+            resolvedPath = `${created.project_root.replace(/\\/g, "/")}/kicad.json`;
+          }
+        } catch {}
+      }
       if (!resolvedPath) {
         const isBareName = !requestedPath.includes('/') && !requestedPath.includes('\\');
         if (isBareName) {

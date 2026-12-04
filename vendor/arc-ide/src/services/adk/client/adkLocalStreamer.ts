@@ -137,7 +137,7 @@ export class AdkLocalStreamer {
                 domainTools = specialistsMod.OFFICE_TOOLS;
             } else if (requestedSpecialist === 'PICO') {
                 specialistSystemPrompt = specialistsMod.PICO_SYSTEM_PROMPT;
-                const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS } =
+                const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS, PCB_STAGE_TOOLS, PICO_PCB_TOOLS } =
                     await import('../../agents/specialists/picoTools');
                 const workspaceEcadTools = specialistsMod.PICO_TOOLS
                     .filter(tool => tool.name === 'ecad_create_schematic' || tool.name === 'snip_ui');
@@ -162,7 +162,10 @@ export class AdkLocalStreamer {
                         'ecad_run_erc', 'ecad_lint_and_repair_schematic', 'ecad_get_summary', 'ecad_snip_view',
                     ]);
                     for (const tool of SCHEMATIC_STAGE_TOOLS) {
-                        if (primary.has(tool.name) && !domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                    }
+                    for (const tool of [...PCB_STAGE_TOOLS, ...PICO_PCB_TOOLS]) {
+                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
                     }
                     if (/\bschematic[-\s]+only\b/i.test(userPrompt)) {
                         picoStageContext = 'Schematic flow: ground parts with the declared ecad_lookup_library tool. Batch symbol searches with kind=symbol and inspect pins for the chosen symbols. Use the active workspace manifest path and write one complete arc-kicad-v2 kicad.json with write_file to lint and compile it. Each block needs real components and explicit pin-to-net mappings. Continue through ecad_run_erc and ecad_snip_view in the same task. Report a passing circuit only when the populated schematic and its check results exist.';

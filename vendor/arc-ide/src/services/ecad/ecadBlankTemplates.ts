@@ -227,6 +227,9 @@ export function deriveLinkedCircuitProjectRoot(arcProjectRoot?: string | null): 
 
     const projectsMarker = '/projects/';
     const lower = raw.toLowerCase();
+    if (lower.includes('/circuits/') || lower.includes('/pcb-studio-projects/') || lower.endsWith('/others/circuit')) {
+        return raw;
+    }
     const idx = lower.lastIndexOf(projectsMarker);
     if (idx >= 0) {
         const arcBase = raw.slice(0, idx);

@@ -62,6 +62,21 @@ export default function App() {
   const dragStartRef = useRef<{ x: number; startWidth: number } | null>(null);
 
   const ecadProject = useEcadStore((s) => s.project);
+
+  // Sync active ECAD project root to global workspace path resolvers so Pico file & ECAD tools always resolve relative paths
+  useEffect(() => {
+    const root = (ecadProject?.project_root || "").trim().replace(/\\/g, "/");
+    (window as any).__arcEcadProjectRoot__ = root;
+    (window as any).__arcActiveProjectPath__ = root;
+    try {
+      if (root) {
+        localStorage.setItem("projectPath", root);
+        localStorage.setItem("arc-active-project", root);
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [ecadProject?.project_root]);
   const ecadActiveTab = useEcadStore((s) => s.activeTab);
   const ecadSheetIndex = useEcadStore((s) => s.activeSheetIndex);
   const ecadSelectedRef = useEcadStore((s) => s.selectedRef);

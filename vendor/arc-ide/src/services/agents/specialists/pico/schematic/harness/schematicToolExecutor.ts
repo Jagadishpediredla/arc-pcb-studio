@@ -119,7 +119,14 @@ export async function executeSchematicHarnessTool(
     }
 
     const rawSch = args?.sch_path || args?.file || args?.path;
-    const schPath = resolvePathFn ? resolvePathFn(rawSch) : rawSch;
+    let schPath = rawSch ? (resolvePathFn ? resolvePathFn(rawSch) : rawSch) : undefined;
+    if ((!schPath || /kicad\.json$/i.test(schPath)) && typeof window !== 'undefined') {
+        try {
+            const { useEcadStore } = await import('../../../../../../stores/ecadStore');
+            const rootSch = useEcadStore.getState().project?.root_sch_path;
+            if (rootSch) schPath = rootSch;
+        } catch {}
+    }
     if (!schPath) {
         return `Error: ${toolName} requires 'sch_path' (path to .kicad_sch file).`;
     }

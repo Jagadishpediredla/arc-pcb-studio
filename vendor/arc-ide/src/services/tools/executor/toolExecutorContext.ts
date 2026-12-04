@@ -457,6 +457,9 @@ export async function resolveWorkspacePath(inputPath: string | null | undefined)
       let rootOffset = artifactManager.getProjectPath()?.trim() || '';
 
       if (!rootOffset && typeof window !== 'undefined') {
+          rootOffset = ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '').trim();
+      }
+      if (!rootOffset && typeof window !== 'undefined') {
           rootOffset = ((window as any).__ARC_WORKSPACE__ || '').trim();
       }
 
@@ -508,7 +511,14 @@ export async function resolveWorkspacePath(inputPath: string | null | undefined)
               }
           }
 
-          const cleanInput = inputPath.replace(/^[\/\\]+/, '').replace(/^\.\//, '').replace(/^\.\\/, '').replace(/\\/g, '/');
+          let cleanInput = inputPath.replace(/^[\/\\]+/, '').replace(/^\.\//, '').replace(/^\.\\/, '').replace(/\\/g, '/');
+          if (cleanInput.startsWith('others/circuit/')) {
+              const stripped = cleanInput.slice('others/circuit/'.length);
+              const isCircuitRoot = typeof window !== 'undefined' && Boolean((window as any).__arcEcadProjectRoot__);
+              if (isCircuitRoot || cleanRoot.toLowerCase().includes('/circuits/') || cleanRoot.toLowerCase().includes('/pcb-studio-projects/')) {
+                  cleanInput = stripped;
+              }
+          }
           const candidateProjectFile = `${cleanRoot}/${cleanInput}`;
 
           // If file exists in active project, use it!

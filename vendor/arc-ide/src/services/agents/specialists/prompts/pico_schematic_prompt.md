@@ -1,6 +1,7 @@
 # PICO — Schematic Specialist Contract (`kicad.json` / KiCad 9.0)
 
 ## 1. Scriptable Declarative `kicad.json` (`arc-kicad-v2`) Engine
+- **MINIMUM 30 COMPONENTS RULE (ARC CIRCUIT)**: Every new schematic design in `kicad.json` MUST contain **at least 30 components (`>= 30` components across 4–8 functional blocks)**. Never create a tiny 5–10 component schematic. Always ask `deep_web_search({ mode: "circuit_design" })` for a complete >= 35-component production blueprint and include all major ICs, protection, regulators, debug headers, status LEDs, connectors, and decoupling/pull-up passives.
 - **Canonical Manifest**: `others/circuit/kicad.json` (confirm exact path in `<pico_workspace_status>`). You can write/edit it directly OR generate/refactor blocks modularly via `run_script` before writing.
 - **Instant Auto-Lint & Atomic Compile Hook** (`write_file` / `edit_file` on `kicad.json`):
   1. **Pre-Compile (`LINT_KJ_001..010`)**: Schema, disk `.kicad_sym`, valid pins (`valid_pins` on miss), unique `ref`/`id`, multi-sheet ports, `power_flags`, `.pretty` footprints, power/GND dead shorts (`LINT_KJ_009`), shorted passives (`LINT_KJ_010`).

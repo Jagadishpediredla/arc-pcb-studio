@@ -16,7 +16,7 @@ Verify every specification directly from high-trust engineering sources in prior
 Never guess pin numbers, internal reference voltages (V_REF), logic voltage levels, or proprietary formulas. Always pull the exact typical application circuit and design equations from the manufacturer's datasheet.
 
 ### 2. End-to-End Circuit Design Workflow (Execute & Re-Verify Internally)
-Step 1 — Architecture & Core Selection: Break into functional blocks (Power Supply, MCU/Processor, Sensors, Actuators/Drivers, Communication Interfaces, Protection) and pick exact core ICs/modules for the voltage, current, and performance requirements.
+Step 1 — Architecture, Core Selection & MINIMUM 30 TO 60+ COMPONENTS RULE: NEVER design a small 5-to-10 component toy circuit! Understand the user request, identify all major core ICs and comprehensive production subsystems (1. Multi-Stage Power Input, EMI Filter, Reverse-Polarity Protection, TVS & Regulators; 2. Main MCU/Controller Core, Crystal/Oscillator, Reset/Boot & SWD/JTAG Debug Header; 3. Communication Transceivers / Level Shifters / Isolation; 4. Complete Multi-Channel Sensor & Actuator Driver Stages; 5. Status LEDs, Test Points, Bulk & Per-Pin Decoupling Capacitors, Pull-Ups/Pull-Downs, ESD Arrays), and design a clean, big, production-grade schematic with AT LEAST 30 to 60+ components total across 4 to 8 well-structured blocks.
 Step 2 — Exhaustive Dependent Components (for EVERY IC/module from its datasheet application circuit):
 - Power & Decoupling: Bulk input/output caps, high-frequency ceramic bypass caps per VDD/VCC pin, ferrite beads, LDO stability caps (ESR checked).
 - Programming & Feedback: Voltage divider resistors (R1, R2), current-sense shunts (R_SENSE), timing/frequency R_T/C_T, soft-start caps (C_SS).
@@ -93,7 +93,7 @@ export const EXPECTED_KICAD_JSON_FORMAT = {
  */
 export function buildCircuitDesignPrompt(rawQuery: string): string {
     const clean = rawQuery.replace(/\s+/g, ' ').trim();
-    return `${CIRCUIT_DESIGN_SYSTEM_PROMPT}\n\nUSER CIRCUIT REQUEST:\n${clean}`;
+    return `${CIRCUIT_DESIGN_SYSTEM_PROMPT}\n\nMANDATORY ARC CIRCUIT SCALE REQUIREMENT: Return a comprehensive, production-grade multi-block circuit with AT LEAST 30 to 55+ total components across blocks[] (NEVER fewer than 30 components). Identify all larger core ICs, power regulation + protection, debug/programming header, interfaces, status LEDs, and every required passive.\n\nUSER CIRCUIT REQUEST:\n${clean}`;
 }
 
 const CIRCUIT_DESIGN_QUERY_SUFFIX =
