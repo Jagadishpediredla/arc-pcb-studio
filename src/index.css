@@ -5,13 +5,13 @@ html, body, #root {
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: #12151D;
+  background-color: #08090C;
   color: #F8FAFC;
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  font-family: "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
 }
 
-/* ARC Circuit Minimalist Borderless Surface Discipline (GEMINI.md) */
+/* ARC Circuit Minimalist Borderless Surface Discipline */
 .arc-circuit-root .border,
 .arc-circuit-root .border-b,
 .arc-circuit-root .border-t,
@@ -43,4 +43,161 @@ html, body, #root {
 .arc-circuit-root button[title="Settings"],
 .arc-circuit-root button[aria-label="Settings"] {
   display: none !important;
+}
+
+/* ==========================================================================
+   ARC CIRCUIT ATMOSPHERIC GRADIENT CANVAS & FLOATING SURFACES (ARC IDE DNA)
+   ========================================================================== */
+
+.arc-app-shell {
+  background:
+    radial-gradient(1200px 680px at 50% -14%, rgba(56, 189, 248, 0.12) 0%, rgba(56, 189, 248, 0.03) 42%, transparent 72%),
+    radial-gradient(920px 560px at 88% 12%, rgba(99, 102, 241, 0.10) 0%, transparent 62%),
+    radial-gradient(840px 520px at 10% 88%, rgba(14, 165, 233, 0.07) 0%, transparent 60%),
+    linear-gradient(180deg, #090C12 0%, #0C1018 46%, #07090E 100%);
+}
+
+/* Subtle engineered PCB dot-matrix texture with soft radial vignette mask */
+.arc-home-grid-texture {
+  background-image:
+    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(ellipse 78% 72% at 50% 34%, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.22) 60%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 78% 72% at 50% 34%, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.22) 60%, transparent 100%);
+}
+
+/* Ultra-fine procedural noise grain for tactile depth */
+.arc-home-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.028;
+  mix-blend-mode: overlay;
+}
+
+/* Floating Hero Command Capsule — mirrors Arc IDE .hero-gradient-input-box */
+.arc-hero-command {
+  background: linear-gradient(180deg, rgba(27, 33, 47, 0.86) 0%, rgba(17, 21, 31, 0.90) 100%) !important;
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  box-shadow:
+    0 24px 64px -14px rgba(0, 0, 0, 0.78),
+    0 6px 20px -4px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05) !important;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              background 200ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.arc-hero-command:focus-within {
+  background: linear-gradient(180deg, rgba(33, 41, 58, 0.92) 0%, rgba(20, 25, 37, 0.95) 100%) !important;
+  box-shadow:
+    0 28px 72px -12px rgba(0, 0, 0, 0.86),
+    0 0 36px -8px rgba(56, 189, 248, 0.24),
+    inset 0 1px 0 rgba(125, 211, 252, 0.28),
+    inset 0 0 0 1px rgba(56, 189, 248, 0.36) !important;
+}
+
+/* Floating Example PCB Card — translucent gradient surface, zero hard box walls */
+.arc-float-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(23, 29, 43, 0.76) 0%, rgba(13, 17, 26, 0.88) 100%) !important;
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  box-shadow:
+    0 18px 44px -12px rgba(0, 0, 0, 0.72),
+    0 4px 14px -4px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.045) !important;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              background 200ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.arc-float-card:hover {
+  transform: translateY(-4px);
+  background: linear-gradient(180deg, rgba(28, 36, 54, 0.84) 0%, rgba(16, 21, 32, 0.92) 100%) !important;
+  box-shadow:
+    0 28px 60px -12px rgba(0, 0, 0, 0.84),
+    0 0 32px -10px rgba(56, 189, 248, 0.20),
+    inset 0 1px 0 rgba(186, 230, 253, 0.20),
+    inset 0 0 0 1px rgba(56, 189, 248, 0.24) !important;
+}
+
+/* Cursor-reactive soft specular sheen inside floating cards */
+.arc-card-sheen {
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 20%),
+    rgba(56, 189, 248, 0.11) 0%,
+    rgba(129, 140, 248, 0.04) 36%,
+    transparent 68%
+  );
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.arc-float-card:hover .arc-card-sheen {
+  opacity: 1;
+}
+
+/* Floating translucent secondary button */
+.arc-glass-btn {
+  background: rgba(255, 255, 255, 0.055) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.05) !important;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              background 160ms ease,
+              box-shadow 160ms ease,
+              color 160ms ease !important;
+}
+
+.arc-glass-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.105) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.10) !important;
+}
+
+.arc-glass-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Primary luminous gradient CTA */
+.arc-primary-btn {
+  background: linear-gradient(135deg, #2B7FFF 0%, #2563EB 52%, #1D4ED8 100%) !important;
+  box-shadow:
+    0 8px 20px -6px rgba(37, 99, 235, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+              filter 160ms ease,
+              box-shadow 160ms ease !important;
+}
+
+.arc-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.09);
+  box-shadow:
+    0 12px 26px -6px rgba(56, 189, 248, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
+}
+
+.arc-primary-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Floating workspace panel matching Arc IDE smooth-panel-gradient + shadow-panel */
+.arc-floating-pane {
+  background: var(--gradient-panel, linear-gradient(180deg, #151924 0%, #10141D 55%, #0B0D13 100%)) !important;
+  box-shadow:
+    0 16px 44px -10px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.035) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-float-card,
+  .arc-hero-command,
+  .arc-glass-btn,
+  .arc-primary-btn {
+    transition: none !important;
+  }
+  .arc-float-card:hover {
+    transform: none !important;
+  }
 }

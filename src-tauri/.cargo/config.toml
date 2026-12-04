@@ -1,0 +1,17 @@
+[build]
+# Saturate available CPU cores for maximum compiler parallelism
+jobs = 16
+
+# LLVM rust-lld native multithreaded linker for Windows (mirrors ARC IDE)
+# Cuts link times dramatically and allocates an 8MB stack for deep KiCad S-expression ASTs & routing
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "linker=rust-lld",
+    "-C", "link-arg=/STACK:8388608"
+]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+    "-C", "linker=rust-lld",
+    "-C", "link-arg=/STACK:8388608"
+]

@@ -54,15 +54,15 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
     return (
       <header
         data-tauri-drag-region
-        className="h-10 shrink-0 w-full bg-bg-app select-none flex items-center justify-between px-3.5 relative z-40"
+        className="h-11 shrink-0 w-full bg-transparent select-none flex items-center justify-between px-4 relative z-40"
       >
-        {/* Left: ARC CIRCUIT Brand Wordmark + optional Home button */}
+        {/* Left: ARC CIRCUIT Brand Wordmark + Floating Home Button */}
         <div className="flex items-center gap-3 shrink-0">
           <div
             data-tauri-drag-region
             className="flex items-center gap-2 shrink-0 pointer-events-none"
           >
-            <span className="font-spacex text-[13px] tracking-[1.5px] text-text-primary leading-none">
+            <span className="font-spacex text-[13px] tracking-[1.8px] text-[#F8FAFC]/95 leading-none whitespace-nowrap">
               aRC CIRCUIT
             </span>
           </div>
@@ -72,10 +72,10 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
               type="button"
               data-testid="arc-header-home-btn"
               onClick={onGoHome}
-              className="h-6 px-2.5 rounded-[6px] bg-[#19202B] hover:bg-[#232D3D] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 border-0 cursor-pointer transition-colors"
+              className="arc-glass-btn h-7 px-3 rounded-[9px] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 border-0 cursor-pointer whitespace-nowrap shrink-0"
               title="Back to Home"
             >
-              <Home className="w-3 h-3 text-[#94A3B8]" />
+              <Home className="w-3.5 h-3.5 text-[#7DD3FC]" />
               <span>Home</span>
             </button>
           )}
@@ -88,13 +88,13 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
           className="flex-1 h-full min-w-[40px]"
         />
 
-        {/* Right: Windows Window Control Icons Only (Minimize, Maximize, Close) */}
+        {/* Right: Window Controls */}
         <div className="flex items-center gap-1 -mr-1 shrink-0">
           <button
             type="button"
             onClick={handleMinimize}
             aria-label="Minimize Window"
-            className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-bg-hover transition-colors text-icon-muted hover:text-text-primary border-0 bg-transparent cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/[0.07] transition-colors text-[#94A3B8] hover:text-white border-0 bg-transparent cursor-pointer"
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor">
               <line x1="1" y1="5" x2="9" y2="5" strokeWidth="1.25" strokeLinecap="round" />
@@ -104,7 +104,7 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
             type="button"
             onClick={handleMaximize}
             aria-label="Maximize Window"
-            className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-bg-hover transition-colors text-icon-muted hover:text-text-primary border-0 bg-transparent cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/[0.07] transition-colors text-[#94A3B8] hover:text-white border-0 bg-transparent cursor-pointer"
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor">
               <rect x="1" y="1" width="8" height="8" rx="1.5" strokeWidth="1.25" />
@@ -114,7 +114,7 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
             type="button"
             onClick={() => void handleClose()}
             aria-label="Close Window"
-            className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-status-error-bg transition-colors text-icon-muted hover:text-accent-rose border-0 bg-transparent cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-rose-500/20 transition-colors text-[#94A3B8] hover:text-rose-400 border-0 bg-transparent cursor-pointer"
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor">
               <path d="M 1.75 1.75 L 8.25 8.25 M 8.25 1.75 L 1.75 8.25" strokeWidth="1.25" strokeLinecap="round" />
@@ -125,4 +125,5 @@ export const ArcCircuitHeader: React.FC<ArcCircuitHeaderProps> = React.memo(
     );
   }
 );
+
 ArcCircuitHeader.displayName = 'ArcCircuitHeader';

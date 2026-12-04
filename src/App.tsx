@@ -282,7 +282,7 @@ export default function App() {
   const handleCreateFile = useCallback((_path: string, _content: string) => {}, []);
 
   return (
-    <div className="arc-circuit-root flex flex-col h-screen w-screen bg-[#12151D] text-text-primary overflow-hidden select-none">
+    <div className="arc-circuit-root arc-app-shell flex flex-col h-screen w-screen text-text-primary overflow-hidden select-none">
       <Toaster theme="dark" position="bottom-right" richColors />
 
       {showSplash && (
@@ -311,7 +311,7 @@ export default function App() {
           {showChat && (
             <section
               style={{ width: `${chatWidth}px` }}
-              className="shrink-0 h-full min-w-[300px] flex flex-col rounded-[14px] overflow-hidden bg-[#161B24] shadow-[0_8px_24px_rgba(0,0,0,0.45)] border-0 relative"
+              className="arc-floating-pane shrink-0 h-full min-w-[300px] flex flex-col rounded-[18px] overflow-hidden border-0 relative"
             >
               <ChatSidebar
                 key="pico-chat"
@@ -358,7 +358,7 @@ export default function App() {
           {/* Right: Single-Surface Borderless Circuit Workspace */}
           <section
             className={`flex-1 min-w-0 h-full flex flex-col relative ${
-              isAnyPaneFullscreen ? 'overflow-visible' : 'overflow-hidden rounded-[14px]'
+              isAnyPaneFullscreen ? 'overflow-visible' : 'arc-floating-pane overflow-hidden rounded-[18px]'
             }`}
           >
             <StudioCircuitPane paneId="arc-circuit-main-pane" />
