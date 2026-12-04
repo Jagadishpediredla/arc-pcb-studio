@@ -338,7 +338,7 @@ export function createCad3dDampingTracker(): {
       const nativeMoved = Boolean(controls.update());
 
       const dist = Math.max(camera.position.distanceTo(controls.target), 1e-4);
-      const posEps = Math.max(dist * 1e-5, 1e-7);
+      const posEps = Math.max(dist * 2.5e-4, 1.5e-6);
       const posEpsSq = posEps * posEps;
 
       const posDeltaSq = prevPos.distanceToSquared(camera.position);
@@ -347,10 +347,10 @@ export function createCad3dDampingTracker(): {
       const quatDelta = 8 * (1 - quatDot);
 
       const moved =
-        nativeMoved ||
         posDeltaSq > posEpsSq ||
         targetDeltaSq > posEpsSq ||
-        quatDelta > 1e-7;
+        quatDelta > 2e-6 ||
+        (nativeMoved && (posDeltaSq > posEpsSq * 0.25 || targetDeltaSq > posEpsSq * 0.25 || quatDelta > 5e-7));
 
       return {
         moved,

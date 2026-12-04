@@ -167,7 +167,7 @@ export function createPcb3dBoardGridOverlay(
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
-        side: THREE.DoubleSide,
+        side: THREE.FrontSide,
     });
 
     const geo = new THREE.PlaneGeometry(Math.max(width * 0.996, 1e-4), Math.max(depth * 0.996, 1e-4));
@@ -182,6 +182,7 @@ export function createPcb3dBoardGridOverlay(
     const bottomMesh = new THREE.Mesh(geo, material);
     bottomMesh.name = 'pcb3d_board_grid_bottom';
     bottomMesh.position.set(center.x, substrateBox.min.y - surfaceLift, center.z);
+    bottomMesh.rotation.x = Math.PI;
     bottomMesh.renderOrder = 25;
     bottomMesh.raycast = () => {};
 

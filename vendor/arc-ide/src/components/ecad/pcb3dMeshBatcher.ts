@@ -740,6 +740,18 @@ export function batchStaticPcbMeshes(
         return 'copper';
     };
 
+    // Share tuned PBR materials across meshes with identical source material & stackup role
+    // (cuts unique PBR materials on 250-part boards from ~1,000+ down to ~15 so WebGL batches
+    // uniform/PMREM state cleanly; special modes like X-Ray/Dim Others lazily clone per-mesh).
+    const sharedTunedMaterials = new Map<
+        string,
+        {
+            mat: THREE.Material;
+            renderOrder: number;
+            tuningUserData: Record<string, unknown>;
+        }
+    >();
+
     const stampMeshRoleAndBaseMaterial = (
         mesh: THREE.Mesh,
         pcbRole: 'part' | 'substrate' | 'copper',
@@ -747,14 +759,33 @@ export function batchStaticPcbMeshes(
         isCopperTrace = false
     ) => {
         const origMat = Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material;
-        // Clone material per batched mesh so Transparent / Dim Others mutations never cross-contaminate buckets
-        const mat = origMat.clone();
+        const matKey = `${origMat.uuid}|${pcbRole}|${surfaceLayer}|${isCopperTrace ? 1 : 0}`;
+        let cached = sharedTunedMaterials.get(matKey);
+        if (!cached) {
+            const mat = origMat.clone();
+            mesh.material = mat;
+            const beforeKeys = new Set(Object.keys(mesh.userData || {}));
+            applySurfaceLayerMaterialTuning(mesh, surfaceLayer, isCopperTrace);
+            const tuningUserData: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(mesh.userData || {})) {
+                if (!beforeKeys.has(k)) {
+                    tuningUserData[k] = v;
+                }
+            }
+            cached = { mat, renderOrder: mesh.renderOrder, tuningUserData };
+            sharedTunedMaterials.set(matKey, cached);
+        } else {
+            mesh.material = cached.mat;
+            mesh.renderOrder = cached.renderOrder;
+            mesh.userData = { ...mesh.userData, ...cached.tuningUserData };
+        }
+        const mat = cached.mat;
         const anyMat = mat as any;
-        mesh.material = mat;
-        applySurfaceLayerMaterialTuning(mesh, surfaceLayer, isCopperTrace);
         mesh.userData = {
             ...mesh.userData,
             pcbRole,
+            sharedBaseMaterial: mat,
+            baseRenderOrder: cached.renderOrder,
             baseColorHex: anyMat.color?.getHex?.() ?? 0xffffff,
             baseEmissiveHex: anyMat.emissive?.getHex?.() ?? 0x000000,
             baseEmissiveIntensity: Number(anyMat.emissiveIntensity ?? 1),
@@ -805,8 +836,8 @@ export function batchStaticPcbMeshes(
         const hasNorm = Boolean(transformed.getAttribute("normal"));
         const hasUv = Boolean(transformed.getAttribute("uv"));
         const hasCol = Boolean(transformed.getAttribute("color"));
-        const indexedKey = transformed.index ? "I" : "N";
-        const bKey = `silk:${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}|${indexedKey}`;
+        // mergeGeometries below normalizes indexed geometries to non-indexed, so merge both into one draw call per material
+        const bKey = `silk:${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}`;
         let refBuckets = dynamicPartBuckets.get(refKey);
         if (!refBuckets) {
             refBuckets = new Map();
@@ -1095,7 +1126,10 @@ export function disposeObject3D(root: THREE.Object3D): void {
     root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
             obj.geometry?.dispose();
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            const mats: (THREE.Material | undefined)[] = Array.isArray(obj.material) ? [...obj.material] : [obj.material];
+            const ud = obj.userData as { sharedBaseMaterial?: THREE.Material; privateMaterial?: THREE.Material } | undefined;
+            if (ud?.sharedBaseMaterial) mats.push(ud.sharedBaseMaterial);
+            if (ud?.privateMaterial) mats.push(ud.privateMaterial);
             for (const mat of mats) {
                 if (!mat || disposedMaterials.has(mat)) continue;
                 disposedMaterials.add(mat);

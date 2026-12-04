@@ -181,8 +181,8 @@ export const PcbBareBoard3DViewer = forwardRef<Pcb2dLayerStack3DHandle, PcbBareB
             camera.position.set(6, 8, 6);
             cameraRef.current = camera;
 
-            const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true, alpha: false, stencil: false });
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+            const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default', preserveDrawingBuffer: false, alpha: false, stencil: false });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
             renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1));
             renderer.outputColorSpace = THREE.SRGBColorSpace;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
