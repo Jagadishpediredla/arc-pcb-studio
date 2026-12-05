@@ -51,6 +51,13 @@ export interface EcadCameraCommand {
   dim_others?: boolean;
   spotlight?: boolean;
   animate?: boolean;
+  compare_mode?: '3d_pcb' | 'pcb_layers' | 'off';
+  left_layer?: string;
+  right_layer?: string;
+  position_mm?: [number, number];
+  offset_mm?: number;
+  pan_mm?: [number, number];
+  show_parts?: boolean;
 }
 
 export interface EcadCameraTelemetry {
@@ -69,6 +76,10 @@ export interface EcadCameraTelemetry {
   flipped?: boolean;
   rotation_deg?: number;
   focused_ref?: string | null;
+  compare_mode?: '3d_pcb' | 'pcb_layers' | null;
+  left_pane?: string;
+  right_pane?: string;
+  position_mm?: [number, number] | null;
 }
 
 export interface EcadViewerController {
@@ -600,6 +611,12 @@ export interface PrepareEcadCaptureArgs {
   sheet_index?: number;
   surroundings?: number;
   force_render?: boolean;
+  compare_mode?: '3d_pcb' | 'pcb_layers' | 'off';
+  left_layer?: string;
+  right_layer?: string;
+  position_mm?: [number, number];
+  offset_mm?: number;
+  pan_mm?: [number, number];
   camera?: EcadCameraCommand;
 }
 
@@ -617,15 +634,24 @@ export async function prepareEcadForCapture(
   let store = useEcadStore.getState();
 
   const filePath = (args.file || args.project_path || '').trim();
+  const compareMode = args.compare_mode || args.camera?.compare_mode;
   const hasLayerRequest = Boolean(
-    args.layer ||
-      args.isolate_layer ||
-      (Array.isArray(args.layers) && args.layers.length > 0) ||
-      args.layer_mode ||
-      typeof args.stack_3d === 'boolean'
+    (!compareMode || compareMode === 'off') &&
+      (args.layer ||
+        args.isolate_layer ||
+        (Array.isArray(args.layers) && args.layers.length > 0) ||
+        args.layer_mode ||
+        typeof args.stack_3d === 'boolean')
   );
   let targetTab: EcadActiveTab =
-    args.tab || (hasLayerRequest ? 'pcb_2d' : store.activeTab || 'pcb_3d');
+    args.tab ||
+    (compareMode === '3d_pcb'
+      ? 'pcb_3d'
+      : compareMode === 'pcb_layers'
+        ? 'pcb_2d'
+        : hasLayerRequest
+          ? 'pcb_2d'
+          : store.activeTab || 'pcb_3d');
 
   if (filePath) {
     const lower = filePath.toLowerCase();
@@ -699,6 +725,12 @@ export async function prepareEcadForCapture(
     if (args.force_render || !store.pcb3dGlbPath) {
       await store.renderPcb3d();
     }
+    if (compareMode === '3d_pcb') {
+      const has2d = Boolean(store.pcb2dResult?.named_layers && Object.keys(store.pcb2dResult.named_layers).length > 0);
+      if (args.force_render || !has2d) {
+        await store.renderPcb2d();
+      }
+    }
   }
   store = useEcadStore.getState();
 
@@ -755,7 +787,7 @@ export async function prepareEcadForCapture(
   if (args.layer) rawRequestedLayers.push(args.layer);
   if (Array.isArray(args.layers)) rawRequestedLayers.push(...args.layers);
 
-  if (rawRequestedLayers.length > 0) {
+  if (rawRequestedLayers.length > 0 && (!compareMode || compareMode === 'off')) {
     const projectLayers = (store.project?.pcb_layers || []).map((l) => l.canonical_name);
     const renderedLayers = Object.keys(store.pcb2dResult?.named_layers || {});
     const allKnown = Array.from(new Set([...projectLayers, ...renderedLayers]));
@@ -797,13 +829,28 @@ export async function prepareEcadForCapture(
 
   // Auto-select bottom camera angle in 3D if a bottom component is inspected with no explicit angle
   const effectiveCamera: EcadCameraCommand | undefined =
-    args.camera || resolvedRef || typeof spotlightMode === 'boolean' || typeof args.surroundings === 'number'
+    args.camera ||
+    resolvedRef ||
+    compareMode ||
+    args.left_layer ||
+    args.right_layer ||
+    args.position_mm ||
+    typeof args.offset_mm === 'number' ||
+    args.pan_mm ||
+    typeof spotlightMode === 'boolean' ||
+    typeof args.surroundings === 'number'
       ? {
           ref: resolvedRef,
           net: args.net || null,
           surroundings: args.surroundings,
           dim_others: spotlightMode,
           spotlight: spotlightMode,
+          compare_mode: compareMode,
+          left_layer: args.left_layer,
+          right_layer: args.right_layer,
+          position_mm: args.position_mm,
+          offset_mm: args.offset_mm,
+          pan_mm: args.pan_mm,
           animate: false,
           ...(args.camera || {}),
         }
@@ -817,6 +864,7 @@ export async function prepareEcadForCapture(
     typeof effectiveCamera.elevation_deg !== 'number' &&
     !effectiveCamera.axis &&
     !effectiveCamera.camera_position &&
+    effectiveCamera.compare_mode !== '3d_pcb' &&
     targetTab === 'pcb_3d'
   ) {
     effectiveCamera.azimuth_deg = 45;

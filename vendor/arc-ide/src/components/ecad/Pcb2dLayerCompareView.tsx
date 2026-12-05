@@ -9,6 +9,15 @@ import {
     Pcb2dComparePane,
 } from './Pcb2dComparePane';
 
+export interface Pcb2dLayerCompareController {
+    setLayers: (left?: string, right?: string) => [string, string];
+    focusSvgBox: (cx: number, cy: number, frameW: number, frameH: number, zoomMult?: number) => void;
+    panSvg: (dxSvg: number, dySvg: number) => void;
+    fit: () => void;
+    flushPaint: () => void;
+    getState: () => { leftLayer: string; rightLayer: string; vp: CompareViewport };
+}
+
 export interface Pcb2dLayerCompareViewProps {
     layers: Stack3DLayerEntry[];
     viewBox: SvgViewBox | null;
@@ -17,6 +26,7 @@ export interface Pcb2dLayerCompareViewProps {
     selectedComp: ResolvedPcbComponentBox | null;
     initialLeftLayer?: string | null;
     initialRightLayer?: string | null;
+    controlRef?: React.MutableRefObject<Pcb2dLayerCompareController | null>;
 }
 
 export function pickSmartCounterpartLayer(
@@ -80,6 +90,7 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
     selectedComp,
     initialLeftLayer,
     initialRightLayer,
+    controlRef,
 }) => {
     const [pair, setPair] = useState<[string, string]>(() =>
         defaultComparePair(layers, initialLeftLayer, initialRightLayer)
@@ -155,6 +166,82 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
         [layers]
     );
 
+    const compareRootRef = useRef<HTMLDivElement | null>(null);
+    const layersRef = useRef(layers);
+    layersRef.current = layers;
+    const pairRef = useRef(pair);
+    pairRef.current = pair;
+    const viewBoxRef = useRef(viewBox);
+    viewBoxRef.current = viewBox;
+
+    useEffect(() => {
+        if (!controlRef) return;
+        const resolveName = (req: string | undefined, all: Stack3DLayerEntry[]): string | null => {
+            if (!req) return null;
+            const low = req.trim().toLowerCase();
+            const aliases: Record<string, string> = {
+                'f.silks': 'f.silkscreen', 'f.silkscreen': 'f.silks',
+                'b.silks': 'b.silkscreen', 'b.silkscreen': 'b.silks',
+                'f.crtyd': 'f.courtyard', 'f.courtyard': 'f.crtyd',
+                'b.crtyd': 'b.courtyard', 'b.courtyard': 'b.crtyd',
+            };
+            const hit = all.find((l) => l.name.toLowerCase() === low || l.name.toLowerCase() === aliases[low]);
+            return hit ? hit.name : null;
+        };
+        controlRef.current = {
+            setLayers: (leftReq, rightReq) => {
+                const all = layersRef.current;
+                const cur = pairRef.current;
+                const nextL = resolveName(leftReq, all) || cur[0] || defaultComparePair(all)[0];
+                const nextR = resolveName(rightReq, all) || (rightReq ? cur[1] : pickSmartCounterpartLayer(nextL, all));
+                const nextPair: [string, string] = [nextL, nextR || cur[1]];
+                pairRef.current = nextPair;
+                setPair(nextPair);
+                return nextPair;
+            },
+            focusSvgBox: (cx, cy, frameW, frameH, zoomMult = 1) => {
+                const vb = viewBoxRef.current;
+                if (!vb) return;
+                const paneEl = compareRootRef.current?.querySelector<HTMLElement>('[data-ecad-compare-pane="left"] canvas:not([data-compare-crosshair])');
+                const pw = Math.max(paneEl?.clientWidth || 520, 120);
+                const ph = Math.max(paneEl?.clientHeight || 480, 120);
+                const fitScale = Math.min(pw / Math.max(vb.width, 1), ph / Math.max(vb.height, 1)) * 0.9;
+                const targetW = Math.max(frameW, vb.width * 0.03);
+                const targetH = Math.max(frameH, vb.height * 0.03);
+                const zm = Math.max(0.25, Math.min(8, Number(zoomMult) || 1));
+                const desired = Math.min(pw / targetW, ph / targetH) * zm;
+                const scale = Math.max(fitScale * 0.5, Math.min(fitScale * 30, desired));
+                sharedVpRef.current = { cx, cy, scale, fittedScale: fitScale, initialized: true };
+                paneHooksRef.current.left?.paintNow?.();
+                paneHooksRef.current.right?.paintNow?.();
+            },
+            panSvg: (dxSvg, dySvg) => {
+                if (!sharedVpRef.current.initialized) return;
+                sharedVpRef.current.cx += dxSvg;
+                sharedVpRef.current.cy += dySvg;
+                paneHooksRef.current.left?.paintNow?.();
+                paneHooksRef.current.right?.paintNow?.();
+            },
+            fit: () => {
+                sharedVpRef.current.initialized = false;
+                paneHooksRef.current.left?.paintNow?.();
+                paneHooksRef.current.right?.paintNow?.();
+            },
+            flushPaint: () => {
+                paneHooksRef.current.left?.paintNow?.();
+                paneHooksRef.current.right?.paintNow?.();
+            },
+            getState: () => ({
+                leftLayer: pairRef.current[0],
+                rightLayer: pairRef.current[1],
+                vp: { ...sharedVpRef.current },
+            }),
+        };
+        return () => {
+            controlRef.current = null;
+        };
+    }, [controlRef]);
+
     if (layers.length === 0) {
         return (
             <div className="w-full h-full flex items-center justify-center text-[13px] text-[#94A3B8]">
@@ -164,7 +251,11 @@ export const Pcb2dLayerCompareView: React.FC<Pcb2dLayerCompareViewProps> = ({
     }
 
     return (
-        <div className="w-full h-full bg-[#0E1117] flex flex-col px-4 pt-14 pb-16 select-none overflow-hidden">
+        <div
+            ref={compareRootRef}
+            data-ecad-compare-root="pcb_layers"
+            className="w-full h-full bg-[#0E1117] flex flex-col px-4 pt-14 pb-16 select-none overflow-hidden"
+        >
             <div className="flex-1 min-h-0 flex items-stretch gap-3">
                 <Pcb2dComparePane
                     paneId="left"

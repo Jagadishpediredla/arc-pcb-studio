@@ -81,6 +81,12 @@ export interface SnipUiArgs {
   stack_3d?: boolean;
   surroundings?: number;
   sheet_index?: number;
+  compare_mode?: '3d_pcb' | 'pcb_layers' | 'off';
+  left_layer?: string;
+  right_layer?: string;
+  position_mm?: [number, number];
+  offset_mm?: number;
+  pan_mm?: [number, number];
   quadrant?: SnipQuadrant;
   rect?: SnipRect;
   padding?: number;
@@ -312,8 +318,55 @@ async function rasterizeElementFull(
     return true;
   });
 
+  // Direct crisp side-by-side compositor for ECAD Compare Mode (3D Top View vs PCB Layer or PCB Layer vs Layer)
+  if (opts.ecadRequested) {
+    const scopeEl =
+      (opts.ecadTab ? el.querySelector<HTMLElement>(`[data-ecad-tab="${safeCssEscape(opts.ecadTab)}"]`) : null) || el;
+    const compareRoot = scopeEl.querySelector<HTMLElement>('[data-ecad-compare-root]');
+    if (compareRoot) {
+      const leftPane = compareRoot.querySelector<HTMLElement>('[data-ecad-compare-pane="left"]');
+      const rightPane = compareRoot.querySelector<HTMLElement>('[data-ecad-compare-pane="right"]');
+      const leftCanvas = leftPane?.querySelector<HTMLCanvasElement>('canvas:not([data-compare-crosshair])') || null;
+      const rightCanvas = rightPane?.querySelector<HTMLCanvasElement>('canvas:not([data-compare-crosshair])') || null;
+      if (leftCanvas && rightCanvas && leftCanvas.width > 0 && leftCanvas.height > 0 && rightCanvas.width > 0 && rightCanvas.height > 0) {
+        const paneW = Math.max(leftCanvas.width, rightCanvas.width);
+        const paneH = Math.max(leftCanvas.height, rightCanvas.height);
+        const divider = 4;
+        const headerH = Math.max(28, Math.round(paneH * 0.048));
+        const comp = document.createElement('canvas');
+        comp.width = paneW * 2 + divider;
+        comp.height = paneH + headerH;
+        const cctx = comp.getContext('2d');
+        if (cctx) {
+          cctx.fillStyle = '#0E1117';
+          cctx.fillRect(0, 0, comp.width, comp.height);
+          cctx.fillStyle = '#181D26';
+          cctx.fillRect(0, 0, paneW, headerH);
+          cctx.fillRect(paneW + divider, 0, paneW, headerH);
+          cctx.fillStyle = '#2A3342';
+          cctx.fillRect(paneW, 0, divider, comp.height);
+          const leftLabel = leftPane?.getAttribute('data-ecad-compare-label') || 'Left';
+          const rightLabel = rightPane?.getAttribute('data-ecad-compare-label') || 'Right';
+          const fontPx = Math.max(13, Math.round(headerH * 0.52));
+          cctx.font = `600 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          cctx.textBaseline = 'middle';
+          cctx.fillStyle = '#38BDF8';
+          cctx.fillText(`LEFT: ${leftLabel}`, 12, headerH * 0.5);
+          cctx.fillStyle = '#F8FAFC';
+          cctx.fillText(`RIGHT: ${rightLabel}`, paneW + divider + 12, headerH * 0.5);
+          try {
+            cctx.drawImage(leftCanvas, 0, 0, leftCanvas.width, leftCanvas.height, 0, headerH, paneW, paneH);
+            cctx.drawImage(rightCanvas, 0, 0, rightCanvas.width, rightCanvas.height, paneW + divider, headerH, paneW, paneH);
+            return comp;
+          } catch {}
+        }
+      }
+    }
+  }
+
   // A CAD viewer exposes its own drawing surface. Restrict this shortcut to CAD captures.
-  if (opts.ecadRequested && canvases.length === 1) return canvases[0]!;
+  const primaryCanvases = canvases.filter((c) => !c.hasAttribute('data-compare-crosshair'));
+  if (opts.ecadRequested && primaryCanvases.length === 1) return primaryCanvases[0]!;
 
   // DOM rasterization via html-to-image
   try {
@@ -389,6 +442,9 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
       typeof args.spotlight === 'boolean' ||
       typeof args.transparent === 'boolean' ||
       typeof args.show_parts === 'boolean' ||
+      Boolean(args.compare_mode) ||
+      Boolean(args.position_mm) ||
+      Boolean(args.pan_mm) ||
       (Array.isArray(args.angles) && args.angles.length > 0) ||
       String(args.target || '').toLowerCase() === 'circuit'
   );
@@ -481,6 +537,12 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
         args.part_number ||
         args.net ||
         args.camera ||
+        args.compare_mode ||
+        args.left_layer ||
+        args.right_layer ||
+        args.position_mm ||
+        typeof args.offset_mm === 'number' ||
+        args.pan_mm ||
         (Array.isArray(args.angles) && args.angles.length > 0) ||
         typeof args.xray === 'boolean' ||
         typeof args.transparent === 'boolean' ||
@@ -497,6 +559,16 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
         typeof args.surroundings === 'number' ||
         typeof args.sheet_index === 'number'
     );
+
+    const preStageTab =
+      args.ecad_tab ||
+      (args.compare_mode === '3d_pcb' ? 'pcb_3d' : args.compare_mode === 'pcb_layers' ? 'pcb_2d' : undefined);
+    if (preStageTab) {
+      const preTabWrap = containerEl.querySelector<HTMLElement>(`[data-ecad-tab="${safeCssEscape(preStageTab)}"]`);
+      if (preTabWrap) {
+        tabStaging = saveAndStageOffscreenIfHidden(preTabWrap);
+      }
+    }
 
     if (shouldPrepareEcad) {
       ecadPrep = await prepareEcadForCapture({
@@ -521,12 +593,19 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
         stack_3d: args.stack_3d,
         surroundings: args.surroundings,
         sheet_index: args.sheet_index,
+        compare_mode: args.compare_mode,
+        left_layer: args.left_layer,
+        right_layer: args.right_layer,
+        position_mm: args.position_mm,
+        offset_mm: args.offset_mm,
+        pan_mm: args.pan_mm,
         camera: args.camera,
       });
       effectiveEcadTab = ecadPrep.tab;
     }
 
-    if (effectiveEcadTab) {
+    if (effectiveEcadTab && effectiveEcadTab !== preStageTab) {
+      tabStaging.restore();
       const tabWrap = containerEl.querySelector<HTMLElement>(`[data-ecad-tab="${safeCssEscape(effectiveEcadTab)}"]`);
       if (tabWrap) {
         tabStaging = saveAndStageOffscreenIfHidden(tabWrap);

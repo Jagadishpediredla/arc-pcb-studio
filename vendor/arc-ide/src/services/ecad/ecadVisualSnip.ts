@@ -23,10 +23,18 @@ export interface EcadSnipViewArgs {
     pcb_path?: string;
     mode?: 'sheet' | 'block' | 'component' | 'board';
     view?: 'schematic' | 'pcb_2d' | 'pcb_3d';
+    compare?: '3d_pcb' | 'pcb_layers' | 'off';
+    compare_mode?: '3d_pcb' | 'pcb_layers' | 'off';
+    left_layer?: string;
+    right_layer?: string;
     block?: string;
     ref?: string;
     part_ref?: string;
+    part?: string;
     net?: string;
+    position_mm?: [number, number];
+    offset_mm?: number;
+    pan_mm?: [number, number];
     sheet_index?: number;
     sheet_name?: string;
     surroundings?: number;
@@ -35,12 +43,24 @@ export interface EcadSnipViewArgs {
     side?: 'top' | 'bottom' | 'all';
     layers?: string[];
     preset?: string;
+    azimuth_deg?: number;
+    elevation_deg?: number;
+    delta_azimuth_deg?: number;
+    delta_elevation_deg?: number;
+    zoom?: number;
+    rotate_deg?: number;
+    flip?: boolean;
+    fit?: boolean;
     xray?: boolean;
     spotlight?: boolean;
+    show_parts?: boolean;
+    focus_violation?: 'drc' | 'erc';
+    violation_index?: number;
+    capture?: boolean;
     max_width?: number;
     format?: 'webp' | 'jpeg' | 'png';
     silent?: boolean;
-    /** Capture up to 6 views/blocks/components/layers/3D angles in ONE call. */
+    /** Capture up to 6 views/compares/components/layers/3D angles in ONE call. */
     views?: Array<Omit<EcadSnipViewArgs, 'views'>>;
 }
 
@@ -117,16 +137,51 @@ export async function runEcadSnipView(
         });
     }
 
+    const compareMode = args.compare || args.compare_mode;
     const refTarget = (args.ref || args.part_ref || '').trim();
     const blockTarget = (args.block || '').trim();
+    const has3dAngle =
+        Boolean(args.preset) ||
+        typeof args.azimuth_deg === 'number' ||
+        typeof args.elevation_deg === 'number' ||
+        typeof args.delta_azimuth_deg === 'number' ||
+        typeof args.delta_elevation_deg === 'number' ||
+        typeof args.xray === 'boolean' ||
+        typeof args.show_parts === 'boolean';
+
+    let violationPosMm: [number, number] | undefined = args.position_mm;
+    if (!violationPosMm && args.focus_violation) {
+        const st = useEcadStore.getState();
+        const idx = Math.max(0, Number(args.violation_index) || 0);
+        const list = args.focus_violation === 'erc' ? (st.ercResult?.violations || []) : (st.drcResult?.violations || []);
+        const item: any = list[idx];
+        const pos = item?.items?.[0]?.pos || item?.pos;
+        if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+            violationPosMm = [pos.x, pos.y];
+        }
+    }
 
     const inferredView: 'schematic' | 'pcb_2d' | 'pcb_3d' =
         args.view ||
-        (args.mode === 'board' || args.pcb_path || args.preset || args.side || (args.layers && args.layers.length > 0)
-            ? args.preset
+        (compareMode === '3d_pcb'
+            ? 'pcb_3d'
+            : compareMode === 'pcb_layers'
+              ? 'pcb_2d'
+              : has3dAngle
                 ? 'pcb_3d'
-                : 'pcb_2d'
-            : 'schematic');
+                : args.focus_violation === 'drc'
+                  ? 'pcb_2d'
+                  : args.focus_violation === 'erc'
+                    ? 'schematic'
+                    : args.mode === 'board' ||
+                        args.pcb_path ||
+                        args.side ||
+                        (args.layers && args.layers.length > 0) ||
+                        Boolean(violationPosMm) ||
+                        typeof args.rotate_deg === 'number' ||
+                        typeof args.flip === 'boolean'
+                      ? 'pcb_2d'
+                      : 'schematic');
 
     if (inferredView !== 'schematic' && useEcadStore.getState().project?.pcb_path) {
         try {
@@ -199,21 +254,85 @@ export async function runEcadSnipView(
     const normalizedPreset = args.preset
         ? (args.preset.trim().toLowerCase() === 'isometric' ? 'iso' : args.preset.trim().toLowerCase())
         : undefined;
-    const camera: Record<string, any> = { animate: false };
+    const resolvedRightLayer =
+        args.right_layer ||
+        (compareMode === '3d_pcb' ? args.layers?.[0] : compareMode === 'pcb_layers' ? args.layers?.[1] : undefined);
+    const resolvedLeftLayer =
+        args.left_layer || (compareMode === 'pcb_layers' ? args.layers?.[0] : undefined);
+
+    const effectiveOffsetMm = args.offset_mm ?? args.surroundings_mm;
+    const camera: Record<string, any> = { animate: !args.silent && args.capture === false };
+    if (compareMode) camera.compare_mode = compareMode;
+    if (resolvedLeftLayer) camera.left_layer = resolvedLeftLayer;
+    if (resolvedRightLayer) camera.right_layer = resolvedRightLayer;
+    if (violationPosMm) camera.position_mm = violationPosMm;
+    if (typeof effectiveOffsetMm === 'number') camera.offset_mm = effectiveOffsetMm;
+    if (Array.isArray(args.pan_mm) && args.pan_mm.length === 2) camera.pan_mm = args.pan_mm;
+    if (typeof args.azimuth_deg === 'number') camera.azimuth_deg = args.azimuth_deg;
+    if (typeof args.elevation_deg === 'number') camera.elevation_deg = args.elevation_deg;
+    if (typeof args.delta_azimuth_deg === 'number') camera.delta_azimuth_deg = args.delta_azimuth_deg;
+    if (typeof args.delta_elevation_deg === 'number') camera.delta_elevation_deg = args.delta_elevation_deg;
+    if (typeof args.zoom === 'number') camera.zoom = args.zoom;
+    if (typeof args.rotate_deg === 'number') camera.rotate_deg = args.rotate_deg;
+    if (typeof args.flip === 'boolean') camera.flip = args.flip;
+    if (normalizedPreset) camera.preset = normalizedPreset;
+
     if (resolvedBounds) {
         camera.bounds_mm = resolvedBounds;
         if (paperMm) camera.paper_mm = paperMm;
-    } else if (inferredMode === 'sheet' || inferredMode === 'board') {
-        camera.fit = true;
-        if (normalizedPreset) camera.preset = normalizedPreset;
     } else if (refTarget) {
         camera.ref = refTarget;
-        camera.surroundings = args.surroundings ?? 1.35;
-        if (normalizedPreset) camera.preset = normalizedPreset;
+        if (typeof args.surroundings === 'number') camera.surroundings = args.surroundings;
+        else if (!compareMode) camera.surroundings = 1.35;
+    } else if (violationPosMm) {
+        if (typeof args.surroundings === 'number') camera.surroundings = args.surroundings;
+    } else if (args.fit === true || (!args.pan_mm && typeof args.delta_azimuth_deg !== 'number' && typeof args.delta_elevation_deg !== 'number' && typeof args.zoom !== 'number' && (inferredMode === 'sheet' || inferredMode === 'board' || Boolean(compareMode)))) {
+        camera.fit = true;
     }
 
-    // Crisp low-token image defaults (896px WebP/JPEG, zero DOM tree)
-    const maxWidth = Math.max(480, Math.min(1280, Number(args.max_width) || (inferredMode === 'sheet' ? 1024 : 896)));
+    if (args.capture === false) {
+        if (!args.silent) {
+            const { useEcadStore } = await import('../../stores/ecadStore');
+            if (useEcadStore.getState().activeTab !== inferredView) {
+                useEcadStore.getState().setActiveTab(inferredView);
+                await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            }
+        }
+        const { prepareEcadForCapture } = await import('../../components/ecad/ecadCameraBridge');
+        const prep = await prepareEcadForCapture({
+            file: targetFile,
+            tab: inferredView,
+            ref: refTarget || undefined,
+            part: args.part,
+            net: args.net,
+            sheet_index: sheetIndex,
+            side: args.side,
+            layers: compareMode ? undefined : args.layers,
+            xray: args.xray,
+            spotlight: args.spotlight,
+            show_parts: args.show_parts,
+            surroundings: args.surroundings,
+            compare_mode: compareMode,
+            left_layer: resolvedLeftLayer,
+            right_layer: resolvedRightLayer,
+            position_mm: violationPosMm,
+            offset_mm: effectiveOffsetMm,
+            pan_mm: args.pan_mm,
+            camera,
+        });
+        return JSON.stringify({
+            ok: true,
+            captured: false,
+            view: prep.tab,
+            compare: compareMode || null,
+            focused_ref: prep.resolvedRef || undefined,
+            position_mm: violationPosMm || undefined,
+            camera: prep.telemetry || undefined,
+        });
+    }
+
+    const defaultW = compareMode && compareMode !== 'off' ? 1120 : inferredMode === 'sheet' ? 1024 : 896;
+    const maxWidth = Math.max(480, Math.min(1440, Number(args.max_width) || defaultW));
     const format = args.format || 'jpeg';
 
     const raw = await runSnipUi({
@@ -221,17 +340,25 @@ export async function runEcadSnipView(
         file: targetFile,
         ecad_tab: inferredView,
         part_ref: !resolvedBounds && refTarget ? refTarget : undefined,
+        part: args.part,
         net: args.net,
         sheet_index: sheetIndex,
         side: args.side,
-        layers: args.layers,
+        layers: compareMode ? undefined : args.layers,
         xray: args.xray,
         spotlight: args.spotlight,
-        surroundings: args.surroundings ?? (inferredMode === 'component' ? 1.35 : undefined),
+        show_parts: args.show_parts,
+        surroundings: args.surroundings ?? (!compareMode && inferredMode === 'component' ? 1.35 : undefined),
+        compare_mode: compareMode,
+        left_layer: resolvedLeftLayer,
+        right_layer: resolvedRightLayer,
+        position_mm: violationPosMm,
+        offset_mm: effectiveOffsetMm,
+        pan_mm: args.pan_mm,
         camera,
         max_width: maxWidth,
         format,
-        quality: 0.82,
+        quality: 0.84,
         include_tree: false,
     });
 
@@ -257,10 +384,13 @@ export async function runEcadSnipView(
             ok: true,
             mode: inferredMode,
             view: inferredView,
-            target: matchedLabel || blockTarget || refTarget || args.sheet_name || 'full_view',
+            ...(compareMode && compareMode !== 'off' ? { compare: compareMode } : {}),
+            target: matchedLabel || blockTarget || refTarget || (violationPosMm ? `[${violationPosMm[0]},${violationPosMm[1]}]mm` : args.sheet_name || 'full_view'),
             bounds_mm: resolvedBounds || null,
             available_blocks: availableBlocks && availableBlocks.length > 0 ? availableBlocks : undefined,
             size: parsed.size || null,
+            ...(parsed.camera ? { camera: parsed.camera } : {}),
+            ...(parsed.image_path ? { image_path: parsed.image_path } : {}),
             __arc_tool_image__: parsed.__arc_tool_image__,
         });
     } catch {

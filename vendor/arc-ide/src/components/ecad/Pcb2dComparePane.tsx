@@ -26,6 +26,7 @@ export type { CompareCrosshairPoint, CompareViewport };
 export interface ComparePaneSyncHooks {
     schedulePaint: (moving: boolean) => void;
     scheduleCrosshair: () => void;
+    paintNow?: () => void;
 }
 
 export interface ComparePaneProps {
@@ -247,9 +248,9 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
     );
 
     useEffect(() => {
-        registerSyncHooks(paneId, { schedulePaint, scheduleCrosshair });
+        registerSyncHooks(paneId, { schedulePaint, scheduleCrosshair, paintNow });
         return () => registerSyncHooks(paneId, null);
-    }, [paneId, registerSyncHooks, schedulePaint, scheduleCrosshair]);
+    }, [paneId, registerSyncHooks, schedulePaint, scheduleCrosshair, paintNow]);
 
     useEffect(() => {
         schedulePaint(false);
@@ -404,6 +405,8 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
     return (
         <div
             ref={rootRef}
+            data-ecad-compare-pane={paneId}
+            data-ecad-compare-label={layer?.name || label}
             className="relative flex-1 min-w-0 h-full rounded-xl bg-[#161B24] flex flex-col overflow-hidden"
             style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)' }}
         >
@@ -489,6 +492,7 @@ export const Pcb2dComparePane: React.FC<ComparePaneProps> = ({
                 />
                 <canvas
                     ref={crosshairCanvasRef}
+                    data-compare-crosshair="true"
                     className="pointer-events-none absolute inset-0 w-full h-full z-10"
                 />
             </div>

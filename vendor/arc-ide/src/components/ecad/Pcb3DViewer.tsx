@@ -396,6 +396,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const isApplyingCompareFrom2dRef = useRef<boolean>(false);
     const sync2dFrom3dCompareRef = useRef<((moving: boolean) => void) | null>(null);
     const applySharedVpTo3dRef = useRef<((moving: boolean) => void) | null>(null);
+    const enterCompare3dRef = useRef<(() => void) | null>(null);
+    const exitCompare3dRef = useRef<(() => void) | null>(null);
+    const compareLayerNameRef = useRef<string>(compareLayerName);
+    compareLayerNameRef.current = compareLayerName;
     const comparePrevStateRef = useRef<{
         navMode: Cad3dNavMode;
         preset: 'iso' | 'top' | 'bottom' | null;
@@ -2451,9 +2455,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         cameraY: cam.position.y,
                     });
                     renderer.render(scene, cam);
+                    if (compare3dOpenRef.current) {
+                        compareRightHooksRef.current?.paintNow?.();
+                    }
                 }
             },
-            applyCamera: (cmd: EcadCameraCommand) => {
+            applyCamera: async (cmd: EcadCameraCommand) => {
                 syncBoardVisualModesRef.current?.();
                 const cam = cameraRef.current;
                 const ctrl = controlsRef.current;
@@ -2461,6 +2468,193 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 if (!cam || !ctrl || !b) return readTelemetry();
 
                 const refKey = cmd.ref ? cmd.ref.trim().toUpperCase() : null;
+
+                if (cmd.compare_mode === 'off' && compare3dOpenRef.current) {
+                    exitCompare3dRef.current?.();
+                    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                }
+
+                const wantsCompare3d =
+                    cmd.compare_mode === '3d_pcb' ||
+                    (compare3dOpenRef.current && cmd.compare_mode !== 'off' && !cmd.preset && typeof cmd.azimuth_deg !== 'number' && typeof cmd.elevation_deg !== 'number');
+
+                if (wantsCompare3d) {
+                    const wantedLayerRaw = (cmd.right_layer || cmd.left_layer || '').trim();
+                    if (!compare3dOpenRef.current) {
+                        enterCompare3dRef.current?.();
+                    }
+                    const waitDeadline = performance.now() + 4200;
+                    while (performance.now() < waitDeadline) {
+                        const cl = compareLayersDataRef.current;
+                        const host = mountRef.current;
+                        if (
+                            compare3dOpenRef.current &&
+                            cl.viewBox &&
+                            cl.layers.length > 0 &&
+                            host &&
+                            host.clientWidth > 32 &&
+                            host.clientHeight > 32 &&
+                            compareRightHooksRef.current
+                        ) {
+                            break;
+                        }
+                        await new Promise((r) => setTimeout(r, 35));
+                    }
+                    const cl = compareLayersDataRef.current;
+                    let resolvedRight = compareLayerNameRef.current || 'F.Cu';
+                    if (wantedLayerRaw && cl.layers.length > 0) {
+                        const low = wantedLayerRaw.toLowerCase();
+                        const aliases: Record<string, string> = {
+                            'f.silks': 'f.silkscreen', 'f.silkscreen': 'f.silks',
+                            'b.silks': 'b.silkscreen', 'b.silkscreen': 'b.silks',
+                            'f.crtyd': 'f.courtyard', 'f.courtyard': 'f.crtyd',
+                            'b.crtyd': 'b.courtyard', 'b.courtyard': 'b.crtyd',
+                        };
+                        const hit = cl.layers.find((l) => l.name.toLowerCase() === low || l.name.toLowerCase() === aliases[low]);
+                        if (hit) {
+                            resolvedRight = hit.name;
+                            if (compareLayerNameRef.current !== hit.name) {
+                                setCompareLayerName(hit.name);
+                                compareLayerNameRef.current = hit.name;
+                                await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                            }
+                        }
+                    }
+
+                    const host = mountRef.current;
+                    const vb = cl.viewBox;
+                    if (vb && host && host.clientWidth > 0 && host.clientHeight > 0) {
+                        const pw = host.clientWidth;
+                        const ph = host.clientHeight;
+                        const b2s = cl.boardToSvg;
+                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scaleX), 1e-4) : 1;
+                        const fitScale = Math.min(pw / Math.max(vb.width, 1), ph / Math.max(vb.height, 1)) * 0.9;
+                        const surr = Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
+                        const zoomMult = Math.max(0.25, Math.min(8, Number(cmd.zoom) || 1));
+
+                        const mapBoardMmToSvg = (xm: number, ym: number): { x: number; y: number } | null => {
+                            if (b2s) {
+                                return { x: xm * b2s.scaleX + b2s.offsetX, y: ym * b2s.scaleY + b2s.offsetY };
+                            }
+                            const bb = projectRef.current?.pcb_board_bounds;
+                            if (bb && bb.max_x > bb.min_x && bb.max_y > bb.min_y) {
+                                const u = (xm - bb.min_x) / (bb.max_x - bb.min_x);
+                                const v = (ym - bb.min_y) / (bb.max_y - bb.min_y);
+                                return { x: vb.minX + u * vb.width, y: vb.minY + v * vb.height };
+                            }
+                            return null;
+                        };
+
+                        let framedPosMm: [number, number] | null = null;
+                        if (refKey) {
+                            const compBox = cl.compBoxes.get(refKey);
+                            const fpMeta = (projectRef.current?.pcb_footprints || []).find(
+                                (fp) => fp.reference.trim().toUpperCase() === refKey
+                            );
+                            if (fpMeta) framedPosMm = [Math.round(fpMeta.x * 100) / 100, Math.round(fpMeta.y * 100) / 100];
+                            if (compBox) {
+                                const compWmm = compBox.width / mmToSvg;
+                                const compHmm = compBox.height / mmToSvg;
+                                const padMm =
+                                    (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0
+                                        ? cmd.offset_mm
+                                        : Math.max(3.5, 0.55 * Math.max(compWmm, compHmm))) * surr;
+                                const frameW = Math.max(compBox.width + 2 * padMm * mmToSvg, vb.width * 0.04);
+                                const frameH = Math.max(compBox.height + 2 * padMm * mmToSvg, vb.height * 0.04);
+                                const desiredScale = Math.min(pw / frameW, ph / frameH) * zoomMult;
+                                const clampedScale = Math.max(fitScale * 0.75, Math.min(fitScale * 26, desiredScale));
+                                compareSharedVpRef.current = {
+                                    cx: compBox.cx,
+                                    cy: compBox.cy,
+                                    scale: clampedScale,
+                                    fittedScale: fitScale,
+                                    initialized: true,
+                                };
+                            } else if (fpMeta) {
+                                const pt = mapBoardMmToSvg(fpMeta.x, fpMeta.y);
+                                if (pt) {
+                                    const radiusMm = (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 ? cmd.offset_mm : 6) * surr;
+                                    const frameSpan = Math.max(2 * radiusMm * mmToSvg, vb.width * 0.06);
+                                    const clampedScale = Math.max(fitScale * 0.75, Math.min(fitScale * 26, (Math.min(pw, ph) / frameSpan) * zoomMult));
+                                    compareSharedVpRef.current = {
+                                        cx: pt.x,
+                                        cy: pt.y,
+                                        scale: clampedScale,
+                                        fittedScale: fitScale,
+                                        initialized: true,
+                                    };
+                                }
+                            }
+                        } else if (Array.isArray(cmd.position_mm) && cmd.position_mm.length === 2) {
+                            const [xm, ym] = cmd.position_mm;
+                            framedPosMm = [xm, ym];
+                            const pt = mapBoardMmToSvg(xm, ym);
+                            if (pt) {
+                                const radiusMm = (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 ? cmd.offset_mm : 6) * surr;
+                                const frameSpan = Math.max(2 * radiusMm * mmToSvg, vb.width * 0.05);
+                                const clampedScale = Math.max(fitScale * 0.75, Math.min(fitScale * 26, (Math.min(pw, ph) / frameSpan) * zoomMult));
+                                compareSharedVpRef.current = {
+                                    cx: pt.x,
+                                    cy: pt.y,
+                                    scale: clampedScale,
+                                    fittedScale: fitScale,
+                                    initialized: true,
+                                };
+                            }
+                        } else if (cmd.fit || !compareSharedVpRef.current.initialized) {
+                            fitSharedViewportToBoard(compareSharedVpRef.current, vb, pw, ph);
+                            if (typeof cmd.zoom === 'number' && cmd.zoom > 0) {
+                                compareSharedVpRef.current.scale = Math.max(
+                                    fitScale * 0.4,
+                                    Math.min(fitScale * 26, compareSharedVpRef.current.scale * zoomMult)
+                                );
+                            }
+                        } else if (typeof cmd.zoom === 'number' && cmd.zoom > 0) {
+                            compareSharedVpRef.current.scale = Math.max(
+                                fitScale * 0.4,
+                                Math.min(fitScale * 26, compareSharedVpRef.current.scale * zoomMult)
+                            );
+                        }
+
+                        if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2 && compareSharedVpRef.current.initialized) {
+                            const sX = b2s ? b2s.scaleX : 1;
+                            const sY = b2s ? b2s.scaleY : 1;
+                            compareSharedVpRef.current.cx += cmd.pan_mm[0] * sX;
+                            compareSharedVpRef.current.cy += cmd.pan_mm[1] * sY;
+                        }
+
+                        if (rendererRef.current && sceneRef.current) {
+                            cam.aspect = pw / ph;
+                            cam.updateProjectionMatrix();
+                            rendererRef.current.setSize(pw, ph);
+                        }
+                        applySharedVpTo3dRef.current?.(false);
+                        if (rendererRef.current && sceneRef.current) {
+                            rendererRef.current.render(sceneRef.current, cam);
+                        }
+                        compareRightHooksRef.current?.paintNow?.();
+                        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                        if (rendererRef.current && sceneRef.current) {
+                            rendererRef.current.render(sceneRef.current, cam);
+                        }
+                        compareRightHooksRef.current?.paintNow?.();
+
+                        const vpNow = compareSharedVpRef.current;
+                        return {
+                            tab: 'pcb_3d',
+                            preset: 'top',
+                            compare_mode: '3d_pcb',
+                            left_pane: '3D Top View',
+                            right_pane: resolvedRight,
+                            focused_ref: refKey || selectedRefRef.current,
+                            position_mm: framedPosMm,
+                            zoom_pct: Math.round((vpNow.scale / Math.max(vpNow.fittedScale, 1e-6)) * 100),
+                            azimuth_deg: 90,
+                            elevation_deg: 90,
+                        };
+                    }
+                }
+
                 let partCenter: [number, number, number] | undefined;
                 let partSize: [number, number, number] | undefined;
                 let partSide: 'top' | 'bottom' | undefined;
@@ -2474,10 +2668,29 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         partSize = [s.x, s.y, s.z];
                         partSide = componentSidesRef.current.get(refKey) || (c.y < b.substrateMidY ? 'bottom' : 'top');
                     }
+                } else if (Array.isArray(cmd.position_mm) && cmd.position_mm.length === 2) {
+                    const b2w = boardToWorldRef.current;
+                    if (b2w) {
+                        const wx = cmd.position_mm[0] * b2w.scaleX + b2w.offsetX;
+                        const wz = cmd.position_mm[1] * b2w.scaleZ + b2w.offsetZ;
+                        const radiusWorld = Math.max(2, Number(cmd.offset_mm) || 6) * Math.max(Math.abs(b2w.scaleX), 1e-4);
+                        partCenter = [wx, b.substrateMidY, wz];
+                        partSize = [radiusWorld * 2, Math.max(0.004, radiusWorld * 0.4), radiusWorld * 2];
+                        partSide = 'top';
+                    }
+                }
+
+                let effectiveCmd = cmd;
+                if (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 && partSize && !cmd.surroundings) {
+                    const b2w = boardToWorldRef.current;
+                    const mmScale = b2w ? Math.max(Math.abs(b2w.scaleX), 1e-4) : 0.001;
+                    const maxDimMm = Math.max(partSize[0], partSize[2]) / mmScale;
+                    const derivedSurr = Math.max(0.6, Math.min(4, (maxDimMm + 2 * cmd.offset_mm) / Math.max(maxDimMm, 1)));
+                    effectiveCmd = { ...cmd, surroundings: derivedSurr };
                 }
 
                 const pose = computeCameraPoseFromCommand({
-                    cmd,
+                    cmd: effectiveCmd,
                     currentTarget: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
                     currentPosition: [cam.position.x, cam.position.y, cam.position.z],
                     boardCenter: [b.center.x, b.center.y, b.center.z],
@@ -2487,6 +2700,16 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     partSide,
                     fovDeg: cam.fov,
                 });
+
+                if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2) {
+                    const b2w = boardToWorldRef.current;
+                    const dxW = cmd.pan_mm[0] * (b2w ? b2w.scaleX : 0.001);
+                    const dzW = cmd.pan_mm[1] * (b2w ? b2w.scaleZ : 0.001);
+                    pose.target[0] += dxW;
+                    pose.target[2] += dzW;
+                    pose.position[0] += dxW;
+                    pose.position[2] += dzW;
+                }
 
                 if (cmd.up) {
                     cam.up.set(pose.up[0], pose.up[1], pose.up[2]);
@@ -3156,6 +3379,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         compareCrosshairRef.current = null;
         setCompare3dOpen(true);
     }, []);
+    enterCompare3dRef.current = enterCompare3d;
 
     const exitCompare3d = useCallback(() => {
         compareCrosshairRef.current = null;
@@ -3178,6 +3402,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
         requestRenderRef.current?.(false);
     }, [animateCameraTo, setCameraPreset]);
+    exitCompare3dRef.current = exitCompare3d;
 
     useEffect(() => {
         if (!compare3dOpen) {
@@ -3278,6 +3503,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     return (
         <div className="relative flex-1 h-full overflow-hidden bg-[#0E1117] select-none">
             <div
+                data-ecad-compare-root={compare3dOpen ? '3d_pcb' : undefined}
                 className={
                     compare3dOpen
                         ? 'w-full h-full flex items-stretch gap-3 px-4 pt-14 pb-16 overflow-hidden'
@@ -3285,6 +3511,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 }
             >
                 <div
+                    data-ecad-compare-pane={compare3dOpen ? 'left' : undefined}
+                    data-ecad-compare-label={compare3dOpen ? '3D Top View' : undefined}
                     className={
                         compare3dOpen
                             ? 'relative flex-1 min-w-0 h-full rounded-xl bg-[#161B24] flex flex-col overflow-hidden'
@@ -3368,6 +3596,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         {compare3dOpen && (
                             <canvas
                                 ref={compareLeftCrosshairCanvasRef}
+                                data-compare-crosshair="true"
                                 className="pointer-events-none absolute inset-0 w-full h-full z-10"
                             />
                         )}

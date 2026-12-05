@@ -17,7 +17,7 @@ const Pcb3DViewer = React.lazy(() => import('./Pcb3DViewer').then((m) => ({ defa
 import { PcbBareBoard3DViewer } from './PcbBareBoard3DViewer';
 import { buildBarePcbCompositeCanvas } from './pcbBareBoardRenderer';
 import { Pcb2dSeparatedStrip } from './Pcb2dSeparatedStrip';
-import { Pcb2dLayerCompareView } from './Pcb2dLayerCompareView';
+import { Pcb2dLayerCompareController, Pcb2dLayerCompareView } from './Pcb2dLayerCompareView';
 import { GlidingDock, GlidingDockButton } from '../Common/GlidingDock';
 import { InlineTooltip } from '../Common/InlineTooltip';
 import { NO_BOUNCE_TRANSITION, ZeroBouncePopover } from '../Common/SotaMotion';
@@ -320,6 +320,9 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
 
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
     const [compareViewOpen, setCompareViewOpen] = useState(false);
+    const compareViewOpenRef = useRef(false);
+    compareViewOpenRef.current = compareViewOpen;
+    const compareControlRef = useRef<Pcb2dLayerCompareController | null>(null);
     const [compareInitialPair, setCompareInitialPair] = useState<{ left?: string; right?: string }>({});
     const layerMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -1035,11 +1038,83 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 return true;
             },
             getTelemetry,
-            flushRender: flushDraw,
-            applyCamera: (cmd: EcadCameraCommand) => {
+            flushRender: () => {
+                if (compareViewOpenRef.current && compareControlRef.current) {
+                    compareControlRef.current.flushPaint();
+                } else {
+                    flushDraw();
+                }
+            },
+            applyCamera: async (cmd: EcadCameraCommand) => {
                 const vb = boardViewBoxRef.current;
                 const c = containerRef.current;
                 if (!vb) return getTelemetry();
+
+                if (cmd.compare_mode === 'off' && compareViewOpenRef.current) {
+                    setCompareViewOpen(false);
+                    setPcb2dLayerMode('all');
+                    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                }
+
+                if (cmd.compare_mode === 'pcb_layers') {
+                    const leftReq = cmd.left_layer || undefined;
+                    const rightReq = cmd.right_layer || undefined;
+                    setPcb2dStack3d(false);
+                    setPcb2dBareBoardView(false);
+                    setPcb2dLayerMode('separate');
+                    setCompareInitialPair({ left: leftReq || 'F.Cu', right: rightReq || 'B.Cu' });
+                    setCompareViewOpen(true);
+
+                    const deadline = performance.now() + 3000;
+                    while (performance.now() < deadline && !compareControlRef.current) {
+                        await new Promise((r) => setTimeout(r, 30));
+                    }
+                    const cmp = compareControlRef.current;
+                    if (cmp) {
+                        const [activeL, activeR] = cmp.setLayers(leftReq, rightReq);
+                        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                        const b2s = boardToSvgRef.current;
+                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scaleX), 1e-4) : 1;
+                        const surr = Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
+                        const zoomMult = Math.max(0.25, Math.min(8, Number(cmd.zoom) || 1));
+                        const refKeyCmp = cmd.ref?.trim().toUpperCase();
+                        let framedPosMm: [number, number] | null = null;
+
+                        if (refKeyCmp) {
+                            const compBox = resolvedCompBoxesRef.current.get(refKeyCmp);
+                            if (compBox) {
+                                const compWmm = compBox.width / mmToSvg;
+                                const compHmm = compBox.height / mmToSvg;
+                                const padMm = (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 ? cmd.offset_mm : Math.max(3.5, 0.55 * Math.max(compWmm, compHmm))) * surr;
+                                cmp.focusSvgBox(compBox.cx, compBox.cy, compBox.width + 2 * padMm * mmToSvg, compBox.height + 2 * padMm * mmToSvg, zoomMult);
+                            }
+                        } else if (Array.isArray(cmd.position_mm) && cmd.position_mm.length === 2 && b2s) {
+                            const [xm, ym] = cmd.position_mm;
+                            framedPosMm = [xm, ym];
+                            const radiusMm = (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 ? cmd.offset_mm : 6) * surr;
+                            cmp.focusSvgBox(xm * b2s.scaleX + b2s.offsetX, ym * b2s.scaleY + b2s.offsetY, 2 * radiusMm * mmToSvg, 2 * radiusMm * mmToSvg, zoomMult);
+                        } else if (cmd.fit) {
+                            cmp.fit();
+                        }
+
+                        if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2 && b2s) {
+                            cmp.panSvg(cmd.pan_mm[0] * b2s.scaleX, cmd.pan_mm[1] * b2s.scaleY);
+                        }
+                        cmp.flushPaint();
+                        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+                        cmp.flushPaint();
+                        const st = cmp.getState();
+                        return {
+                            ...getTelemetry(),
+                            compare_mode: 'pcb_layers',
+                            left_pane: st.leftLayer || activeL,
+                            right_pane: st.rightLayer || activeR,
+                            focused_ref: refKeyCmp || selectedRefRef.current,
+                            position_mm: framedPosMm,
+                            zoom_pct: Math.round((st.vp.scale / Math.max(st.vp.fittedScale, 1e-6)) * 100),
+                        };
+                    }
+                }
 
                 if (typeof cmd.flip === 'boolean') {
                     flippedRef.current = cmd.flip;
@@ -1115,6 +1190,39 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         animateTo(worldPt.x, worldPt.y, targetScale, cmd.animate === false ? 0 : 320);
                         if (cmd.animate === false) flushDraw();
                         return getTelemetry();
+                    }
+                }
+
+                if (!refKey && Array.isArray(cmd.position_mm) && cmd.position_mm.length === 2) {
+                    const b2s = boardToSvgRef.current;
+                    if (b2s) {
+                        const sx = cmd.position_mm[0] * b2s.scaleX + b2s.offsetX;
+                        const sy = cmd.position_mm[1] * b2s.scaleY + b2s.offsetY;
+                        const mmToSvg = Math.max(Math.abs(b2s.scaleX), 1e-4);
+                        const radiusMm = Math.max(2, Number(cmd.offset_mm) || 6) * Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
+                        const span = Math.max(2 * radiusMm * mmToSvg, vb.width * 0.05);
+                        const cw = Math.max(c?.clientWidth || 800, 64);
+                        const ch = Math.max(c?.clientHeight || 600, 64);
+                        const zoomMult = Math.max(0.25, Math.min(8, Number(cmd.zoom) || 1));
+                        const targetScale = Math.max(vpRef.current.fittedScale * 1.2, Math.min(cw / span, ch / span) * zoomMult);
+                        const boardCenterX = vb.minX + vb.width * 0.5;
+                        const boardCenterY = vb.minY + vb.height * 0.5;
+                        const worldPt = transformBoardPoint(sx, sy, boardCenterX, boardCenterY, flippedRef.current, rotationDegRef.current);
+                        const dur = cmd.animate === false ? 0 : 220;
+                        animateTo(worldPt.x, worldPt.y, targetScale, dur);
+                        if (dur > 0) await new Promise((r) => setTimeout(r, dur + 24));
+                        flushDraw();
+                        return { ...getTelemetry(), position_mm: cmd.position_mm };
+                    }
+                }
+
+                if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2) {
+                    const b2s = boardToSvgRef.current;
+                    if (b2s) {
+                        const dxSvg = cmd.pan_mm[0] * b2s.scaleX;
+                        const dySvg = cmd.pan_mm[1] * b2s.scaleY;
+                        animateTo(vpRef.current.cx + dxSvg, vpRef.current.cy + dySvg, vpRef.current.scale, cmd.animate === false ? 0 : 180);
+                        flushDraw();
                     }
                 }
 
@@ -1957,6 +2065,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 />
                 {!pcb2dStack3d && pcb2dLayerMode === 'separate' && compareViewOpen && (
                     <Pcb2dLayerCompareView
+                        controlRef={compareControlRef}
                         layers={stackLayerEntries}
                         viewBox={boardViewBoxState}
                         flipped={pcb2dFlipped}

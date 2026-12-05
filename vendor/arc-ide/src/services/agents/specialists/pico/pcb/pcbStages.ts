@@ -74,7 +74,7 @@ export const PCB_STAGES: Record<PcbStageId, PcbStageDefinition> = {
         description:
             'Run Rust auto_place_board (side_mode: auto/top_only/double_sided + explicit edge/side constraints), keep connectors & RF/ESP32 modules at perimeter edges, center non-RF MCU, align LEDs & buttons cleanly, pin decoupling caps <=2.5mm, verify 0 OBB collisions and inspect 2D placement via ecad_snip_view.',
         docPath: 'docs/pico_pcb/STAGE_2_FLOORPLAN_PLACEMENT.md',
-        requiredTools: ['ecad_edit_pcb', 'ecad_snip_view', 'ecad_nets', 'ecad_visualize'],
+        requiredTools: ['ecad_edit_pcb', 'ecad_snip_view', 'ecad_nets'],
         allowedActions: [
             'batch',
             'auto_place_board',
@@ -178,7 +178,7 @@ export const PCB_STAGES: Record<PcbStageId, PcbStageDefinition> = {
         description:
             'Add crisp board title/revision/pin silkscreen via add_board_silkscreen, inspect 2D layers + mandatory 3D multi-angle views (top, iso, bottom) via ecad_snip_view, pass official kicad-cli DRC with 0 errors & 0 unrouted nets, and export manufacturing Gerbers/Drill/BOM/CPL/STEP.',
         docPath: 'docs/pico_pcb/STAGE_5_VERIFICATION_DRC_EXPORT.md',
-        requiredTools: ['ecad_run_drc', 'ecad_nets', 'ecad_edit_pcb', 'ecad_export', 'ecad_snip_view', 'ecad_visualize'],
+        requiredTools: ['ecad_run_drc', 'ecad_nets', 'ecad_edit_pcb', 'ecad_export', 'ecad_snip_view'],
         allowedActions: [
             'batch',
             'place_silkscreen_refs',
