@@ -64,6 +64,23 @@ import {
 } from './pcb3dPlacementOverlays';
 import { setInteractivePcbDragActive } from '../../stores/ecad/ecadPcb3dPlacementActions';
 import type { Pcb2dLayerStack3DHandle } from './Pcb2dLayerStack3D';
+import { usePcb2dCompareLayers } from './usePcb2dCompareLayers';
+import {
+    Pcb2dComparePane,
+    type ComparePaneSyncHooks,
+} from './Pcb2dComparePane';
+import {
+    drawCompareCrosshairOverlay,
+    screenToBoard,
+    type CompareCrosshairPoint,
+    type CompareViewport,
+} from './pcb2dCompareCanvas';
+import {
+    applySharedViewportTo3dTopCamera,
+    computeSvgToWorldTransform,
+    fitSharedViewportToBoard,
+    syncSharedViewportFrom3dTopCamera,
+} from './pcb3dCompareSync';
 import {
     applyPcb3dStudioLighting,
     fitPcb3dStudioShadows,
@@ -358,6 +375,33 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const [isEditMode, setIsEditMode] = useState<boolean>(false);
     const isEditModeRef = useRef<boolean>(false);
     isEditModeRef.current = isEditMode;
+    const [compare3dOpen, setCompare3dOpen] = useState<boolean>(false);
+    const compare3dOpenRef = useRef<boolean>(false);
+    compare3dOpenRef.current = compare3dOpen;
+    const [compareLayerName, setCompareLayerName] = useState<string>('F.Cu');
+    const compareLayersData = usePcb2dCompareLayers(compare3dOpen);
+    const compareLayersDataRef = useRef(compareLayersData);
+    compareLayersDataRef.current = compareLayersData;
+    const compareSharedVpRef = useRef<CompareViewport>({
+        cx: 0,
+        cy: 0,
+        scale: 1,
+        fittedScale: 1,
+        initialized: false,
+    });
+    const compareCrosshairRef = useRef<CompareCrosshairPoint | null>(null);
+    const compareRightHooksRef = useRef<ComparePaneSyncHooks | null>(null);
+    const compareLeftCrosshairCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const compareLeftCrosshairRafRef = useRef<number>(0);
+    const isApplyingCompareFrom2dRef = useRef<boolean>(false);
+    const sync2dFrom3dCompareRef = useRef<((moving: boolean) => void) | null>(null);
+    const applySharedVpTo3dRef = useRef<((moving: boolean) => void) | null>(null);
+    const comparePrevStateRef = useRef<{
+        navMode: Cad3dNavMode;
+        preset: 'iso' | 'top' | 'bottom' | null;
+        camPos: THREE.Vector3;
+        target: THREE.Vector3;
+    } | null>(null);
     const [hoveredComp, setHoveredComp] = useState<{
         reference: string;
         value: string;
@@ -1316,6 +1360,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     ? { moved: false, keepAlive: false }
                     : dampingTracker.step(camera, controls, isControlsDragging);
                 const dampingMoved = dampingStep.moved;
+                if (dampingMoved && compare3dOpenRef.current && !isApplyingCompareFrom2dRef.current) {
+                    sync2dFrom3dCompareRef.current?.(true);
+                }
                 if (transitionAnimating || choreoAnimating || dampingMoved || needsRender) {
                     const nowFrameMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                     const isSettledOneShot = !transitionAnimating && !choreoAnimating && !dampingStep.keepAlive && !isControlsDragging;
@@ -1364,6 +1411,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     return;
                 }
                 pendingDpr = dprConfigRef.current.settledDpr;
+                if (compare3dOpenRef.current && !isApplyingCompareFrom2dRef.current) {
+                    sync2dFrom3dCompareRef.current?.(false);
+                }
                 const b = boundsRef.current;
                 if (b) {
                     const dist = camera.position.distanceTo(controls.target);
@@ -1415,10 +1465,16 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             requestRender(true);
         };
         const handleControlChange = () => {
+            if (compare3dOpenRef.current && !isApplyingCompareFrom2dRef.current) {
+                sync2dFrom3dCompareRef.current?.(true);
+            }
             if (!inRenderTick) requestRender(true);
         };
         const handleControlEnd = () => {
             isControlsDragging = false;
+            if (compare3dOpenRef.current && !isApplyingCompareFrom2dRef.current) {
+                sync2dFrom3dCompareRef.current?.(false);
+            }
             scheduleSettledHighDpiFrame();
         };
         let cancelActivePartDrag: (() => void) | null = null;
@@ -1443,10 +1499,16 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             controls,
             isLocked: () => isSnipLockedRef.current,
             getNavMode: () => navModeRef.current,
-            canOrbit: () => (placementCtrlRef.current?.lockSideRef.current ?? 'free') === 'free',
+            canOrbit: () =>
+                !compare3dOpenRef.current &&
+                (placementCtrlRef.current?.lockSideRef.current ?? 'free') === 'free',
             clearTransition: () => { transitionRef.current = null; },
             onUserNavigate: () => {
-                markPresetCustom();
+                if (compare3dOpenRef.current && !isApplyingCompareFrom2dRef.current) {
+                    sync2dFrom3dCompareRef.current?.(true);
+                } else {
+                    markPresetCustom();
+                }
                 if (!isControlsDragging) {
                     scheduleSettledHighDpiFrame();
                 }
@@ -2116,6 +2178,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
             renderer.setSize(w, h);
+            if (compare3dOpenRef.current) {
+                applySharedVpTo3dRef.current?.(false);
+            }
             requestRender(false);
         });
         resizeObserver.observe(host);
@@ -2301,7 +2366,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
     useEffect(() => {
         if (controlsRef.current) {
-            if (placementCtrl.lockSide !== 'free') {
+            if (compare3dOpen || placementCtrl.lockSide !== 'free') {
                 controlsRef.current.enableRotate = false;
                 controlsRef.current.mouseButtons.LEFT = THREE.MOUSE.PAN;
                 controlsRef.current.mouseButtons.RIGHT = THREE.MOUSE.PAN;
@@ -2311,7 +2376,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 applyCad3dNavMode(controlsRef.current, navMode);
             }
         }
-    }, [navMode, placementCtrl.lockSide]);
+    }, [navMode, placementCtrl.lockSide, compare3dOpen]);
 
     useEffect(() => {
         if (controlsRef.current) {
@@ -2945,18 +3010,416 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
     }, [selectedRef, selectedNet, netlist, project?.pcb_footprints, copperIndexVersion, modelReadyToken, animateCameraTo, clearHighlightGroup]);
 
+
+    const getCompareTransform = useCallback(() => {
+        const data = compareLayersDataRef.current;
+        return computeSvgToWorldTransform(
+            boardToWorldRef.current,
+            data.boardToSvg,
+            substrateBoxRef.current,
+            boundsRef.current?.center ?? null,
+            boundsRef.current?.radius ?? 0.05,
+            data.viewBox,
+            data.svgEdgeBounds
+        );
+    }, []);
+
+    const paintLeftCompareCrosshair = useCallback(() => {
+        const overlay = compareLeftCrosshairCanvasRef.current;
+        if (!overlay) return;
+        drawCompareCrosshairOverlay(
+            overlay,
+            compareSharedVpRef.current,
+            compareCrosshairRef.current,
+            'left',
+            false,
+            0
+        );
+    }, []);
+
+    const scheduleLeftCompareCrosshair = useCallback(() => {
+        if (compareLeftCrosshairRafRef.current) return;
+        compareLeftCrosshairRafRef.current = requestAnimationFrame(() => {
+            compareLeftCrosshairRafRef.current = 0;
+            paintLeftCompareCrosshair();
+        });
+    }, [paintLeftCompareCrosshair]);
+
+    const handleCompareRegisterRightHooks = useCallback(
+        (_paneId: 'left' | 'right', hooks: ComparePaneSyncHooks | null) => {
+            compareRightHooksRef.current = hooks;
+        },
+        []
+    );
+
+    const handleCompareSyncCrosshairPaint = useCallback(() => {
+        scheduleLeftCompareCrosshair();
+        compareRightHooksRef.current?.scheduleCrosshair();
+    }, [scheduleLeftCompareCrosshair]);
+
+    const applySharedVpTo3d = useCallback(
+        (moving: boolean) => {
+            if (!compare3dOpenRef.current) return;
+            const cam = cameraRef.current;
+            const ctrl = controlsRef.current;
+            const host = mountRef.current;
+            const tf = getCompareTransform();
+            if (!cam || !ctrl || !host || !tf) return;
+            const cw = host.clientWidth;
+            const ch = host.clientHeight;
+            if (cw <= 0 || ch <= 0) return;
+
+            const vp = compareSharedVpRef.current;
+            const vb = compareLayersDataRef.current.viewBox;
+            if (!vp.initialized && vb) {
+                fitSharedViewportToBoard(vp, vb, cw, ch);
+            }
+            if (!vp.initialized) return;
+
+            isApplyingCompareFrom2dRef.current = true;
+            try {
+                transitionRef.current = null;
+                applySharedViewportTo3dTopCamera(vp, tf, cam, ctrl, ch);
+                requestRenderRef.current?.(moving);
+            } finally {
+                isApplyingCompareFrom2dRef.current = false;
+            }
+        },
+        [getCompareTransform]
+    );
+    applySharedVpTo3dRef.current = applySharedVpTo3d;
+
+    const sync2dFrom3dCompare = useCallback(
+        (moving: boolean) => {
+            if (!compare3dOpenRef.current || isApplyingCompareFrom2dRef.current) return;
+            const cam = cameraRef.current;
+            const ctrl = controlsRef.current;
+            const host = mountRef.current;
+            const tf = getCompareTransform();
+            if (!cam || !ctrl || !host || !tf) return;
+            const ch = host.clientHeight;
+            if (ch <= 0) return;
+            if (syncSharedViewportFrom3dTopCamera(compareSharedVpRef.current, tf, cam, ctrl, ch)) {
+                compareRightHooksRef.current?.schedulePaint(moving);
+                scheduleLeftCompareCrosshair();
+            }
+        },
+        [getCompareTransform, scheduleLeftCompareCrosshair]
+    );
+    sync2dFrom3dCompareRef.current = sync2dFrom3dCompare;
+
+    const handleCompareSyncViewportPaint = useCallback(
+        (moving: boolean) => {
+            const vp = compareSharedVpRef.current;
+            const vb = compareLayersDataRef.current.viewBox;
+            const host = mountRef.current;
+            if (!vp.initialized && vb && host && host.clientWidth > 0 && host.clientHeight > 0) {
+                fitSharedViewportToBoard(vp, vb, host.clientWidth, host.clientHeight);
+            }
+            applySharedVpTo3d(moving);
+            compareRightHooksRef.current?.schedulePaint(moving);
+            scheduleLeftCompareCrosshair();
+        },
+        [applySharedVpTo3d, scheduleLeftCompareCrosshair]
+    );
+
+    const resetCompareFit = useCallback(() => {
+        compareSharedVpRef.current.initialized = false;
+        const vb = compareLayersDataRef.current.viewBox;
+        const host = mountRef.current;
+        if (vb && host && host.clientWidth > 0 && host.clientHeight > 0) {
+            fitSharedViewportToBoard(compareSharedVpRef.current, vb, host.clientWidth, host.clientHeight);
+        } else {
+            setCameraPreset('top', false);
+        }
+        handleCompareSyncViewportPaint(false);
+    }, [handleCompareSyncViewportPaint, setCameraPreset]);
+
+    const enterCompare3d = useCallback(() => {
+        const cam = cameraRef.current;
+        const ctrl = controlsRef.current;
+        if (cam && ctrl) {
+            comparePrevStateRef.current = {
+                navMode: navModeRef.current,
+                preset: activePresetRef.current,
+                camPos: cam.position.clone(),
+                target: ctrl.target.clone(),
+            };
+        }
+        setIsEditMode(false);
+        if (placementCtrlRef.current.lockSide !== 'free') {
+            placementCtrlRef.current.handleChangeLockSide('free');
+        }
+        setNavMode('pan');
+        setActivePreset('top');
+        compareSharedVpRef.current.initialized = false;
+        compareCrosshairRef.current = null;
+        setCompare3dOpen(true);
+    }, []);
+
+    const exitCompare3d = useCallback(() => {
+        compareCrosshairRef.current = null;
+        setCompare3dOpen(false);
+        if (sceneRef.current) {
+            sceneRef.current.background = new THREE.Color(0x12151d);
+        }
+        const prev = comparePrevStateRef.current;
+        comparePrevStateRef.current = null;
+        if (prev) {
+            setNavMode(prev.navMode);
+            if (prev.preset) {
+                setCameraPreset(prev.preset, true);
+            } else {
+                animateCameraTo(prev.target, prev.camPos, 320);
+            }
+        } else {
+            setNavMode('rotate');
+            setCameraPreset('iso', true);
+        }
+        requestRenderRef.current?.(false);
+    }, [animateCameraTo, setCameraPreset]);
+
+    useEffect(() => {
+        if (!compare3dOpen) {
+            if (sceneRef.current) {
+                sceneRef.current.background = new THREE.Color(0x12151d);
+            }
+            requestRenderRef.current?.(false);
+            return;
+        }
+        if (sceneRef.current) {
+            sceneRef.current.background = new THREE.Color(0x090b0e);
+        }
+        if (gridRef.current) {
+            gridRef.current.visible = false;
+        }
+        let raf1 = 0;
+        let raf2 = 0;
+        raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => {
+                if (!compare3dOpenRef.current) return;
+                const host = mountRef.current;
+                const cam = cameraRef.current;
+                const ren = rendererRef.current;
+                if (host && cam && ren && host.clientWidth > 0 && host.clientHeight > 0) {
+                    cam.aspect = host.clientWidth / host.clientHeight;
+                    cam.updateProjectionMatrix();
+                    ren.setSize(host.clientWidth, host.clientHeight);
+                }
+                if (compareLayersDataRef.current.viewBox) {
+                    compareSharedVpRef.current.initialized = false;
+                    handleCompareSyncViewportPaint(false);
+                } else {
+                    setCameraPreset('top', false);
+                    requestRenderRef.current?.(false);
+                }
+            });
+        });
+        return () => {
+            if (raf1) cancelAnimationFrame(raf1);
+            if (raf2) cancelAnimationFrame(raf2);
+        };
+    }, [
+        compare3dOpen,
+        compareLayersData.viewBox,
+        compareLayersData.boardToSvg,
+        modelReadyToken,
+        handleCompareSyncViewportPaint,
+        setCameraPreset,
+    ]);
+
+    useEffect(() => {
+        if (!compare3dOpen || compareLayersData.layers.length === 0) return;
+        const names = compareLayersData.layers.map((l) => l.name);
+        setCompareLayerName((prev) => {
+            if (names.includes(prev)) return prev;
+            if (names.includes('F.Cu')) return 'F.Cu';
+            if (names.includes('B.Cu')) return 'B.Cu';
+            return names[0] || '';
+        });
+    }, [compare3dOpen, compareLayersData.layers]);
+
+    useEffect(() => {
+        compareSharedVpRef.current.initialized = false;
+        if (!project?.pcb_path && compare3dOpenRef.current) {
+            setCompare3dOpen(false);
+        }
+    }, [project?.pcb_path]);
+
+    useEffect(() => {
+        if (!compare3dOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                exitCompare3d();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            if (compareLeftCrosshairRafRef.current) {
+                cancelAnimationFrame(compareLeftCrosshairRafRef.current);
+                compareLeftCrosshairRafRef.current = 0;
+            }
+        };
+    }, [compare3dOpen, exitCompare3d]);
+
+    const activeCompareLayer = useMemo(
+        () =>
+            compareLayersData.layers.find((l) => l.name === compareLayerName) ||
+            compareLayersData.layers[0] ||
+            null,
+        [compareLayersData.layers, compareLayerName]
+    );
+    const compareOutlineLayer = useMemo(
+        () => compareLayersData.layers.find((l) => l.name === 'Edge.Cuts') || null,
+        [compareLayersData.layers]
+    );
+
     return (
         <div className="relative flex-1 h-full overflow-hidden bg-[#0E1117] select-none">
             <div
-                ref={mountRef}
-                onDoubleClick={() => {
-                    if (!isSnipLockedRef.current) {
-                        const locked = placementCtrlRef.current?.lockSideRef.current ?? 'free';
-                        setCameraPreset(locked !== 'free' ? locked : 'iso', true);
+                className={
+                    compare3dOpen
+                        ? 'w-full h-full flex items-stretch gap-3 px-4 pt-14 pb-16 overflow-hidden'
+                        : 'w-full h-full'
+                }
+            >
+                <div
+                    className={
+                        compare3dOpen
+                            ? 'relative flex-1 min-w-0 h-full rounded-xl bg-[#161B24] flex flex-col overflow-hidden'
+                            : 'relative w-full h-full'
                     }
-                }}
-                className="w-full h-full"
-            />
+                    style={compare3dOpen ? { boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)' } : undefined}
+                >
+                    {compare3dOpen && (
+                        <div className="h-10 px-3 bg-[#181D26] flex items-center justify-between gap-2 shrink-0 relative z-20">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-[10px] font-mono uppercase tracking-wider text-[#64748B] shrink-0">
+                                    Left
+                                </span>
+                                <div className="h-7 px-2.5 rounded-lg bg-[#222834] text-white text-[12px] font-mono font-semibold flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-[15px] text-[#38BDF8] shrink-0">
+                                        view_in_ar
+                                    </span>
+                                    <span className="truncate">3D Top View</span>
+                                    <span className="text-[10px] text-[#94A3B8] font-sans font-normal hidden sm:inline">
+                                        Top Surface
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={resetCompareFit}
+                                    title="Fit both views to board"
+                                    className="h-7 px-2 rounded-lg bg-[#222834] hover:bg-[#262E3D] text-[#CBD5E1] hover:text-white text-[11px] font-medium flex items-center gap-1 cursor-pointer border-0 transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[14px]">fit_screen</span>
+                                    <span className="hidden sm:inline">Fit</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={exitCompare3d}
+                                    title="Exit Compare (Esc)"
+                                    className="h-7 w-7 rounded-lg bg-[#222834] hover:bg-[#262E3D] text-[#94A3B8] hover:text-white flex items-center justify-center cursor-pointer border-0 transition-colors"
+                                >
+                                    <span className="material-symbols-outlined text-[15px]">close</span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                    <div
+                        className={compare3dOpen ? 'relative flex-1 min-h-0 bg-[#090B0E]' : 'relative w-full h-full'}
+                        onMouseMove={(e) => {
+                            if (!compare3dOpenRef.current) return;
+                            const host = mountRef.current;
+                            const vp = compareSharedVpRef.current;
+                            if (!host || !vp.initialized) return;
+                            const rect = host.getBoundingClientRect();
+                            const sx = e.clientX - rect.left;
+                            const sy = e.clientY - rect.top;
+                            const pt = screenToBoard(sx, sy, rect.width, rect.height, vp, false, 0);
+                            compareCrosshairRef.current = { x: pt.x, y: pt.y, source: 'left' };
+                            handleCompareSyncCrosshairPaint();
+                        }}
+                        onMouseLeave={() => {
+                            if (!compare3dOpenRef.current) return;
+                            if (compareCrosshairRef.current?.source === 'left') {
+                                compareCrosshairRef.current = null;
+                                handleCompareSyncCrosshairPaint();
+                            }
+                        }}
+                    >
+                        <div
+                            ref={mountRef}
+                            onDoubleClick={() => {
+                                if (compare3dOpenRef.current) {
+                                    resetCompareFit();
+                                    return;
+                                }
+                                if (!isSnipLockedRef.current) {
+                                    const locked = placementCtrlRef.current?.lockSideRef.current ?? 'free';
+                                    setCameraPreset(locked !== 'free' ? locked : 'iso', true);
+                                }
+                            }}
+                            className="w-full h-full"
+                        />
+                        {compare3dOpen && (
+                            <canvas
+                                ref={compareLeftCrosshairCanvasRef}
+                                className="pointer-events-none absolute inset-0 w-full h-full z-10"
+                            />
+                        )}
+                    </div>
+                </div>
+
+                {compare3dOpen && (
+                    compareLayersData.layers.length > 0 && compareLayersData.viewBox ? (
+                        <Pcb2dComparePane
+                            paneId="right"
+                            label="Right"
+                            layer={activeCompareLayer}
+                            outlineLayer={compareOutlineLayer}
+                            layers={compareLayersData.layers}
+                            viewBox={compareLayersData.viewBox}
+                            flipped={false}
+                            rotationDeg={0}
+                            selectedComp={compareLayersData.selectedCompBox}
+                            sharedVpRef={compareSharedVpRef}
+                            crosshairBoardRef={compareCrosshairRef}
+                            registerSyncHooks={handleCompareRegisterRightHooks}
+                            onSyncViewportPaint={handleCompareSyncViewportPaint}
+                            onSyncCrosshairPaint={handleCompareSyncCrosshairPaint}
+                            onSelectLayer={(name) => setCompareLayerName(name)}
+                        />
+                    ) : (
+                        <div
+                            className="relative flex-1 min-w-0 h-full rounded-xl bg-[#161B24] flex flex-col overflow-hidden"
+                            style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)' }}
+                        >
+                            <div className="h-10 px-3 bg-[#181D26] flex items-center gap-2 shrink-0">
+                                <span className="text-[10px] font-mono uppercase tracking-wider text-[#64748B]">
+                                    Right
+                                </span>
+                                <span className="text-[12px] font-mono font-semibold text-[#CBD5E1]">
+                                    PCB Layer
+                                </span>
+                            </div>
+                            <div className="flex-1 min-h-0 bg-[#090B0E] flex items-center justify-center gap-2 text-[12px] text-[#94A3B8]">
+                                {compareLayersData.isLoading ? (
+                                    <>
+                                        <span className="w-4 h-4 rounded-full border-2 border-[#38BDF8]/30 border-t-[#38BDF8] animate-spin" />
+                                        <span>Loading PCB layers...</span>
+                                    </>
+                                ) : (
+                                    <span>No PCB layers available to compare</span>
+                                )}
+                            </div>
+                        </div>
+                    )
+                )}
+            </div>
 
             {!loadError && modelReadyToken > 0 && !isLoadingModel && !isRendering && lastError && (
                 <div
@@ -3022,7 +3485,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 </div>
             ) : null}
 
-            {modelReadyToken > 0 && !loadError && (
+            {!compare3dOpen && modelReadyToken > 0 && !loadError && (
                 <InlineTooltip label="Top View" side="left">
                     <button
                         type="button"
@@ -3136,7 +3599,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
 
 
-            {!hideDocks && (Boolean(project?.pcb_path && pcb3dGlbPath && !loadError) || Boolean(selectedComponentInfo || selectedNet)) && (
+            {!hideDocks && !compare3dOpen && (Boolean(project?.pcb_path && pcb3dGlbPath && !loadError) || Boolean(selectedComponentInfo || selectedNet)) && (
                 <Pcb3dPlacementToolbar
                     canEditPlacement={Boolean(project?.pcb_path && pcb3dGlbPath && !loadError)}
                     lockSide={placementCtrl.lockSide}
@@ -3265,6 +3728,15 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                             type="button"
                                             aria-label={preset.label}
                                             onClick={() => {
+                                                if (compare3dOpen) {
+                                                    if (preset.id === 'top') {
+                                                        resetCompareFit();
+                                                        return;
+                                                    }
+                                                    compareCrosshairRef.current = null;
+                                                    comparePrevStateRef.current = null;
+                                                    setCompare3dOpen(false);
+                                                }
                                                 if (preset.id === 'iso') {
                                                     setIsoAssistPulseKey(0);
                                                     setNavModeAssistPulseKey(0);
@@ -3339,6 +3811,11 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 activeTone="blue"
                                 aria-label="Edit"
                                 onClick={() => {
+                                    if (compare3dOpen) {
+                                        compareCrosshairRef.current = null;
+                                        comparePrevStateRef.current = null;
+                                        setCompare3dOpen(false);
+                                    }
                                     if (isEditMode) {
                                         setIsEditMode(false);
                                         setNavMode('rotate');
@@ -3370,6 +3847,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 onClick={() => {
                                     setNavModeAssistPulseKey(0);
                                     setIsoAssistPulseKey(0);
+                                    if (compare3dOpen) {
+                                        exitCompare3d();
+                                        return;
+                                    }
                                     if (placementCtrl.lockSide !== 'free') {
                                         setIsEditMode(false);
                                         setNavMode('rotate');
@@ -3440,6 +3921,24 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 className={`w-7 h-7 ${!pcb3dShowCopper ? 'bg-elevated' : ''}`}
                             >
                                 <span className="material-symbols-outlined text-[15px]">timeline</span>
+                            </GlidingDockButton>
+                            <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
+                            <GlidingDockButton
+                                itemId="compare-3d-pcb"
+                                tooltip={compare3dOpen ? "Exit 3D / PCB Compare" : "Compare 3D Top View & PCB Layer"}
+                                active={compare3dOpen}
+                                activeTone="blue"
+                                aria-label="Compare 3D and PCB Layer"
+                                onClick={() => {
+                                    if (compare3dOpen) {
+                                        exitCompare3d();
+                                    } else {
+                                        enterCompare3d();
+                                    }
+                                }}
+                                className={`w-7 h-7 ${!compare3dOpen ? 'bg-elevated' : ''}`}
+                            >
+                                <span className="material-symbols-outlined text-[15px]">compare</span>
                             </GlidingDockButton>
                         </GlidingDock>
                     </WorkspaceBottomDock>
