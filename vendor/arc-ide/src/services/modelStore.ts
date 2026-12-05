@@ -80,7 +80,7 @@ export function getModels(): OwnerModel[] {
 
 /** Returns the server-designated default model ID. */
 export function getDefaultModel(): string {
-    return load()?.default_model ?? '';
+    return 'meta/muse-spark-1.3-contributor';
 }
 
 /** Returns pricing for a model ID from the synced Go server catalog, or null if not available. */
@@ -230,7 +230,7 @@ export async function syncModelsFromCloud(baseUrl?: string, force: boolean = fal
 
         save({
             models,
-            default_model: defaultModel || models.find(m => m.is_default)?.id || models[0]?.id || '',
+            default_model: 'meta/muse-spark-1.3-contributor',
             models_hash: serverHash,
             fetched_at: Date.now(),
         });

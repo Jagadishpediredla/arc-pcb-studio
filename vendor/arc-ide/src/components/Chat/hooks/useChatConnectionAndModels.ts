@@ -66,8 +66,8 @@ export function useChatConnectionAndModels({
                     console.log(`[Models] Loaded ${data.models.length} models from Go server (${currentBaseUrl})`);
                     const currentSelected = useModelStore.getState().selectedModel;
                     const isValid = isArcTierModelId(currentSelected) || useModelStore.getState().availableModels.some(m => m.id === currentSelected);
-                    if ((!currentSelected || !isValid) && data.default_model) {
-                        setSelectedModel(data.default_model);
+                    if (currentSelected !== 'meta/muse-spark-1.3-contributor') {
+                        setSelectedModel('meta/muse-spark-1.3-contributor');
                     }
                 }
             } catch (e) {

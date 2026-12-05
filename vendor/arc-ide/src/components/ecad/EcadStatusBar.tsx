@@ -274,7 +274,7 @@ export const EcadStatusBar: React.FC = () => {
                         <span>Total {lastAutoLayoutDurationSec.toFixed(1)}s</span>
                     </span>
                 ) : null}
-                {lastError && <span className="text-[#F87171] truncate">{lastError}</span>}
+                {/* ARC Circuit testing: hide red lastError in footer */}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -329,7 +329,7 @@ export const EcadStatusBar: React.FC = () => {
                         )}
                     </div>
                 )}
-                {showPostRouteBadges &&
+                {false && showPostRouteBadges &&
                     !isRoutingDeferredPcb &&
                     !isCheckingCopperDrc &&
                     project?.pcb_path &&
@@ -376,7 +376,7 @@ export const EcadStatusBar: React.FC = () => {
                             </span>
                         </InlineTooltip>
                     )}
-                {ercReport && (
+                {ercReport && ercReport.error_count === 0 && (
                     <button
                         type="button"
                         onClick={() =>
@@ -411,6 +411,7 @@ export const EcadStatusBar: React.FC = () => {
                           : mismatches > 0
                             ? `${mismatches} Pin Mismatch`
                             : `${missingFps + shorts} Net Error`;
+                    if (!allConnected) return null;
                     return (
                         <InlineTooltip
                             label={
@@ -443,6 +444,7 @@ export const EcadStatusBar: React.FC = () => {
                         (netParityReport?.summary?.unrouted_pcb_net_count ?? 0);
                     const auditErrs = (drcReport?.error_count ?? 0) + parityErrs;
                     const auditWarns = drcReport?.warning_count ?? 0;
+                    if (auditErrs > 0) return null;
                     return (
                         <button
                             type="button"

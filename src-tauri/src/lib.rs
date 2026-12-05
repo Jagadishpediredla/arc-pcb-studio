@@ -223,6 +223,16 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = win.current_monitor() {
+                    let scale = mon.scale_factor().max(1.0);
+                    let work = mon.work_area();
+                    let max_w = ((work.size.width as f64) / scale - 48.0).max(900.0);
+                    let max_h = ((work.size.height as f64) / scale - 48.0).max(600.0);
+                    let target_w = 1240.0_f64.min(max_w);
+                    let target_h = 740.0_f64.min(max_h);
+                    let _ = win.set_size(tauri::LogicalSize::new(target_w, target_h));
+                    let _ = win.center();
+                }
                 let _ = win.maximize();
             }
             Ok(())

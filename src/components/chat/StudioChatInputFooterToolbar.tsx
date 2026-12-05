@@ -1,9 +1,7 @@
 import React, { RefObject } from 'react';
 import { InlineTooltip } from '@arc-ide/components/Common/InlineTooltip';
 import { ContentBlock } from '@arc-ide/utils/tokenization';
-import { ModelSelectorDropdown } from './StudioChatInputAttachMenu';
 import { ModelItem } from '@arc-ide/store/ModelStore';
-import { resolveModelDisplayName } from '@arc-ide/constants/arcTierModels';
 import { extractTextFromNodes } from '@arc-ide/components/Chat/input/chatInputTokens';
 import { VoiceWaveBars } from '@arc-ide/components/Chat/input/VoiceWaveBars';
 
@@ -54,15 +52,15 @@ export const ChatInputFooterToolbar: React.FC<ChatInputFooterToolbarProps> = ({
   setShowAttachMenu,
   setShowSlashMenu,
   setShowAtMenu,
-  modelBtnRef,
-  modelMenuRef,
-  showModelMenu,
+  modelBtnRef: _modelBtnRef,
+  modelMenuRef: _modelMenuRef,
+  showModelMenu: _showModelMenu,
   setShowModelMenu,
-  availableModels,
-  selectedModel,
-  onModelChange,
-  handleRefreshModels,
-  isRefreshingModels,
+  availableModels: _availableModels,
+  selectedModel: _selectedModel,
+  onModelChange: _onModelChange,
+  handleRefreshModels: _handleRefreshModels,
+  isRefreshingModels: _isRefreshingModels,
   isLoading,
   segments,
   setSegments,
@@ -84,7 +82,7 @@ export const ChatInputFooterToolbar: React.FC<ChatInputFooterToolbarProps> = ({
 
   return (
     <div className="flex items-center justify-between px-0.5 pb-0.5 mt-2.5">
-      {/* Left: Plus (Image & File only) + Model Selector — no / slash or @ context buttons */}
+      {/* Left: Plus (Image & File only) — model locked to meta/muse-spark-1.3-contributor (no model selector) */}
       <div className="flex items-center gap-0.5 bg-bg-hover rounded-lg px-1 py-0.5 h-[32px] border-0">
         <div className="relative flex items-center justify-center">
           <InlineTooltip label="Attach Image or File" align="left">
@@ -104,40 +102,6 @@ export const ChatInputFooterToolbar: React.FC<ChatInputFooterToolbarProps> = ({
               <span className="material-symbols-outlined text-[16px]">add</span>
             </button>
           </InlineTooltip>
-        </div>
-
-        <div className="w-[1px] h-4 bg-border-dim mx-0.5" />
-
-        <div className="relative flex items-center justify-center">
-          <InlineTooltip label="Switch AI Model" align="left">
-            <button
-              ref={modelBtnRef as any}
-              type="button"
-              onClick={() => setShowModelMenu(!showModelMenu)}
-              className={`flex items-center justify-center h-[26px] gap-1 px-1.5 rounded-md text-[11px] font-medium transition-colors border-0 cursor-pointer ${
-                showModelMenu
-                  ? 'bg-bg-active text-text-primary'
-                  : 'bg-transparent text-text-secondary hover:text-text-primary hover:bg-bg-active'
-              }`}
-            >
-              <span className="truncate max-w-[130px] font-bold">
-                {resolveModelDisplayName(selectedModel, availableModels)}
-              </span>
-              <span className="material-symbols-outlined text-[12px] text-icon-muted">
-                {showModelMenu ? 'keyboard_arrow_up' : 'keyboard_arrow_down'}
-              </span>
-            </button>
-          </InlineTooltip>
-          <ModelSelectorDropdown
-            showModelMenu={showModelMenu}
-            setShowModelMenu={setShowModelMenu}
-            modelMenuRef={modelMenuRef}
-            selectedModel={selectedModel}
-            availableModels={availableModels}
-            onModelChange={onModelChange}
-            handleRefreshModels={handleRefreshModels}
-            isRefreshingModels={isRefreshingModels}
-          />
         </div>
       </div>
 

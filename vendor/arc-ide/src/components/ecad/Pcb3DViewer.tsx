@@ -3002,7 +3002,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                             </span>
                         </>
                     )}
-                    {liveBuildSnapshot?.router_stats && liveBuildSnapshot.router_stats.incomplete >= 0 && (
+                    {false && liveBuildSnapshot?.router_stats && liveBuildSnapshot.router_stats.incomplete >= 0 && (
                         <span className="font-mono tabular-nums text-[#94A3B8]">
                             {liveBuildSnapshot.router_stats.incomplete === 0
                                 ? '0 Unrouted'

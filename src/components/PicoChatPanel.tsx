@@ -29,11 +29,7 @@ interface ChatSession {
 
 const STORAGE_KEY = 'arc-pcb-studio-sessions-v1';
 
-const AVAILABLE_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  { id: 'deepseek-ai/DeepSeek-V4.1-Flash', label: 'DeepSeek V4.1 Flash' },
-];
+const DEFAULT_STUDIO_MODEL = 'meta/muse-spark-1.3-contributor';
 
 function loadSessions(): ChatSession[] {
   try {
@@ -58,7 +54,7 @@ function loadSessions(): ChatSession[] {
 export const PicoChatPanel: React.FC = () => {
   const [sessions, setSessions] = useState<ChatSession[]>(loadSessions);
   const [activeId, setActiveId] = useState<string>(() => sessions[0]?.id || '');
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-2.5-flash');
+  const [selectedModel] = useState<string>(DEFAULT_STUDIO_MODEL);
   const [input, setInput] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [liveStatus, setLiveStatus] = useState('');
@@ -282,18 +278,6 @@ export const PicoChatPanel: React.FC = () => {
           <span className="text-[14px] font-semibold tracking-tight">Pico Agent</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <select
-            aria-label="Select Cloud Model"
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            className="bg-[#12151D] text-[#CBD5E1] text-[11px] rounded-[7px] px-2 py-1 border border-[#263042] outline-none cursor-pointer"
-          >
-            {AVAILABLE_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
           <button
             onClick={createSession}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-[#1E2430] hover:bg-[#262E3D] text-[12px] font-medium text-[#E2E8F0] transition-colors"

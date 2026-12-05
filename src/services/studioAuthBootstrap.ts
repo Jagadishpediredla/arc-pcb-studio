@@ -14,6 +14,8 @@ export const ARC_CIRCUIT_STANDALONE_UID = 'arc-circuit-standalone-app';
 export const ARC_CIRCUIT_STANDALONE_NAME = 'ARC Circuit';
 export const ARC_CIRCUIT_CLIENT_APP_HEADER = 'arc-circuit-standalone';
 export const ARC_CIRCUIT_PICO_SESSION_ID = 'spec_pico_arc_circuit_primary';
+export const ARC_CIRCUIT_DEFAULT_MODEL = 'meta/muse-spark-1.3-contributor';
+export const ARC_CIRCUIT_DEFAULT_PROVIDER = 'openrouter';
 
 const AUTH_SESSION_KEYS = ['arc-auth-user-json', 'arcAuthUserJson', 'arc_auth_user_json'];
 const EMAIL_KEYS = ['arc-user-email', 'aura-user-email', 'userEmail', 'arc_user_email'];
@@ -142,6 +144,7 @@ export function bootstrapArcCircuitAuth(): void {
     localStorage.setItem('arc_stt_engine', 'cloud');
     localStorage.setItem('arc_tts_engine', 'cloud');
     localStorage.setItem('arc_ecad_kicad_tag_dismissed', '1');
+    localStorage.setItem('arc_selected_model', ARC_CIRCUIT_DEFAULT_MODEL);
     localStorage.removeItem('arc-bypass-splash-screen');
 
     if (!localStorage.getItem('arc_circuit_isolated_v2')) {

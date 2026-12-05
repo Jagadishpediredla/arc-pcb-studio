@@ -12,6 +12,7 @@ import { getModels, getDefaultModel, subscribeToModelStore } from '../services/m
 import { arcConfigManager } from '../services/config/arcConfigManager';
 
 const STORAGE_KEY = 'arc_selected_model';
+const STUDIO_LOCKED_MODEL = 'meta/muse-spark-1.3-contributor';
 const CUSTOM_MODELS_STORAGE_KEY = 'arc_custom_models';
 
 export interface ModelItem {
@@ -104,7 +105,7 @@ const rawStoredModel = typeof localStorage !== 'undefined' ? localStorage.getIte
 const sanitizedStoredModel = rawStoredModel && !rawStoredModel.includes('flm::') && rawStoredModel !== 'agnes-3.0-flash'
     ? rawStoredModel
     : null;
-const initialSelected = sanitizedStoredModel || getDefaultModel() || initialAvailable[0]?.id || '';
+const initialSelected = STUDIO_LOCKED_MODEL;
 
 if (typeof localStorage !== 'undefined' && rawStoredModel !== initialSelected && initialSelected) {
     try {
@@ -118,12 +119,12 @@ export const useModelStore = create<ModelState>((set, get) => ({
     availableModels: initialAvailable,
 
     setSelectedModel: (model) => {
-        if (!model || model.includes('flm::') || model === 'agnes-3.0-flash') return;
+        const targetModel = STUDIO_LOCKED_MODEL;
         if (typeof localStorage !== 'undefined') {
-            safeLocalStorageSet(STORAGE_KEY, model);
+            safeLocalStorageSet(STORAGE_KEY, targetModel);
         }
-        arcConfigManager.set('agent', 'model', model);
-        set({ selectedModel: model });
+        arcConfigManager.set('agent', 'model', targetModel);
+        set({ selectedModel: targetModel });
     },
 
     setAvailableModels: (models) => {
@@ -278,10 +279,7 @@ if (typeof window !== 'undefined') {
             const isValidCloud = cloudModels.some(m => m.id === current);
             const isValidCustom = state.customModels.some(c => c.id === current);
             if (!isValidCloud && !isValidCustom) {
-                const fallback = getDefaultModel() || cloudModels[0]?.id;
-                if (fallback) {
-                    state.setSelectedModel(fallback);
-                }
+                state.setSelectedModel(STUDIO_LOCKED_MODEL);
             }
         }
     });

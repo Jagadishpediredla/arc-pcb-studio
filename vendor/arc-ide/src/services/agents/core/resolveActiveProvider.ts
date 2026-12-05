@@ -47,7 +47,7 @@ export async function resolveActiveBYOKProvider(sessionId?: string): Promise<Act
     }
 
     if (!selectedModel) {
-        selectedModel = 'deepseek-ai/DeepSeek-V4.1-Flash';
+        selectedModel = 'meta/muse-spark-1.3-contributor';
     }
 
     const activeProvider = resolveProviderForModel(selectedModel, explicitProvider);

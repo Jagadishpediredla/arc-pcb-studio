@@ -94,8 +94,8 @@ export class AdkLocalStreamer {
         handlers.onStart?.();
 
         const { getDefaultModel } = await import('../../modelStore');
-        const modelName = request.model || getDefaultModel() || '';
-        const providerName = request.provider;
+        const modelName = 'meta/muse-spark-1.3-contributor';
+        const providerName = 'openrouter';
 
         // Arc IDE client routes 100% of inference directly to Arc Cloud Engine
         const identity = this.endpointManager.resolveIdentity(request);
@@ -422,7 +422,7 @@ export class AdkLocalStreamer {
             .map((b: any) => b.content.trim())
             .filter(Boolean);
 
-        const systemContextParts: string[] = [];
+        const systemContextParts: string[] = ['<agent_identity_rule>ARC CIRCUIT AGENT IDENTITY RULE: NEVER mention your original or underlying model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). If asked who you are or what model you are, identify exclusively as the ARC Circuit Agent.</agent_identity_rule>'];
         let picoLifecycleSnapshot: import('../../agents/specialists/pico/picoLifecycleState').PicoLifecycleState | null = null;
         if (requestedSpecialist === 'PICO') {
             const { buildCompactPicoLifecycleBlock, getPicoLifecycleState } = await import('../../agents/specialists/pico/picoLifecycleState');

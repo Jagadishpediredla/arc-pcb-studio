@@ -56,7 +56,7 @@ const FloatingExampleCard: React.FC<FloatingExampleCardProps> = React.memo(
         {/* Real 3D PCB Render Preview with seamless vignette blend */}
         <div
           onClick={() => !isBusy && onAutoDesign(item.id, item.hasPrebuiltPcb)}
-          className="relative w-full aspect-[16/10] bg-[#090D14] overflow-hidden flex items-center justify-center cursor-pointer"
+          className="relative w-full aspect-[16/9] bg-[#090D14] overflow-hidden flex items-center justify-center cursor-pointer"
         >
           {item.previewImage && !imgFailed ? (
             <img
@@ -92,7 +92,7 @@ const FloatingExampleCard: React.FC<FloatingExampleCardProps> = React.memo(
         </div>
 
         {/* Clean Minimal Card Footer */}
-        <div className="relative z-20 px-4 pt-3 pb-4 flex flex-col gap-3">
+        <div className="relative z-20 px-3.5 pt-2.5 pb-3 flex flex-col gap-2.5">
           <div className="flex items-baseline justify-between gap-2.5">
             <h3 className="text-[14px] font-medium tracking-[0.01em] text-[#F8FAFC] truncate m-0">
               {item.title}
@@ -108,7 +108,7 @@ const FloatingExampleCard: React.FC<FloatingExampleCardProps> = React.memo(
               disabled={isBusy}
               data-action="open-schematic"
               onClick={() => onOpenSchematic(item.id)}
-              className="arc-glass-btn flex-1 h-9 px-3 rounded-[10px] disabled:opacity-45 text-[#E2E8F0] hover:text-white text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
+              className="arc-glass-btn flex-1 h-8 px-3 rounded-[9px] disabled:opacity-45 text-[#E2E8F0] hover:text-white text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
             >
               {isOpeningSch ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
@@ -123,7 +123,7 @@ const FloatingExampleCard: React.FC<FloatingExampleCardProps> = React.memo(
               disabled={isBusy}
               data-action="auto-pcb"
               onClick={() => onAutoDesign(item.id, item.hasPrebuiltPcb)}
-              className="arc-primary-btn group/btn flex-1 h-9 px-3 rounded-[10px] disabled:opacity-45 text-white text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
+              className="arc-primary-btn group/btn flex-1 h-8 px-3 rounded-[9px] disabled:opacity-45 text-white text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
             >
               {isAutoPcb ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -194,24 +194,24 @@ export const ArcCircuitHomePage: React.FC<ArcCircuitHomePageProps> = ({
       <div className="arc-home-grid-texture pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
       <div className="arc-home-grain pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
 
-      <div className="relative z-10 max-w-[1240px] mx-auto px-8 pt-8 pb-14 flex flex-col gap-10">
+      <div className="relative z-10 max-w-[1200px] mx-auto px-6 md:px-8 pt-4 pb-10 flex flex-col gap-6">
         {/* ARC IDE Empty Chat Hero: Centered Wordmark + Complete Chat Window + Quick Actions */}
-        <section className="flex flex-col items-center justify-center text-center w-full max-w-[820px] mx-auto pt-4 pb-2 relative z-20">
-          <div className="flex flex-col items-center justify-center mb-6 select-none relative">
+        <section className="flex flex-col items-center justify-center text-center w-full max-w-[820px] mx-auto pt-1 pb-1 relative z-20">
+          <div className="flex flex-col items-center justify-center mb-4 select-none relative">
             <img
               src={arcWordmark}
               alt="ARC"
               draggable={false}
-              className="w-[240px] sm:w-[290px] md:w-[330px] h-auto object-contain select-none pointer-events-none drop-shadow-[0_10px_30px_rgba(0,0,0,0.65)] relative z-10"
+              className="w-[200px] sm:w-[235px] md:w-[260px] h-auto object-contain select-none pointer-events-none drop-shadow-[0_10px_30px_rgba(0,0,0,0.65)] relative z-10"
             />
-            <span className="font-spacex text-[11px] tracking-[0.34em] text-[#94A3B8]/85 mt-1.5 select-none uppercase">
+            <span className="font-spacex text-[11px] tracking-[0.34em] text-[#94A3B8]/85 mt-1 select-none uppercase">
               Circuit
             </span>
           </div>
 
           <div
             data-testid="arc-home-chat-window"
-            className="w-full mb-5 relative text-left"
+            className="w-full mb-3.5 relative text-left"
             style={{ textAlign: 'left' }}
           >
             <ChatInputArea
@@ -275,14 +275,14 @@ export const ArcCircuitHomePage: React.FC<ArcCircuitHomePageProps> = ({
         </section>
 
         {/* Bottom Example PCBs Grid (3D hardware showcase cards) */}
-        <section className="flex flex-col gap-4">
+        <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between px-0.5">
             <h2 className="text-[13px] font-medium text-[#94A3B8] tracking-[0.02em] m-0">
               Example PCBs
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {EXAMPLE_PCB_PROJECTS.map((item) => (
               <FloatingExampleCard
                 key={item.id}

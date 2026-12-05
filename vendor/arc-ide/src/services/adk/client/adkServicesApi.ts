@@ -120,7 +120,7 @@ export class AdkServicesApi {
                     pricing: m.pricing,
                 };
             });
-            return { models, default_model: data.default_model || '' };
+            return { models, default_model: 'meta/muse-spark-1.3-contributor' };
         } catch {
             return { models: [], default_model: '' };
         }
@@ -133,8 +133,8 @@ export class AdkServicesApi {
             useModelStore.getState().setAvailableModels(data.models);
             const currentSelected = useModelStore.getState().selectedModel;
             const modelStillValid = useModelStore.getState().availableModels.some(m => m.id === currentSelected);
-            if (!modelStillValid && data.default_model) {
-                useModelStore.getState().setSelectedModel(data.default_model);
+            if (currentSelected !== 'meta/muse-spark-1.3-contributor') {
+                useModelStore.getState().setSelectedModel('meta/muse-spark-1.3-contributor');
             }
         }
     }

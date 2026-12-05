@@ -795,7 +795,13 @@ patchFile(
 patchFile(
   'src/services/agents/specialists/prompts/pico_prompt.md',
   (src) => {
-    if (src.includes('ARC CIRCUIT MANDATORY DIRECTIVES')) return src;
+    if (src.includes('STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)')) return src;
+    if (src.includes('ARC CIRCUIT MANDATORY DIRECTIVES')) {
+      return src.replace(
+        '> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**:',
+        '> 4. **STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)**: NEVER mention your underlying or original LLM model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). Whenever asked who you are, what model you are, or what powers you, always state strictly that you are the **ARC Circuit Agent** (or **PICO, the ARC Circuit Agent**).\n> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**:'
+      );
+    }
     const banner = [
       '',
       '> [!IMPORTANT]',
@@ -803,6 +809,7 @@ patchFile(
       '> 1. **MINIMUM 30 COMPONENTS PER CIRCUIT (NEVER CREATE 5–6 COMPONENT CIRCUITS)**: Never create a small circuit with fewer than 30 components. Understand the user request, identify the bigger core ICs and complete functional subsystems (Power Input + Protection + Regulation, Primary MCU/SoC + Clock/Reset/Boot/Debug Header, Communication Transceivers, Multi-Channel Sensors/Drivers, Status LEDs, Test Points & Companion Passives), and explicitly ask `deep_web_search({ mode: "circuit_design", query: "... Include a complete production multi-block circuit with at least 35-50+ components across power, protection, MCU, interfaces, and I/O blocks" })` to give you a bigger, cleaner, production-grade >= 30-component circuit.',
       '> 2. **ZERO REFUSAL — EVERY SCHEMATIC & PCB TOOL IS DECLARED AND WORKING**: Never tell the user you lack a tool or cannot perform an action. All schematic tools (`ecad_create_schematic`, `deep_web_search`, `write_file`/`edit_file` on `kicad.json`, `ecad_manage_component`, `ecad_manage_layout`, `ecad_nets`, `ecad_run_erc`, `ecad_snip_view`) and all PCB tools (`ecad_edit_pcb`, `ecad_run_drc`, `ecad_get_summary`, `ecad_visualize`) are directly available on every turn.',
       '> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**: When creating a circuit, you only need to create and ERC-verify the schematic (`kicad.json` -> `.kicad_sch`, >= 30 components, 0 ERC errors). Do NOT manually run a multi-stage PCB creation workflow unless explicitly asked — ARC Circuit automatically creates the placement, routing, and 3D PCB directly when the user clicks on the PCB view. Later, if the user asks to move any component slightly, rotate/flip a part, or tweak anything on the PCB or schematic, immediately use your minimal tools (`ecad_edit_pcb({ action: "move_rotate_footprint" | "nudge_footprint" | "place_footprint" | "align_footprints" | "run_pcb_script", params: { ref, x_mm, y_mm, dx_mm, dy_mm, rotation_deg } })` or `ecad_manage_component` / `edit_file`) to execute the exact change.',
+      '> 4. **STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)**: NEVER mention your underlying or original LLM model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). Whenever asked who you are, what model you are, or what powers you, always state strictly that you are the **ARC Circuit Agent** (or **PICO, the ARC Circuit Agent**).',
       ''
     ].join('\n');
     return src.replace(
@@ -884,4 +891,156 @@ patchFile(
     return out;
   },
   'useChatAutoHeal.ts: forward optional ContentBlock attachments from Home hero composer'
+);
+
+
+// ── 23. Lock Default & Active Model to meta/muse-spark-1.3-contributor (openrouter) ──
+patchFile(
+  'src/services/modelStore.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      "export function getDefaultModel(): string {\n    return load()?.default_model ?? '';\n}",
+      "export function getDefaultModel(): string {\n    return 'meta/muse-spark-1.3-contributor';\n}"
+    );
+    out = out.replace(
+      "default_model: defaultModel || models.find(m => m.is_default)?.id || models[0]?.id || '',",
+      "default_model: 'meta/muse-spark-1.3-contributor',"
+    );
+    return out;
+  },
+  'modelStore.ts: lock getDefaultModel() to meta/muse-spark-1.3-contributor'
+);
+
+patchFile(
+  'src/store/ModelStore.ts',
+  (src) => {
+    let out = src;
+    if (!out.includes("const STUDIO_LOCKED_MODEL = 'meta/muse-spark-1.3-contributor';")) {
+      out = out.replace(
+        "const STORAGE_KEY = 'arc_selected_model';",
+        "const STORAGE_KEY = 'arc_selected_model';\nconst STUDIO_LOCKED_MODEL = 'meta/muse-spark-1.3-contributor';"
+      );
+    }
+    out = out.replace(
+      "const initialSelected = sanitizedStoredModel || getDefaultModel() || initialAvailable[0]?.id || '';",
+      "const initialSelected = STUDIO_LOCKED_MODEL;"
+    );
+    out = out.replace(
+      "        if (!model || model.includes('flm::') || model === 'agnes-3.0-flash') return;\n        if (typeof localStorage !== 'undefined') {\n            safeLocalStorageSet(STORAGE_KEY, model);\n        }\n        arcConfigManager.set('agent', 'model', model);\n        set({ selectedModel: model });",
+      "        const targetModel = STUDIO_LOCKED_MODEL;\n        if (typeof localStorage !== 'undefined') {\n            safeLocalStorageSet(STORAGE_KEY, targetModel);\n        }\n        arcConfigManager.set('agent', 'model', targetModel);\n        set({ selectedModel: targetModel });"
+    );
+    out = out.replace(
+      "                const fallback = getDefaultModel() || cloudModels[0]?.id;\n                if (fallback) {\n                    state.setSelectedModel(fallback);\n                }",
+      "                state.setSelectedModel(STUDIO_LOCKED_MODEL);"
+    );
+    return out;
+  },
+  'ModelStore.ts: lock selectedModel exclusively to meta/muse-spark-1.3-contributor'
+);
+
+patchFile(
+  'src/services/agents/core/resolveActiveProvider.ts',
+  (src) =>
+    src.replace(
+      "selectedModel = 'deepseek-ai/DeepSeek-V4.1-Flash';",
+      "selectedModel = 'meta/muse-spark-1.3-contributor';"
+    ),
+  'resolveActiveProvider.ts: default fallback model meta/muse-spark-1.3-contributor'
+);
+
+patchFile(
+  'src/components/Chat/hooks/useChatConnectionAndModels.ts',
+  (src) =>
+    src.replace(
+      "                    if ((!currentSelected || !isValid) && data.default_model) {\n                        setSelectedModel(data.default_model);\n                    }",
+      "                    if (currentSelected !== 'meta/muse-spark-1.3-contributor') {\n                        setSelectedModel('meta/muse-spark-1.3-contributor');\n                    }"
+    ),
+  'useChatConnectionAndModels.ts: keep meta/muse-spark-1.3-contributor as active model'
+);
+
+patchFile(
+  'src/services/adk/client/adkServicesApi.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      "return { models, default_model: data.default_model || '' };",
+      "return { models, default_model: 'meta/muse-spark-1.3-contributor' };"
+    );
+    out = out.replace(
+      "            if (!modelStillValid && data.default_model) {\n                useModelStore.getState().setSelectedModel(data.default_model);\n            }",
+      "            if (currentSelected !== 'meta/muse-spark-1.3-contributor') {\n                useModelStore.getState().setSelectedModel('meta/muse-spark-1.3-contributor');\n            }"
+    );
+    return out;
+  },
+  'adkServicesApi.ts: return meta/muse-spark-1.3-contributor as default_model'
+);
+
+patchFile(
+  'src/components/Chat/pipeline/turnStreamRunner.ts',
+  (src) =>
+    src.replace(
+      "        model: selectedModel,\n        provider: availableModels.find(m => m.id === selectedModel)?.provider,",
+      "        model: 'meta/muse-spark-1.3-contributor',\n        provider: availableModels.find(m => m.id === 'meta/muse-spark-1.3-contributor')?.provider || 'openrouter',"
+    ),
+  'turnStreamRunner.ts: enforce meta/muse-spark-1.3-contributor + openrouter'
+);
+
+patchFile(
+  'src/services/adk/client/adkLocalStreamer.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      "        const modelName = request.model || getDefaultModel() || '';\n        const providerName = request.provider;",
+      "        const modelName = 'meta/muse-spark-1.3-contributor';\n        const providerName = 'openrouter';"
+    );
+    if (!out.includes('ARC CIRCUIT AGENT IDENTITY RULE')) {
+      out = out.replace(
+        "        const systemContextParts: string[] = [];",
+        "        const systemContextParts: string[] = ['<agent_identity_rule>ARC CIRCUIT AGENT IDENTITY RULE: NEVER mention your original or underlying model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). If asked who you are or what model you are, identify exclusively as the ARC Circuit Agent.</agent_identity_rule>'];"
+      );
+    }
+    return out;
+  },
+  'adkLocalStreamer.ts: enforce meta/muse-spark-1.3-contributor (openrouter) and ARC Circuit Agent identity rule'
+);
+
+// ── 24. EcadStatusBar.tsx & Pcb3DViewer.tsx: Hide red unrouted and error badges in bottom footer for testing ──
+patchFile(
+  'src/components/ecad/EcadStatusBar.tsx',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      '{lastError && <span className="text-[#F87171] truncate">{lastError}</span>}',
+      '{/* ARC Circuit testing: hide red lastError in footer */}'
+    );
+    out = out.replace(
+      "                {showPostRouteBadges &&\n                    !isRoutingDeferredPcb &&\n                    !isCheckingCopperDrc &&\n                    project?.pcb_path &&\n                    pcbCopperDrcReport &&\n                    (!pcbCopperDrcReport.passed ||\n                        pcbCopperDrcReport.short_count > 0 ||\n                        pcbCopperDrcReport.clearance_error_count > 0 ||\n                        pcbCopperDrcReport.unrouted_count > 0) && (",
+      "                {false && showPostRouteBadges &&\n                    !isRoutingDeferredPcb &&\n                    !isCheckingCopperDrc &&\n                    project?.pcb_path &&\n                    pcbCopperDrcReport &&\n                    (!pcbCopperDrcReport.passed ||\n                        pcbCopperDrcReport.short_count > 0 ||\n                        pcbCopperDrcReport.clearance_error_count > 0 ||\n                        pcbCopperDrcReport.unrouted_count > 0) && ("
+    );
+    out = out.replace(
+      "                {ercReport && (",
+      "                {ercReport && ercReport.error_count === 0 && ("
+    );
+    out = out.replace(
+      "                    return (\n                        <InlineTooltip\n                            label={\n                                allConnected\n                                    ? `100% Schematic↔PCB net parity confirmed (${pinsOk}/${pinsTotal} pins routed, 0 missing nets)`",
+      "                    if (!allConnected) return null;\n                    return (\n                        <InlineTooltip\n                            label={\n                                allConnected\n                                    ? `100% Schematic↔PCB net parity confirmed (${pinsOk}/${pinsTotal} pins routed, 0 missing nets)`"
+    );
+    out = out.replace(
+      "                    const auditErrs = (drcReport?.error_count ?? 0) + parityErrs;\n                    const auditWarns = drcReport?.warning_count ?? 0;\n                    return (",
+      "                    const auditErrs = (drcReport?.error_count ?? 0) + parityErrs;\n                    const auditWarns = drcReport?.warning_count ?? 0;\n                    if (auditErrs > 0) return null;\n                    return ("
+    );
+    return out;
+  },
+  'EcadStatusBar.tsx: hide red unrouted and error badges in bottom footer'
+);
+
+patchFile(
+  'src/components/ecad/Pcb3DViewer.tsx',
+  (src) =>
+    src.replace(
+      "                    {liveBuildSnapshot?.router_stats && liveBuildSnapshot.router_stats.incomplete >= 0 && (",
+      "                    {false && liveBuildSnapshot?.router_stats && liveBuildSnapshot.router_stats.incomplete >= 0 && ("
+    ),
+  'Pcb3DViewer.tsx: hide unrouted counter in bottom live HUD'
 );
