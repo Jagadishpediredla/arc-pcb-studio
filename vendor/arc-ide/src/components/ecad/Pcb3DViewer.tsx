@@ -2527,14 +2527,14 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         const pw = host.clientWidth;
                         const ph = host.clientHeight;
                         const b2s = cl.boardToSvg;
-                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scaleX), 1e-4) : 1;
+                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scale), 1e-4) : 1;
                         const fitScale = Math.min(pw / Math.max(vb.width, 1), ph / Math.max(vb.height, 1)) * 0.9;
                         const surr = Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
                         const zoomMult = Math.max(0.25, Math.min(8, Number(cmd.zoom) || 1));
 
                         const mapBoardMmToSvg = (xm: number, ym: number): { x: number; y: number } | null => {
                             if (b2s) {
-                                return { x: xm * b2s.scaleX + b2s.offsetX, y: ym * b2s.scaleY + b2s.offsetY };
+                                return { x: xm * b2s.scale + b2s.offsetX, y: ym * b2s.scale + b2s.offsetY };
                             }
                             const bb = projectRef.current?.pcb_board_bounds;
                             if (bb && bb.max_x > bb.min_x && bb.max_y > bb.min_y) {
@@ -2617,8 +2617,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         }
 
                         if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2 && compareSharedVpRef.current.initialized) {
-                            const sX = b2s ? b2s.scaleX : 1;
-                            const sY = b2s ? b2s.scaleY : 1;
+                            const sX = b2s ? b2s.scale : 1;
+                            const sY = b2s ? b2s.scale : 1;
                             compareSharedVpRef.current.cx += cmd.pan_mm[0] * sX;
                             compareSharedVpRef.current.cy += cmd.pan_mm[1] * sY;
                         }

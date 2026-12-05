@@ -153,7 +153,7 @@ export async function runEcadSnipView(
     if (!violationPosMm && args.focus_violation) {
         const st = useEcadStore.getState();
         const idx = Math.max(0, Number(args.violation_index) || 0);
-        const list = args.focus_violation === 'erc' ? (st.ercResult?.violations || []) : (st.drcResult?.violations || []);
+        const list = args.focus_violation === 'erc' ? (st.ercReport?.violations || []) : (st.drcReport?.violations || []);
         const item: any = list[idx];
         const pos = item?.items?.[0]?.pos || item?.pos;
         if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {

@@ -1074,7 +1074,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         const [activeL, activeR] = cmp.setLayers(leftReq, rightReq);
                         await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
                         const b2s = boardToSvgRef.current;
-                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scaleX), 1e-4) : 1;
+                        const mmToSvg = b2s ? Math.max(Math.abs(b2s.scale), 1e-4) : 1;
                         const surr = Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
                         const zoomMult = Math.max(0.25, Math.min(8, Number(cmd.zoom) || 1));
                         const refKeyCmp = cmd.ref?.trim().toUpperCase();
@@ -1092,13 +1092,13 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                             const [xm, ym] = cmd.position_mm;
                             framedPosMm = [xm, ym];
                             const radiusMm = (typeof cmd.offset_mm === 'number' && cmd.offset_mm > 0 ? cmd.offset_mm : 6) * surr;
-                            cmp.focusSvgBox(xm * b2s.scaleX + b2s.offsetX, ym * b2s.scaleY + b2s.offsetY, 2 * radiusMm * mmToSvg, 2 * radiusMm * mmToSvg, zoomMult);
+                            cmp.focusSvgBox(xm * b2s.scale + b2s.offsetX, ym * b2s.scale + b2s.offsetY, 2 * radiusMm * mmToSvg, 2 * radiusMm * mmToSvg, zoomMult);
                         } else if (cmd.fit) {
                             cmp.fit();
                         }
 
                         if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2 && b2s) {
-                            cmp.panSvg(cmd.pan_mm[0] * b2s.scaleX, cmd.pan_mm[1] * b2s.scaleY);
+                            cmp.panSvg(cmd.pan_mm[0] * b2s.scale, cmd.pan_mm[1] * b2s.scale);
                         }
                         cmp.flushPaint();
                         await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -1196,9 +1196,9 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 if (!refKey && Array.isArray(cmd.position_mm) && cmd.position_mm.length === 2) {
                     const b2s = boardToSvgRef.current;
                     if (b2s) {
-                        const sx = cmd.position_mm[0] * b2s.scaleX + b2s.offsetX;
-                        const sy = cmd.position_mm[1] * b2s.scaleY + b2s.offsetY;
-                        const mmToSvg = Math.max(Math.abs(b2s.scaleX), 1e-4);
+                        const sx = cmd.position_mm[0] * b2s.scale + b2s.offsetX;
+                        const sy = cmd.position_mm[1] * b2s.scale + b2s.offsetY;
+                        const mmToSvg = Math.max(Math.abs(b2s.scale), 1e-4);
                         const radiusMm = Math.max(2, Number(cmd.offset_mm) || 6) * Math.max(0.45, Math.min(4, Number(cmd.surroundings) || 1));
                         const span = Math.max(2 * radiusMm * mmToSvg, vb.width * 0.05);
                         const cw = Math.max(c?.clientWidth || 800, 64);
@@ -1219,8 +1219,8 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 if (Array.isArray(cmd.pan_mm) && cmd.pan_mm.length === 2) {
                     const b2s = boardToSvgRef.current;
                     if (b2s) {
-                        const dxSvg = cmd.pan_mm[0] * b2s.scaleX;
-                        const dySvg = cmd.pan_mm[1] * b2s.scaleY;
+                        const dxSvg = cmd.pan_mm[0] * b2s.scale;
+                        const dySvg = cmd.pan_mm[1] * b2s.scale;
                         animateTo(vpRef.current.cx + dxSvg, vpRef.current.cy + dySvg, vpRef.current.scale, cmd.animate === false ? 0 : 180);
                         flushDraw();
                     }

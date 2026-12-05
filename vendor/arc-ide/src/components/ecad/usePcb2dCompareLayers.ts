@@ -88,6 +88,7 @@ export interface Pcb2dCompareLayersData {
     svgEdgeBounds: SvgBoundsBox | null;
     boardToSvg: BoardToSvgTransform | null;
     selectedCompBox: ResolvedPcbComponentBox | null;
+    compBoxes: Map<string, ResolvedPcbComponentBox>;
     isLoading: boolean;
 }
 
@@ -290,6 +291,7 @@ export function usePcb2dCompareLayers(enabled: boolean): Pcb2dCompareLayersData 
         svgEdgeBounds,
         boardToSvg,
         selectedCompBox,
+        compBoxes: compBoxesRef.current,
         isLoading,
     };
 }
