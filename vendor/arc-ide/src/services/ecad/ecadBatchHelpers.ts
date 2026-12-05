@@ -8,8 +8,10 @@ import { isExplicitToolErrorText } from '../agents/core/ExecutionPolicyGuard';
 import {
     checkPreExportDrcGate,
     checkPreSyncSchematicGate,
+    drcMatchesPcbPath,
     mergeDfmDesignRuleParams,
 } from './ecadHandlerHelpers';
+import { isManufacturingExportTarget } from './ecadWorkflowGate';
 import { recordPcbAction } from '../agents/specialists/pico/pcb/pcbStageGatekeeper';
 
 type McpCaller = (toolName: string, args: Record<string, any>) => Promise<string>;
@@ -125,7 +127,8 @@ export async function runBatchedPcbEdit(
 
 export async function runBatchedExport(
     args: Record<string, any>,
-    callKicadMcp: McpCaller
+    callKicadMcp: McpCaller,
+    ensureDrcReport?: (pcbPath?: string) => Promise<any>
 ): Promise<string> {
     const targets: string[] = Array.isArray(args?.targets)
         ? args.targets.map((t: any) => String(t || '').trim()).filter(Boolean)
@@ -134,7 +137,11 @@ export async function runBatchedExport(
         return 'Error: ecad_export targets[] must contain 1..10 artifact targets.';
     }
 
-    const { drcReport } = await readCachedEcadReports();
+    let { drcReport } = await readCachedEcadReports();
+    const hasManufacturingTarget = targets.some((t) => isManufacturingExportTarget(t));
+    if (!args?.bypass_gate && hasManufacturingTarget && !drcMatchesPcbPath(drcReport, args?.pcb_path) && ensureDrcReport) {
+        drcReport = (await ensureDrcReport(args?.pcb_path)) ?? drcReport;
+    }
     const exportsOut: Array<{ target: string; ok: boolean; result: any }> = [];
     let failed = 0;
 

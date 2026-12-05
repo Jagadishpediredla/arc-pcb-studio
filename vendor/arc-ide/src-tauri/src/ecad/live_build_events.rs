@@ -270,7 +270,12 @@ pub fn emit_board_snapshot_from_file(
     let footprints: Vec<LiveFootprintItem> = model
         .footprints
         .iter()
-        .map(|fp| make_live_fp(fp, fp.x, fp.y, fp.rotation, &fp.layer, format!("{:?}", classify_footprint(fp))))
+        .map(|fp| {
+            // `fp.rotation` in PcbSemanticModel is KiCad CCW degrees, whereas `make_live_fp`
+            // expects Y-down CW degrees (matching `PlacedState.rot`).
+            let rot_cw = (-fp.rotation).rem_euclid(360.0);
+            make_live_fp(fp, fp.x, fp.y, rot_cw, &fp.layer, format!("{:?}", classify_footprint(fp)))
+        })
         .collect();
 
     let (traces, vias) = if include_traces {

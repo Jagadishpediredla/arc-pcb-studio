@@ -355,19 +355,18 @@ pub(crate) fn organize_studio_tiered_rails(
     }
 
     // Relocate any remaining unclaimed part cleanly against `claimed` before LNS polish.
+    let mut active: Vec<PlacedState> = work
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| claimed.contains(k))
+        .map(|(_, s)| s.clone())
+        .collect();
     for si in 0..work.len() {
         if claimed.contains(&si) { continue; }
-        let active: Vec<PlacedState> = work
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| claimed.contains(k))
-            .map(|(_, s)| s.clone())
-            .collect();
-        let mut check = active.clone();
-        let self_i = check.len();
-        check.push(work[si].clone());
-        if is_state_legal(model, &check[self_i], self_i, &check, bbox, margin, gap, keepouts) {
+        let self_i = active.len();
+        if is_state_legal(model, &work[si], self_i, &active, bbox, margin, gap, keepouts) {
             claimed.insert(si);
+            active.push(work[si].clone());
             continue;
         }
         let fp = &model.footprints[work[si].fp_idx];
@@ -378,6 +377,7 @@ pub(crate) fn organize_studio_tiered_rails(
             work[si].x = nx;
             work[si].y = ny;
             claimed.insert(si);
+            active.push(work[si].clone());
         } else {
             return TieredRailReport::default();
         }
@@ -423,11 +423,16 @@ pub(crate) fn select_best_studio_candidate(
     if rep.tiers_formed == 0 && rep.power_column_parts == 0 {
         return TieredRailReport::default();
     }
-    let tiered_unplaced = legalize_strict(
-        model, &mut tiered, bbox, margin, grid, gap, allow_double_sided, keepouts,
-    );
-    if !tiered_unplaced.is_empty() {
-        return TieredRailReport::default();
+    let tiered_needs_leg = tiered.iter().any(|st| {
+        !footprint_fits_board_bounds(&model.footprints[st.fp_idx], st.cluster, st.x, st.y, st.rot, &st.layer, bbox, margin)
+    }) || count_obb_collisions(model, &tiered, 0.05) > 0;
+    if tiered_needs_leg {
+        let tiered_unplaced = legalize_strict(
+            model, &mut tiered, bbox, margin, grid, gap, allow_double_sided, keepouts,
+        );
+        if !tiered_unplaced.is_empty() {
+            return TieredRailReport::default();
+        }
     }
     let base_col = count_obb_collisions(model, baseline, 0.05);
     let tier_col = count_obb_collisions(model, &tiered, 0.05);

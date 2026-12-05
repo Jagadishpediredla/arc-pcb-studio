@@ -343,7 +343,7 @@ fn route_single_net_adaptive(
             0.30,
             0.152,
             1_000.0, // full board
-            AStarRouteConfig { step_mm: 0.125, allow_vias: board_layers.len() > 1, max_expansions: 40_000, allow_90_turns: true, via_cost_mm: 1.3, deadline },
+            AStarRouteConfig { step_mm: 0.10, allow_vias: board_layers.len() > 1, max_expansions: 55_000, allow_90_turns: true, via_cost_mm: 1.2, deadline },
         ),
     ];
 
@@ -539,7 +539,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
     let mut committed_vias: Vec<ViaSemantic> = Vec::new();
     let mut routed_net_names: Vec<String> = Vec::new();
     let mut ripped_any_existing = false;
-    let budget = std::time::Duration::from_secs(6);
+    let budget = std::time::Duration::from_secs(9);
     let global_deadline = t0 + budget;
 
     let net_has_hard_fault = |b: &PcbBoard, nu: &str| -> bool {
@@ -597,23 +597,37 @@ pub fn rescue_unrouted_airwires_on_board_file(
                     *net_seg_counts.entry(s.net_id).or_insert(0) += 1;
                 }
                 let mut blocker_dists: HashMap<u32, f64> = HashMap::new();
-                for s in &board.segments {
-                    if s.net_id == 0 || s.net_id == net_id || s.layer != "F.Cu" { continue; }
-                    if net_seg_counts.get(&s.net_id).copied().unwrap_or(0) > 22 { continue; }
-                    let Some(bn) = board.nets.get(&s.net_id) else { continue };
+                let is_skip_blocker = |bid: u32| -> bool {
+                    if bid == 0 || bid == net_id { return true; }
+                    if net_seg_counts.get(&bid).copied().unwrap_or(0) > 28 { return true; }
+                    let Some(bn) = board.nets.get(&bid) else { return true };
                     let bnu = canonical_net_upper(&bn.name);
-                    if bnu == "GND" || bnu == "DGND" || bnu == "AGND" || bnu == "PGND" { continue; }
+                    bnu == "GND" || bnu == "DGND" || bnu == "AGND" || bnu == "PGND"
+                };
+                for s in &board.segments {
+                    if is_skip_blocker(s.net_id) { continue; }
+                    let layer_bias = if s.layer == "F.Cu" { 0.0 } else { 0.35 };
                     for &tp in &target_pads {
-                        let d = BoardGeometryEngine::point_to_segment_distance(tp, s.start, s.end);
-                        if d <= 1.85 {
+                        let d = BoardGeometryEngine::point_to_segment_distance(tp, s.start, s.end) + layer_bias;
+                        if d <= 2.25 {
                             let e = blocker_dists.entry(s.net_id).or_insert(d);
+                            if d < *e { *e = d; }
+                        }
+                    }
+                }
+                for v in &board.vias {
+                    if is_skip_blocker(v.net_id) { continue; }
+                    for &tp in &target_pads {
+                        let d = tp.dist(v.pos);
+                        if d <= 2.25 {
+                            let e = blocker_dists.entry(v.net_id).or_insert(d);
                             if d < *e { *e = d; }
                         }
                     }
                 }
                 let mut blockers: Vec<(f64, u32)> = blocker_dists.into_iter().map(|(id, d)| (d, id)).collect();
                 blockers.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                blockers.truncate(2);
+                blockers.truncate(3);
                 if !blockers.is_empty() {
                     let blocker_ids: HashSet<u32> = blockers.iter().map(|(_, id)| *id).collect();
                     let snap_segs = board.segments.clone();
@@ -621,7 +635,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
                     let pre_unr = IndependentConnectivityValidator::validate(&board).unrouted_airwires.len();
                     board.segments.retain(|s| !blocker_ids.contains(&s.net_id));
                     board.vias.retain(|v| !blocker_ids.contains(&v.net_id));
-                    let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(1500)).min(global_deadline));
+                    let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(2400)).min(global_deadline));
                     let mut all_ok = false;
                     if let Some((t_segs, t_vias)) = route_single_net_adaptive(
                         &mut board,

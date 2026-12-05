@@ -83,6 +83,8 @@ export class PicoAgent extends BaseSpecialistAgent {
         const touchedPcbs = new Set<string>();
         super({
             ...config,
+            maxLoops: config.maxLoops ?? 48,
+            maxToolCalls: config.maxToolCalls ?? 180,
             hooks: {
                 // Root tools[] are NEVER mutated mid-session so the LLM KV-cache prefix stays 100% valid.
                 beforeModelCallback: userHooks?.beforeModelCallback

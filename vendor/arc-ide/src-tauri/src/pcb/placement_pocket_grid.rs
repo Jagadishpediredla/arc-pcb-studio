@@ -45,11 +45,15 @@ pub(crate) fn is_movable_interior(st: &PlacedState) -> bool {
 }
 
 pub(crate) fn state_fcu_boxes(model: &PcbSemanticModel, states: &[PlacedState]) -> Vec<BoundingBox2D> {
-    states
-        .iter()
-        .filter(|st| st.layer == "F.Cu" || st.has_tht)
-        .map(|st| courtyard_box(st.x, st.y, st.rot, &model.footprints[st.fp_idx]))
-        .collect()
+    let mut out = Vec::with_capacity(states.len() + 4);
+    for st in states {
+        if st.layer == "F.Cu" || st.has_tht {
+            out.extend(
+                model.footprints[st.fp_idx].world_sub_courtyard_boxes_on_layer(st.x, st.y, st.rot, &st.layer),
+            );
+        }
+    }
+    out
 }
 
 pub(crate) fn interior_envelope_excluding(
@@ -289,7 +293,9 @@ pub fn propose_pocket_aware_board_shrink(
         if fp.exclude_from_pos_or_bom { continue; }
         let cl = classify_footprint(fp);
         let cb = courtyard_box(fp.x, fp.y, fp.rotation, fp);
-        if fp.layer == "F.Cu" || has_tht_pad(fp) { fcu_boxes.push(cb); }
+        if fp.layer == "F.Cu" || has_tht_pad(fp) {
+            fcu_boxes.extend(fp.world_sub_courtyard_boxes_on_layer(fp.x, fp.y, fp.rotation, &fp.layer));
+        }
         match cl {
             FunctionalCluster::MechanicalLocked => {
                 hole_dia = hole_dia.max(cb.width().max(cb.height()));
@@ -297,14 +303,14 @@ pub fn propose_pocket_aware_board_shrink(
             }
             FunctionalCluster::RfWirelessModule => {
                 let pb = body_box(fp.x, fp.y, fp.rotation, fp);
-                top_span_w += cb.width() + gap + 0.4;
+                top_span_w += pb.width() + gap + 0.4;
                 top_band_h = top_band_h.max(pb.height());
                 int_min_y = int_min_y.min(pb.min_y.max(bb.min_y));
                 int_max_y = int_max_y.max(pb.max_y);
                 total_fp_area += pb.width() * pb.height();
             }
             FunctionalCluster::EdgeConnector | FunctionalCluster::UserButton => {
-                total_fp_area += cb.width() * cb.height();
+                total_fp_area += fp.effective_courtyard_area();
                 match infer_perimeter_edge(fp, cl, fp.x, fp.y, fp.rotation, &fp.layer, &bb) {
                     "top" => { top_span_w += cb.width() + gap + 0.8; top_band_h = top_band_h.max(cb.height()); }
                     "bottom" => { bot_span_w += cb.width() + gap + 1.0; bot_band_h = bot_band_h.max(cb.height()); }
@@ -315,7 +321,7 @@ pub fn propose_pocket_aware_board_shrink(
             _ => {
                 int_min_x = int_min_x.min(cb.min_x); int_max_x = int_max_x.max(cb.max_x);
                 int_min_y = int_min_y.min(cb.min_y); int_max_y = int_max_y.max(cb.max_y);
-                total_fp_area += (cb.width() + gap) * (cb.height() + gap);
+                total_fp_area += fp.effective_courtyard_area() + (cb.width() + cb.height()) * gap + gap * gap;
             }
         }
     }
@@ -347,12 +353,12 @@ pub fn propose_pocket_aware_board_shrink(
 
     if density != PlacementDensityMode::Relaxed {
         let (_, dead_pocket_area) = detect_pockets_on_grid(&fcu_boxes, &bb, margin, gap, &[]);
-        if dead_pocket_area >= 30.0 {
-            let squeeze_w = (dead_pocket_area / cur_h.max(20.0) * 0.72).clamp(2.0, 18.0);
+        if dead_pocket_area >= 20.0 {
+            let squeeze_w = (dead_pocket_area / cur_h.max(20.0) * 0.78).clamp(2.0, 20.0);
             let target_w = (cur_w - squeeze_w).max(phys_min_w).ceil();
             if target_w < req_w { req_w = target_w; }
-            if dead_pocket_area >= 60.0 && cur_h > cur_w * 0.85 {
-                let squeeze_h = (dead_pocket_area / cur_w.max(20.0) * 0.65).clamp(1.5, 18.0);
+            if dead_pocket_area >= 40.0 && cur_h > cur_w * 0.82 {
+                let squeeze_h = (dead_pocket_area / cur_w.max(20.0) * 0.70).clamp(1.5, 20.0);
                 let target_h = (cur_h - squeeze_h).max(phys_min_h).ceil();
                 if target_h < req_h { req_h = target_h; }
             }

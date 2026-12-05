@@ -40,6 +40,7 @@ export const PCB_STAGES: Record<PcbStageId, PcbStageDefinition> = {
         requiredTools: ['ecad_lookup_library', 'ecad_edit_pcb', 'ecad_get_summary', 'ecad_nets'],
         allowedActions: [
             'batch',
+            'auto_layout',
             'create_board',
             'set_board_size',
             'set_copper_layers',
@@ -83,6 +84,7 @@ export const PCB_STAGES: Record<PcbStageId, PcbStageDefinition> = {
             'nudge_footprint',
             'align_footprints',
             'flip_footprint',
+            'transform_components',
             'set_board_size',
             'check_courtyards',
             'lint_board',

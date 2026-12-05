@@ -137,11 +137,13 @@ pub fn compute_optimal_board_size(
         }
         let cluster = classify_footprint(fp);
         let tht = has_tht_pad(fp);
-        let bot_ok = !tht && is_low_profile_smd_passive(fp);
+        let bot_ok = !tht
+            && (is_low_profile_smd_passive(fp)
+                || crate::pcb::placement_side_allocator::is_bottom_cluster_eligible_ic(fp, cluster, tht));
         let cw = fp.courtyard_width.max(0.8);
         let cl = fp.courtyard_length.max(0.8);
-        let area = cw * cl;
-        let inf = (cw + gap) * (cl + gap);
+        let area = fp.effective_courtyard_area();
+        let inf = area + (cw + cl) * gap + gap * gap;
 
         total_crtyd += area;
         total_inflated += inf;
@@ -155,7 +157,7 @@ pub fn compute_optimal_board_size(
                 | FunctionalCluster::UserButton
         ) && (fp.pads.len() >= 2 || cw.max(cl) >= 3.5) {
             let edge_span = if matches!(cluster, FunctionalCluster::RfWirelessModule) {
-                cw.min(cl)
+                fp.body_width.max(0.8).min(fp.body_length.max(0.8))
             } else {
                 cw.max(cl)
             };
@@ -208,7 +210,7 @@ pub fn compute_optimal_board_size(
     let mut bot_count = 0usize;
 
     // Sort eligible passives largest-last so small decoupling caps / pull-ups move to B.Cu first when double-sided
-    let target_bot_budget = if use_double_sided { total_inflated * 0.30 } else { 0.0 };
+    let target_bot_budget = if use_double_sided { total_inflated * 0.44 } else { 0.0 };
     for p in &parts {
         let assign_bot = use_double_sided
             && p.bot_eligible
@@ -293,12 +295,24 @@ pub fn compute_optimal_board_size(
         h *= scale;
     }
 
-    // Pass 2: 2D Grid Guillotine/Shelf-Packing Back-Propagation to eliminate open pockets
+    // Pass 2: 2D Grid Guillotine/Shelf-Packing Back-Propagation to eliminate open pockets.
+    // In Double-Sided mode, scale effective density target by the bottom-offloaded area fraction
+    // so Pass 2 preserves the real Top+Bottom PCB area reduction instead of reverting to 1-sided area.
+    let bp_density = if use_double_sided && effective_top_inflated > 1.0 && total_inflated > effective_top_inflated {
+        (top_density_target * (total_inflated / effective_top_inflated).clamp(1.0, 1.55)).clamp(0.42, 0.85)
+    } else {
+        top_density_target
+    };
     let (bp_w, bp_h) = crate::pcb::placement_backprop::backprop_2d_shelf_sizing(
-        model, w, h, margin, gap, aspect, top_density_target,
+        model, w, h, margin, gap, aspect, bp_density,
     );
-    w = bp_w.max(min_w_phys).max(16.0);
-    h = bp_h.max(min_h_phys).max(14.0);
+    if use_double_sided {
+        w = w.min(bp_w).max(min_w_phys).max(16.0);
+        h = h.min(bp_h).max(min_h_phys).max(14.0);
+    } else {
+        w = bp_w.max(min_w_phys).max(16.0);
+        h = bp_h.max(min_h_phys).max(14.0);
+    }
 
     // Apply optional enclosure limits
     if let Some(mw) = opts.max_width_mm {

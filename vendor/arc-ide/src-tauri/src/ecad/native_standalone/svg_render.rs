@@ -1328,6 +1328,17 @@ fn render_single_pcb_layer_svg(
                 continue;
             }
             render_footprint_box_svg(fp, is_f_crtyd || is_b_crtyd, color, &mut svg);
+            if is_f_crtyd || is_b_crtyd {
+                let c = fp.world_point(fp.courtyard_offset_x, fp.courtyard_offset_y);
+                let label_mm = (fp.courtyard_width.min(fp.courtyard_length) * 0.34).clamp(0.55, 1.5);
+                let _ = writeln!(
+                    svg,
+                    r#"<text x="{:.4}" y="{:.4}" text-anchor="middle" dominant-baseline="central" fill="{color}" font-family="monospace" font-size="{label_mm:.3}">{}</text>"#,
+                    c.x,
+                    c.y,
+                    xml_escape(&fp.reference)
+                );
+            }
         }
     }
 
@@ -1375,6 +1386,8 @@ pub fn render_pcb_2d_svg_native(
         "B.Cu".to_string(),
         "F.Silkscreen".to_string(),
         "B.Silkscreen".to_string(),
+        "F.CrtYd".to_string(),
+        "B.CrtYd".to_string(),
         "F.Mask".to_string(),
         "B.Mask".to_string(),
         "Edge.Cuts".to_string(),

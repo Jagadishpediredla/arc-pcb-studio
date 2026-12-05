@@ -611,6 +611,40 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
 
             drawBoardStack();
 
+            // Render crisp RefDes overlays inside component courtyards whenever F.CrtYd or B.CrtYd is visible
+            const showTopCrtYd = Boolean(layerVisibilityRef.current['F.CrtYd']);
+            const showBotCrtYd = Boolean(layerVisibilityRef.current['B.CrtYd']);
+            if ((showTopCrtYd || showBotCrtYd) && !isStack3d && resolvedCompBoxesRef.current.size > 0) {
+                const rotSwapCrt = rotDeg === 90 || rotDeg === 270;
+                const flipScaleAbs = Math.max(0.1, Math.abs(safeFlipScale));
+                ctx.save();
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                for (const compBox of resolvedCompBoxesRef.current.values()) {
+                    const isBottom = compBox.side === 'bottom';
+                    if (isBottom ? !showBotCrtYd : !showTopCrtYd) continue;
+                    const effW = (rotSwapCrt ? compBox.height : compBox.width) * flipScaleAbs * vp.scale;
+                    const effH = (rotSwapCrt ? compBox.width : compBox.height) * vp.scale;
+                    if (effW < 10 && effH < 10) continue;
+                    const pt = toScreenPt(compBox.cx, compBox.cy, 0);
+                    if (pt.x < -60 || pt.x > w + 60 || pt.y < -40 || pt.y > h + 40) continue;
+                    const label = compBox.reference;
+                    const maxDim = Math.max(effW, effH);
+                    const minDim = Math.min(effW, effH);
+                    const fitByWidth = (maxDim * 0.86) / Math.max(label.length * 0.62, 1.4);
+                    const fitByHeight = Math.max(8, minDim * 0.56);
+                    const fontPx = Math.max(8, Math.min(13, Math.floor(Math.min(fitByWidth, fitByHeight))));
+                    ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+                    ctx.lineWidth = 3;
+                    ctx.lineJoin = 'round';
+                    ctx.strokeStyle = 'rgba(9, 13, 22, 0.92)';
+                    ctx.strokeText(label, pt.x, pt.y);
+                    ctx.fillStyle = isBottom ? '#FDE68A' : '#F8FAFC';
+                    ctx.fillText(label, pt.x, pt.y);
+                }
+                ctx.restore();
+            }
+
             // Highlight selected Net across all connected components & draw inter-layer / ratsnest links
             const activeNetName = selectedNetRef.current;
             if (activeNetName) {
@@ -687,7 +721,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                 }
             }
 
-            const sel = selectedRefRef.current;
+            const sel = isSnipLocked ? null : selectedRefRef.current;
             if (sel) {
                 const upper = sel.toUpperCase();
                 const compBox = resolvedCompBoxesRef.current.get(upper);

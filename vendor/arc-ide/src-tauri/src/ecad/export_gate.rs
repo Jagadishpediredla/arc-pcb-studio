@@ -117,10 +117,16 @@ pub async fn verified_export_args(cli: &str, args: &Value) -> Result<Option<Valu
         let companion = source.with_extension(extension);
         SnapshotInput::copy(&companion, &[&destination.with_extension(extension)], true)?;
     }
-    let erc = run_erc(cli, &snapshot, &sch).await?;
+    let erc = match super::native_standalone::netlist_erc::run_erc_native(&snapshot, &sch) {
+        Ok(rep) => rep,
+        Err(_) => run_erc(cli, &snapshot, &sch).await?,
+    };
     if !erc.passed { return Err(format!("Manufacturing export blocked by {} fresh ERC errors; evidence: {}", erc.error_count, erc.raw_report_path)); }
     let drc = if board_export {
-        let report = run_drc(cli, &snapshot, &destination, true).await?;
+        let report = match super::native_standalone::drc::run_drc_native(&snapshot, &destination, true) {
+            Ok(rep) => rep,
+            Err(_) => run_drc(cli, &snapshot, &destination, true).await?,
+        };
         if !report.passed { return Err(format!("Manufacturing export blocked by {} fresh DRC/parity errors; evidence: {}", report.error_count, report.raw_report_path)); }
         Some(report)
     } else { None };

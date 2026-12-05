@@ -9,7 +9,7 @@ import { arcToast } from '../../../utils/toast';
 
 export interface UseChatAutoHealOptions {
     isActive?: boolean;
-    handleSend: (text: string) => void | Promise<void>;
+    handleSend: (text: string, blocks?: any[]) => void | Promise<void>;
     handleAddToQueue: (text: string) => Promise<void>;
     isLoading: boolean;
 }
@@ -24,8 +24,8 @@ export function useChatAutoHeal({
     useEffect(() => {
         if (!isActive) return;
         const handleRemoteRequest = (e: CustomEvent) => {
-            const { text } = e.detail;
-            if (text) handleSend(text);
+            const { text, blocks } = e.detail || {};
+            if (text || (Array.isArray(blocks) && blocks.length > 0)) handleSend(text || "", blocks);
         };
 
         window.addEventListener('remote-chat-request' as any, handleRemoteRequest);

@@ -106,6 +106,25 @@ fn box_to_airwire_dist(bb: &IntBox, a: FloatPoint, b: FloatPoint) -> f64 {
     (d_center - half_diag).max(0.0)
 }
 
+/// Exact shortest distance from an axis-aligned box `bb` to endpoint `pt`.
+fn box_to_point_dist(bb: &IntBox, pt: FloatPoint) -> f64 {
+    let dx = if pt.x < bb.ll.x as f64 {
+        bb.ll.x as f64 - pt.x
+    } else if pt.x > bb.ur.x as f64 {
+        pt.x - bb.ur.x as f64
+    } else {
+        0.0
+    };
+    let dy = if pt.y < bb.ll.y as f64 {
+        bb.ll.y as f64 - pt.y
+    } else if pt.y > bb.ur.y as f64 {
+        pt.y - bb.ur.y as f64
+    } else {
+        0.0
+    };
+    dx.hypot(dy)
+}
+
 fn make_via_escape_settings(settings: &RouterSettings, via_divisor: i32) -> RouterSettings {
     let mut s = settings.clone();
     s.vias_allowed = Some(true);
@@ -130,18 +149,21 @@ fn attempt_atomic_route(
     viol_before: usize,
 ) -> Option<(i32, usize)> {
     let local_stop = ctx.stop.child();
+    cand.failure_log = crate::board::RoutingFailureLog::default();
     if route_open_first && affected_nets.len() > 1 {
         let mut solo = BTreeSet::new();
         solo.insert(open_net);
         let mut r_open = BatchAutorouter::for_job(cand, settings);
         r_open.net_filter = Some(solo);
         r_open.enhancements = ctx.enhancements;
+        r_open.suppress_net_rip = true;
         r_open.pass_threads = 1;
         let _ = r_open.autoroute_pass(cand, settings, 1, &local_stop);
     }
     let mut router = BatchAutorouter::for_job(cand, settings);
     router.net_filter = Some(affected_nets.clone());
     router.enhancements = ctx.enhancements;
+    router.suppress_net_rip = true;
     router.pass_threads = 1;
     for pass_no in 1..=max_passes.max(1) {
         if local_stop.is_stop_requested() {
@@ -239,7 +261,8 @@ fn collect_encircling_blocker_nets(
         if !(boxes_overlap(&bb, &win_a) || boxes_overlap(&bb, &win_b)) {
             continue;
         }
-        let d = box_to_airwire_dist(&bb, airline.from_corner, airline.to_corner);
+        // Prioritize traces immediately trapping either unconnected pin over mid-airwire crossings.
+        let d = box_to_point_dist(&bb, airline.from_corner).min(box_to_point_dist(&bb, airline.to_corner));
         for &n in item.net_numbers() {
             if n > 0 && n != airline.net_number {
                 let is_plane = board.rules.nets.get(n).is_some_and(|net| net.contains_plane());
@@ -291,6 +314,15 @@ pub fn run_localized_repair(
     settings: &RouterSettings,
     ctx: &PipelineContext,
 ) -> i32 {
+    run_localized_repair_with_budget(board, settings, ctx, 12)
+}
+
+pub fn run_localized_repair_with_budget(
+    board: &mut RoutingBoard,
+    settings: &RouterSettings,
+    ctx: &PipelineContext,
+    max_secs: u64,
+) -> i32 {
     if ctx.stop.is_stop_requested() {
         return 0;
     }
@@ -303,7 +335,7 @@ pub fn run_localized_repair(
     let unit_per_mm = board.communication.get_resolution(crate::structure::Unit::Mm).max(1.0);
     let tier0_settings = make_via_escape_settings(settings, 4);
     let tier2_settings = make_via_escape_settings(settings, 6);
-    let repair_deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    let repair_deadline = std::time::Instant::now() + std::time::Duration::from_secs(max_secs.max(1));
 
     for _round in 0..MAX_SWEEP_ROUNDS {
         if ctx.stop.is_stop_requested() || open_before <= 0 || std::time::Instant::now() >= repair_deadline {
@@ -378,14 +410,26 @@ pub fn run_localized_repair(
                 continue;
             }
 
-            // Tier 3: Encircling-net atomic swap (top <= 6 closest neighbor nets).
-            let r_encircle = (6.0 * unit_per_mm).round().max(200.0) as i32;
-            let (enc_ids, affected_nets) = {
-                let (keys, nets) = collect_encircling_blocker_nets(board, &airline, r_encircle, 6);
-                let ids: Vec<_> = keys.into_iter().map(|k| board.item(k).id()).collect();
-                (ids, nets)
+            // Tier 3: Progressive encircling-net atomic swap (pin-escape distance ranked)
+            // so tightly hemmed QFN/LQFP pins swap out cleanly with minimal disturbance.
+            let enc_steps: &[(f64, usize)] = if open_before <= 6 {
+                &[(4.5, 2), (4.5, 4), (6.0, 6), (8.0, 8)]
+            } else {
+                &[(4.5, 2), (4.5, 4), (6.0, 6)]
             };
-            if !enc_ids.is_empty() {
+            for &(r_mm, max_n) in enc_steps {
+                if ctx.stop.is_stop_requested() || std::time::Instant::now() >= repair_deadline {
+                    break;
+                }
+                let r_encircle = (r_mm * unit_per_mm).round().max(200.0) as i32;
+                let (enc_ids, affected_nets) = {
+                    let (keys, nets) = collect_encircling_blocker_nets(board, &airline, r_encircle, max_n);
+                    let ids: Vec<_> = keys.into_iter().map(|k| board.item(k).id()).collect();
+                    (ids, nets)
+                };
+                if enc_ids.is_empty() {
+                    continue;
+                }
                 let mut cand = board.clone();
                 let ripped_keys: Vec<ItemKey> = enc_ids.into_iter().filter_map(|id| cand.get_item(id)).collect();
                 cand.remove_items(ripped_keys);
@@ -393,12 +437,13 @@ pub fn run_localized_repair(
                     &mut cand, &tier2_settings, ctx, airline.net_number, &affected_nets, true, 5, open_before, viol_before,
                 ) {
                     log::info!(
-                        "Atomic Tier-3 blocker-swap closed net {} (nets={}): open {} -> {}, violations {} -> {}",
-                        airline.net_number, affected_nets.len(), open_before, oa, viol_before, va
+                        "Atomic Tier-3 blocker-swap closed net {} (max_n={}, nets={}): open {} -> {}, violations {} -> {}",
+                        airline.net_number, max_n, affected_nets.len(), open_before, oa, viol_before, va
                     );
                     *board = cand;
                     open_before = oa;
                     viol_before = va;
+                    break;
                 }
             }
         }

@@ -95,7 +95,9 @@ export async function runMaybePersistLargeResult(params: {
         toolName === 'read_terminal_output' ||
         toolName === 'memory_read' ||
         toolName === 'deep_web_search' ||
-        toolName === 'web_research'
+        toolName === 'web_research' ||
+        toolName.startsWith('ecad_') ||
+        toolName.startsWith('kicad_')
     ) {
         return rawResult;
     }

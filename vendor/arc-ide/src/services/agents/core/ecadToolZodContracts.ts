@@ -424,7 +424,7 @@ export const ECAD_ZOD_CONTRACTS: Record<string, z.ZodTypeAny> = {
   ecad_snip_view: z
     .object({
       file: z.string().trim().min(1).optional(),
-      mode: z.enum(['sheet', 'block', 'component', 'board']).optional(),
+      mode: z.enum(['sheet', 'block', 'component', 'board', 'pcb_2d', 'pcb_3d', 'schematic']).optional(),
       view: z.enum(['schematic', 'pcb_2d', 'pcb_3d']).optional(),
       views: z.array(z.record(z.string(), z.unknown())).min(1).max(6).optional(),
       block: z.string().optional(),

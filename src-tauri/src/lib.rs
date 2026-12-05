@@ -373,6 +373,7 @@ pub fn run() {
             pcb::arc_pcb_lint_and_snapshot_raw_sexpr,
             pcb::arc_pcb_get_board_info,
             pcb::arc_pcb_edit_and_verify,
+            pcb::ecad_export_artifacts,
         ]))
         .run(tauri::generate_context!())
         .expect("error while running ARC Circuit");

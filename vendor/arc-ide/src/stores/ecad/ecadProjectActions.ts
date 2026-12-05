@@ -656,7 +656,7 @@ export function createEcadProjectActions(
                                 activeTab: currentTab,
                                 layerVisibility: nextVis,
                                 ...(!updatedProj.root_sch_path && { schematicSvgs: [], netlist: null, ercReport: null }),
-                                ...(!updatedProj.pcb_path && { pcb2dResult: null, pcb3dGlbPath: null, drcReport: null }),
+                                ...(!updatedProj.pcb_path && { pcb2dResult: null, pcb3dGlbPath: null }),
                             });
                         }
                     }
@@ -958,7 +958,9 @@ export function createEcadProjectActions(
                 await get().refreshActiveProject(true, undefined, { skipChoreography: true });
                 const stage8ElapsedMs = Math.max(1, Date.now() - tStage8);
                 markPcbSchematicSynced(get().project?.pcb_path, get().netlist);
-                set({ pcbPlacementDirty: false, isRendering: false, liveBuildSnapshot: null });
+                // Keep liveBuildSnapshot mounted until Pcb3DViewer finishes loading the fresh Stage 8 GLB
+                // (Pcb3DViewer clears it on mount; fallback clear runs below after finalizeTimings).
+                set({ pcbPlacementDirty: false, isRendering: false });
                 let auditMs = 0;
                 if (trackStages) {
                     const tAudit = Date.now();
@@ -979,6 +981,7 @@ export function createEcadProjectActions(
                         ? `3d_glb ${fmtMs(stage8ElapsedMs)} · verify ${fmtMs(auditMs)}`
                         : `3d_glb ${fmtMs(stage8ElapsedMs)}`
                 );
+                if (get().liveBuildSnapshot) set({ liveBuildSnapshot: null });
                 return Boolean(get().project?.pcb_path);
             } catch (e: any) {
                 set({
@@ -1044,9 +1047,9 @@ export function createEcadProjectActions(
                 const stage8ElapsedMs = Math.max(1, Date.now() - tStage8);
                 endStage8Span(`tab=${get().activeTab}`);
                 markPcbSchematicSynced(get().project?.pcb_path, get().netlist);
-                // Clear live overlay immediately so the fresh final 3D GLB renders cleanly while Audit runs,
-                // but keep autoLayoutProgress and elapsed timer ticking until Audit/Verify completes!
-                set({ pcbPlacementDirty: false, isRendering: false, liveBuildSnapshot: null });
+                // Hold live overlay until Pcb3DViewer finishes mounting the new Stage 8 GLB (eliminates snap-back flicker),
+                // and keep autoLayoutProgress ticking until Audit/Verify completes.
+                set({ pcbPlacementDirty: false, isRendering: false });
                 const tAuditStart = Date.now();
                 callbacks.setProgress({
                     stage: 8,
@@ -1062,6 +1065,7 @@ export function createEcadProjectActions(
                 const auditMs = endAuditSpan();
                 const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
                 finalizeTimings(`3d_glb ${fmtMs(stage8ElapsedMs)} · verify ${fmtMs(auditMs)}`);
+                if (get().liveBuildSnapshot) set({ liveBuildSnapshot: null });
                 await finishAndPersistAutoLayoutUiProfile({
                     backendTotalMs: backendTimings?.totalMs ?? null,
                     ipcWallMs,

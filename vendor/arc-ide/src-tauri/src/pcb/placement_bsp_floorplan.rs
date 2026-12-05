@@ -175,7 +175,7 @@ pub(crate) fn synthesize_auto_floorplan_blocks_with_anchors(
     let cy = (inner.min_y + inner.max_y) * 0.5;
 
     let mut anchor_net_pts: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
-    let mut largest_obstacle: Option<(f64, BoundingBox2D)> = None;
+    let mut obstacles: Vec<BoundingBox2D> = Vec::new();
     for st in placed_anchors {
         let fp = &model.footprints[st.fp_idx];
         let rad = st.rot.to_radians();
@@ -187,20 +187,40 @@ pub(crate) fn synthesize_auto_floorplan_blocks_with_anchors(
                 anchor_net_pts.entry(p.net_id).or_default().push((wx, wy));
             }
         }
-        let cb = courtyard_box(st.x, st.y, st.rot, fp);
-        let area = cb.width() * cb.height();
-        if (st.cluster == FunctionalCluster::RfWirelessModule || area >= 140.0)
-            && largest_obstacle.as_ref().map_or(true, |(a, _)| area > *a)
-        {
-            largest_obstacle = Some((area, cb));
+        let eff_area = fp.effective_courtyard_area();
+        if st.cluster == FunctionalCluster::RfWirelessModule || eff_area >= 120.0 {
+            for sb in fp.world_sub_courtyard_boxes_on_layer(st.x, st.y, st.rot, &st.layer) {
+                let clipped = BoundingBox2D {
+                    min_x: sb.min_x.max(inner.min_x),
+                    min_y: sb.min_y.max(inner.min_y),
+                    max_x: sb.max_x.min(inner.max_x),
+                    max_y: sb.max_y.min(inner.max_y),
+                };
+                if clipped.width() >= 2.0 && clipped.height() >= 2.0 {
+                    obstacles.push(clipped);
+                }
+            }
         }
     }
 
-    let regions: Vec<BoundingBox2D> = if let Some((_, obs)) = largest_obstacle {
-        split_free_regions_around_obstacle(inner, &obs)
-    } else {
-        vec![inner]
-    };
+    let mut regions: Vec<BoundingBox2D> = vec![inner];
+    for obs in &obstacles {
+        let mut next_regions = Vec::new();
+        for reg in &regions {
+            if reg.overlap_area(obs).2 > 2.0 {
+                for sub in split_free_regions_around_obstacle(reg.clone(), obs) {
+                    if sub.width() >= 6.0 && sub.height() >= 6.0 {
+                        next_regions.push(sub);
+                    }
+                }
+            } else {
+                next_regions.push(reg.clone());
+            }
+        }
+        if !next_regions.is_empty() {
+            regions = next_regions;
+        }
+    }
 
     let mut items: Vec<BspSectionItem> = Vec::new();
     for (sec_ord, sec) in sections.into_iter().enumerate() {
@@ -225,7 +245,7 @@ pub(crate) fn synthesize_auto_floorplan_blocks_with_anchors(
                 continue;
             }
             refs.push(fp.reference.clone());
-            area_sum += fp.courtyard_width * fp.courtyard_length;
+            area_sum += fp.effective_courtyard_area();
             for p in &fp.pads {
                 if let Some(pts) = anchor_net_pts.get(&p.net_id) {
                     let w = if p.net_name.starts_with('+') || p.net_name.to_uppercase().contains("VBUS") {

@@ -256,3 +256,13 @@ pub async fn arc_pcb_edit_and_verify(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn ecad_export_artifacts(args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let cli = crate::ecad::install::detect_kicad_installations()
+        .into_iter()
+        .map(|i| i.kicad_cli_path)
+        .find(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| "kicad-cli".to_string());
+    crate::ecad::render_export::export_artifacts(&cli, &args).await
+}
+

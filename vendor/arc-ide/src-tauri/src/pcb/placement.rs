@@ -154,12 +154,6 @@ impl DeterministicPlacer {
             &constraint_map, &mut explicit_block_map, use_auto_bsp, &mut dynamic_blocks,
             &keepouts, &mut rf_keepout_notes,
         );
-        crate::ecad::live_build_events::emit_placement_state_snapshot(
-            "placement_init",
-            "Placing Components",
-            model,
-            &base_state,
-        );
         let active_blocks: &[FloorplanBlock] = if use_auto_bsp {
             &dynamic_blocks
         } else {
@@ -180,8 +174,8 @@ impl DeterministicPlacer {
             model, &mut base_state, &bbox, margin, grid, gap, allow_double_sided, &keepouts,
         );
         crate::ecad::live_build_events::emit_placement_state_snapshot(
-            "placement_refine",
-            "Seating & Legalizing Components",
+            "placement_init",
+            "Placing & Legalizing Components",
             model,
             &base_state,
         );
@@ -434,7 +428,7 @@ impl DeterministicPlacer {
         if movable.len() < 2 {
             return best_state;
         }
-        let steps = (movable.len() * 44).clamp(140, 620);
+        let steps = (movable.len() * 28).clamp(110, 380);
         let stage1_end = (steps * 45) / 100;
         let expand_bbox = |scale: f64| -> BoundingBox2D {
             let cx = (bbox.min_x + bbox.max_x) * 0.5;
@@ -478,7 +472,7 @@ impl DeterministicPlacer {
                 model, &cur, bbox, margin, gap, keepouts, proximity, block_map, &ctx, final_weights,
             );
             let t_sa_seed = Instant::now();
-            let sa_seed_budget = std::time::Duration::from_millis(2200);
+            let sa_seed_budget = std::time::Duration::from_millis(1000);
             for step in 0..steps {
                 if step >= 80 && step % 16 == 0 && t_sa_seed.elapsed() >= sa_seed_budget {
                     break;

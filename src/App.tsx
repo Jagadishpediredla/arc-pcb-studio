@@ -7,6 +7,7 @@ import { useEcadStore } from '@arc-ide/stores/ecadStore';
 import { useAnyPaneFullscreen } from '@arc-ide/services/fullscreenPaneTracker';
 import { isTauriRuntime } from '@arc-ide/services/ipc/tauriClient';
 import type { ChatMessage, ControlPanelState } from '@arc-ide/types';
+import type { ContentBlock } from '@arc-ide/utils/tokenization';
 import { ArcCircuitHeader } from './components/ArcCircuitHeader';
 import { ArcCircuitSplashScreen } from './components/ArcCircuitSplashScreen';
 import { ArcCircuitHomePage } from './components/ArcCircuitHomePage';
@@ -46,7 +47,7 @@ function readInitialChatWidth(): number {
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [activeScreen, setActiveScreen] = useState<'home' | 'workspace'>('home');
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [pendingHomeRequest, setPendingHomeRequest] = useState<{ text: string; blocks?: ContentBlock[] } | null>(null);
   const [showChat, setShowChat] = useState(true);
   const [chatWidth, setChatWidth] = useState<number>(readInitialChatWidth);
   const [isResizingChat, setIsResizingChat] = useState(false);
@@ -140,16 +141,18 @@ export default function App() {
     }
   }, []);
 
-  // Dispatch queued home prompt once Workspace + ChatSidebar mount
+  // Dispatch queued home prompt + attachments once Workspace + ChatSidebar mount
   useEffect(() => {
-    if (activeScreen !== 'workspace' || !pendingPrompt) return;
-    const text = pendingPrompt;
-    setPendingPrompt(null);
+    if (activeScreen !== 'workspace' || !pendingHomeRequest) return;
+    const req = pendingHomeRequest;
+    setPendingHomeRequest(null);
     const timer = window.setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('remote-chat-request', { detail: { text } }));
+      window.dispatchEvent(
+        new CustomEvent('remote-chat-request', { detail: { text: req.text, blocks: req.blocks } })
+      );
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [activeScreen, pendingPrompt]);
+  }, [activeScreen, pendingHomeRequest]);
 
   // Ensure Ask Arc tagging (`arc-open-chat`) always opens the workspace + left chat panel
   useEffect(() => {
@@ -161,9 +164,9 @@ export default function App() {
     return () => window.removeEventListener('arc-open-chat', handleOpenChat);
   }, []);
 
-  const handleSubmitHomePrompt = useCallback((text: string) => {
+  const handleSubmitHomePrompt = useCallback((text: string, blocks?: ContentBlock[]) => {
     setShowChat(true);
-    setPendingPrompt(text);
+    setPendingHomeRequest({ text, blocks });
     setActiveScreen('workspace');
   }, []);
 
@@ -279,7 +282,7 @@ export default function App() {
   }, []);
 
   const handleUpdateFile = useCallback((_path: string, _content: string) => {}, []);
-  const handleCreateFile = useCallback((_path: string, _content: string) => {}, []);
+  const handleCreateFile = useCallback(async (_name?: string, _content?: string): Promise<string | undefined> => undefined, []);
 
   return (
     <div className="arc-circuit-root arc-app-shell flex flex-col h-screen w-screen text-text-primary overflow-hidden select-none">

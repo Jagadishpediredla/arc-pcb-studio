@@ -86,6 +86,7 @@ import {
     Cad3dNavMode,
     createCad3dDampingTracker,
 } from '../../utils/cad3dNavigation';
+import { createCad3dFramePacer, detectIntegratedWebglGpu } from '../../utils/cad3dFramePacer';
 
 export interface Pcb3DViewerProps {
     fitSignal?: number;
@@ -259,14 +260,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const dynamicPartGroupsRef = useRef<Map<string, DynamicPartGroupEntry>>(new Map());
     const pcbPlacement = useEcadChoreographyStore((s) => s.pcbPlacement);
     const pcbRouting = useEcadChoreographyStore((s) => s.pcbRouting);
-    const initialCappedDpr = isSoftwareGl
-        ? 0.85
-        : Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 1.25);
     const dprConfigRef = useRef<{ interactiveDpr: number; settledDpr: number }>({
-        interactiveDpr: initialCappedDpr,
-        settledDpr: initialCappedDpr,
+        interactiveDpr: isSoftwareGl ? 0.75 : Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 1.15),
+        settledDpr: isSoftwareGl ? 1.0 : Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 1.75),
     });
-    const minFrameIntervalMsRef = useRef<number>(16.5);
     const lastLoadedPathRef = useRef<string | null>(null);
     const loadedGlbKeyRef = useRef<string | null>(null);
     const expectedGlbKeyRef = useRef<string | null>(null);
@@ -483,10 +480,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         if (scene) scene.remove(grp);
         grp.traverse((obj) => {
             if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
-                if (!obj.userData?.sharedMaterial) {
-                    const mat = obj.material as THREE.Material;
-                    mat?.dispose?.();
-                }
+                const mat = obj.material as THREE.Material;
+                mat?.dispose?.();
                 if (obj.userData?.ownsGeometry) {
                     obj.geometry?.dispose?.();
                 }
@@ -521,8 +516,32 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
 
         const shouldDim = Boolean(selectedRef && !isIsolatingNet && pcb3dDimOthers);
+        const choreoStateNow = useEcadChoreographyStore.getState();
+        const needsDynamicParts = Boolean(
+            isEditMode ||
+            pcbPlacementDirty ||
+            isIsolatingNet ||
+            shouldDim ||
+            liveBuildSnapshot ||
+            autoLayoutProgress ||
+            choreoStateNow.pcbPlacement ||
+            choreoStateNow.pcbRouting
+        );
+        const staticPartsRoot = root.getObjectByName('__arc_static_parts_batch__');
+        const dynamicPartsRoot = root.getObjectByName('__arc_dynamic_parts_root__');
+        if (staticPartsRoot && dynamicPartsRoot && staticPartsRoot.children.length > 0) {
+            staticPartsRoot.visible = !needsDynamicParts;
+            dynamicPartsRoot.visible = needsDynamicParts;
+        }
+        const inactivePartsRoot = staticPartsRoot && dynamicPartsRoot && staticPartsRoot.children.length > 0
+            ? (needsDynamicParts ? staticPartsRoot : dynamicPartsRoot)
+            : null;
 
-        root.traverse((obj) => {
+        const visitActive = (obj: THREE.Object3D) => {
+            if (obj === inactivePartsRoot) return;
+            for (let ci = 0; ci < obj.children.length; ci++) {
+                visitActive(obj.children[ci]!);
+            }
             if (!(obj instanceof THREE.Mesh)) return;
             const ud = obj.userData || {};
             const role: 'part' | 'substrate' | 'copper' = ud.pcbRole || 'copper';
@@ -574,120 +593,97 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             }
 
             const dimThisMesh = shouldDim && !isSelectedPart;
-            const needsSpecialMaterial =
-                dimThisMesh ||
-                isIsolatingNet ||
-                pcb3dXray ||
-                (role === 'substrate' && isLiveRoutingStage);
 
-            if (!needsSpecialMaterial && ud.sharedBaseMaterial) {
-                if (obj.material !== ud.sharedBaseMaterial) {
-                    obj.material = ud.sharedBaseMaterial;
-                }
-                obj.renderOrder = baseRenderOrder;
-                return;
-            }
-
-            let activeMat = mat;
-            if (needsSpecialMaterial && ud.sharedBaseMaterial) {
-                if (!ud.privateMaterial) {
-                    ud.privateMaterial = (ud.sharedBaseMaterial as THREE.Material).clone();
-                }
-                if (obj.material !== ud.privateMaterial) {
-                    obj.material = ud.privateMaterial;
-                }
-                activeMat = ud.privateMaterial;
-            }
-
-            if (activeMat.color && typeof baseColorHex === 'number') {
-                activeMat.color.setHex(baseColorHex);
+            if (mat.color && typeof baseColorHex === 'number') {
+                mat.color.setHex(baseColorHex);
                 if (dimThisMesh) {
-                    activeMat.color.multiplyScalar(role === 'copper' ? 0.78 : 0.68);
+                    mat.color.multiplyScalar(role === 'copper' ? 0.78 : 0.68);
                 }
             }
 
-            if (activeMat.emissive && typeof baseEmissiveHex === 'number') {
+            if (mat.emissive && typeof baseEmissiveHex === 'number') {
                 if (pcb3dXray && role === 'copper' && !dimThisMesh) {
-                    activeMat.emissive.setHex(0xd97706);
-                    activeMat.emissiveIntensity = 0.28;
+                    mat.emissive.setHex(0xd97706);
+                    mat.emissiveIntensity = 0.28;
                 } else {
-                    activeMat.emissive.setHex(baseEmissiveHex);
-                    activeMat.emissiveIntensity = dimThisMesh ? baseEmissiveIntensity * 0.70 : baseEmissiveIntensity;
+                    mat.emissive.setHex(baseEmissiveHex);
+                    mat.emissiveIntensity = dimThisMesh ? baseEmissiveIntensity * 0.70 : baseEmissiveIntensity;
                 }
             }
 
-            activeMat.wireframe = baseWireframe;
+            mat.wireframe = baseWireframe;
 
-            const prevTransparent = Boolean(activeMat.transparent);
-            const prevWireframe = Boolean(activeMat.wireframe);
+            const prevTransparent = Boolean(mat.transparent);
+            const prevWireframe = Boolean(mat.wireframe);
             if (role === 'substrate') {
                 if (pcb3dXray || isIsolatingNet) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = ud.isSilkscreen ? 0.34 : ud.isSoldermask ? 0.15 : 0.12;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = ud.isSilkscreen ? 0.34 : ud.isSoldermask ? 0.15 : 0.12;
+                    mat.depthWrite = false;
                     obj.renderOrder = ud.isSilkscreen ? 3 : ud.isSoldermask ? 2 : 0;
                 } else if (isLiveRoutingStage) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = 0.30;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = 0.30;
+                    mat.depthWrite = false;
                     obj.renderOrder = baseRenderOrder;
                 } else if (dimThisMesh) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = ud.isSoldermask ? Math.min(baseOpacity, 0.70) : 0.88;
-                    activeMat.depthWrite = ud.isSoldermask ? false : true;
+                    mat.transparent = true;
+                    mat.opacity = ud.isSoldermask ? Math.min(baseOpacity, 0.70) : 0.88;
+                    mat.depthWrite = ud.isSoldermask ? false : true;
                     obj.renderOrder = baseRenderOrder;
                 } else {
-                    activeMat.transparent = baseTransparent;
-                    activeMat.opacity = baseOpacity;
-                    activeMat.depthWrite = baseDepthWrite;
+                    mat.transparent = baseTransparent;
+                    mat.opacity = baseOpacity;
+                    mat.depthWrite = baseDepthWrite;
                     obj.renderOrder = baseRenderOrder;
                 }
             } else if (role === 'part') {
                 if (isIsolatingNet) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = isConnectedPart ? (pcb3dXray ? 0.34 : 0.52) : 0.14;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = isConnectedPart ? (pcb3dXray ? 0.34 : 0.52) : 0.14;
+                    mat.depthWrite = false;
                     obj.renderOrder = 4;
                 } else if (pcb3dXray) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = isSelectedPart ? 0.62 : dimThisMesh ? 0.26 : 0.38;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = isSelectedPart ? 0.62 : dimThisMesh ? 0.26 : 0.38;
+                    mat.depthWrite = false;
                     obj.renderOrder = 4;
                 } else if (dimThisMesh) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = 0.55;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = 0.55;
+                    mat.depthWrite = false;
                     obj.renderOrder = 4;
                 } else {
-                    activeMat.transparent = baseTransparent;
-                    activeMat.opacity = baseOpacity;
-                    activeMat.depthWrite = baseDepthWrite;
+                    mat.transparent = baseTransparent;
+                    mat.opacity = baseOpacity;
+                    mat.depthWrite = baseDepthWrite;
                     obj.renderOrder = baseRenderOrder;
                 }
             } else {
                 if (isIsolatingNet) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = 0.16;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = 0.16;
+                    mat.depthWrite = false;
                     obj.renderOrder = 1;
                 } else if (dimThisMesh) {
-                    activeMat.transparent = true;
-                    activeMat.opacity = 0.45;
-                    activeMat.depthWrite = false;
+                    mat.transparent = true;
+                    mat.opacity = 0.45;
+                    mat.depthWrite = false;
                     obj.renderOrder = baseRenderOrder;
                 } else {
-                    activeMat.transparent = baseTransparent;
-                    activeMat.opacity = baseOpacity;
-                    activeMat.depthWrite = baseDepthWrite;
+                    mat.transparent = baseTransparent;
+                    mat.opacity = baseOpacity;
+                    mat.depthWrite = baseDepthWrite;
                     obj.renderOrder = baseRenderOrder;
                 }
             }
             // Only recompile WebGL shader program when shader-affecting flags actually flip.
-            if (Boolean(activeMat.transparent) !== prevTransparent || Boolean(activeMat.wireframe) !== prevWireframe) {
-                activeMat.needsUpdate = true;
+            if (Boolean(mat.transparent) !== prevTransparent || Boolean(mat.wireframe) !== prevWireframe) {
+                mat.needsUpdate = true;
             }
-        });
-    }, [pcb3dXray, pcb3dShowParts, pcb3dShowCopper, pcb3dDimOthers, selectedRef, selectedNet, netlist, copperIndexVersion, isEffectiveShowParts, isAutoPlacementStage, pcbPlacementDirty, Boolean(liveBuildSnapshot?.board), Boolean(liveBuildSnapshot || autoLayoutProgress)]);
+        };
+        visitActive(root);
+    }, [pcb3dXray, pcb3dShowParts, pcb3dShowCopper, pcb3dDimOthers, selectedRef, selectedNet, netlist, copperIndexVersion, isEffectiveShowParts, isAutoPlacementStage, isEditMode, pcbPlacementDirty, Boolean(liveBuildSnapshot?.board), Boolean(liveBuildSnapshot || autoLayoutProgress)]);
 
     /**
      * Smoothly glides the camera from its current pose to `(targetEnd, posEnd)`.
@@ -1088,6 +1084,14 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             const h = Math.max(host.clientHeight, 1);
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
+            const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+            if (isSoftwareGl) {
+                dprConfigRef.current = { interactiveDpr: 0.75, settledDpr: 0.95 };
+            } else if (detectIntegratedWebglGpu(renderer)) {
+                const stableDpr = Math.min(nativeDpr, 1.1);
+                dprConfigRef.current = { interactiveDpr: stableDpr, settledDpr: stableDpr };
+            }
+            renderer.setPixelRatio(dprConfigRef.current.settledDpr);
             renderer.setSize(w, h);
         } else {
             scene = new THREE.Scene();
@@ -1117,7 +1121,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
             controls = new OrbitControls(camera, renderer.domElement);
             controls.enableDamping = !isSoftwareGl;
-            controls.dampingFactor = 0.28;
+            controls.dampingFactor = 0.22;
             controls.zoomToCursor = true;
             controls.screenSpacePanning = true;
             controls.zoomSpeed = 1.25;
@@ -1163,12 +1167,10 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         let rafId = 0;
         let settleTimer: ReturnType<typeof setTimeout> | null = null;
         let needsRender = false;
-        let currentAppliedDpr = dprConfigRef.current.settledDpr;
         let pendingDpr = dprConfigRef.current.settledDpr;
 
         const applyDprIfNeeded = (targetDpr: number) => {
-            if (Math.abs(currentAppliedDpr - targetDpr) < 0.02) return;
-            currentAppliedDpr = targetDpr;
+            if (Math.abs(renderer.getPixelRatio() - targetDpr) < 0.02) return;
             renderer.setPixelRatio(targetDpr);
             const w = host.clientWidth;
             const h = host.clientHeight;
@@ -1179,8 +1181,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
         let inRenderTick = false;
         let isControlsDragging = false;
-        let lastRenderMs = 0;
         const dampingTracker = createCad3dDampingTracker();
+        const framePacer = createCad3dFramePacer(isSoftwareGl || detectIntegratedWebglGpu(renderer));
 
         const markPresetCustom = () => {
             setActivePreset((prev) => (prev === null ? prev : null));
@@ -1235,13 +1237,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
         const renderTick = () => {
             rafId = 0;
-            if (disposed || !isActiveRef.current || (typeof document !== 'undefined' && document.hidden)) return;
-            const tickNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            const minInterval = minFrameIntervalMsRef.current;
-            if (lastRenderMs > 0 && tickNowMs - lastRenderMs < minInterval) {
-                rafId = requestAnimationFrame(renderTick);
-                return;
-            }
+            if (disposed || !isActiveRef.current) return;
             inRenderTick = true;
             try {
                 let transitionAnimating = false;
@@ -1321,24 +1317,33 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     : dampingTracker.step(camera, controls, isControlsDragging);
                 const dampingMoved = dampingStep.moved;
                 if (transitionAnimating || choreoAnimating || dampingMoved || needsRender) {
-                    needsRender = false;
-                    if (boundsRef.current) {
-                        syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
-                        if (gridRef.current) {
-                            gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
+                    const nowFrameMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                    const isSettledOneShot = !transitionAnimating && !choreoAnimating && !dampingStep.keepAlive && !isControlsDragging;
+                    const paceMode = isSettledOneShot ? 'immediate' : isControlsDragging ? 'interact' : 'animate';
+                    if (framePacer.shouldRender(nowFrameMs, paceMode)) {
+                        needsRender = false;
+                        if (boundsRef.current) {
+                            syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
+                            if (gridRef.current) {
+                                gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
+                            }
+                            syncPcb3dBoardGridOverlay(boardGridRef.current, {
+                                showGrid: !liveOverlayBoundsRef.current && (placementCtrlRef.current?.showGrid ?? true),
+                                gridStepMm: placementCtrlRef.current?.gridStepMm ?? 0.1,
+                                lockSide: placementCtrlRef.current?.lockSide ?? 'free',
+                                cameraY: camera.position.y,
+                            });
                         }
-                        syncPcb3dBoardGridOverlay(boardGridRef.current, {
-                            showGrid: !liveOverlayBoundsRef.current && (placementCtrlRef.current?.showGrid ?? true),
-                            gridStepMm: placementCtrlRef.current?.gridStepMm ?? 0.1,
-                            lockSide: placementCtrlRef.current?.lockSide ?? 'free',
-                            cameraY: camera.position.y,
-                        });
+                        applyDprIfNeeded(pendingDpr);
+                        syncSelected3dNameMarker();
+                        const tRender0 = typeof performance !== 'undefined' ? performance.now() : nowFrameMs;
+                        renderer.render(scene, camera);
+                        const tRender1 = typeof performance !== 'undefined' ? performance.now() : tRender0;
+                        framePacer.recordRender(tRender1, tRender1 - tRender0);
+                        syncCompassNeedle();
+                    } else {
+                        needsRender = true;
                     }
-                    applyDprIfNeeded(pendingDpr);
-                    syncSelected3dNameMarker();
-                    renderer.render(scene, camera);
-                    lastRenderMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                    syncCompassNeedle();
                 }
 
                 if ((transitionAnimating || choreoAnimating || dampingStep.keepAlive || needsRender) && !rafId) {
@@ -1382,7 +1387,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 useEcadStore.getState().autoLayoutProgress || useEcadStore.getState().liveBuildSnapshot,
             );
             if (autoLayoutActive) {
-                pendingDpr = dprConfigRef.current.settledDpr;
+                pendingDpr = Math.min(dprConfigRef.current.interactiveDpr, 1.0);
             } else if (interactive) {
                 pendingDpr = dprConfigRef.current.interactiveDpr;
                 if (!isControlsDragging) {
@@ -1452,8 +1457,19 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             requestRender,
         });
 
-        const createCachedHoverMat = (side: 'top' | 'bottom') =>
-            new THREE.MeshStandardMaterial({
+        const updateHoverOverlay = (refKey: string | null, side: 'top' | 'bottom') => {
+            clearHoverHighlightGroup();
+            if (!refKey || (selectedRefRef.current && selectedRefRef.current.toUpperCase() === refKey.toUpperCase())) {
+                requestRender(false);
+                return;
+            }
+            const upper = refKey.toUpperCase();
+            const box = componentBoxesRef.current.get(upper);
+            if (!box || box.isEmpty()) {
+                requestRender(false);
+                return;
+            }
+            const hoverMat = new THREE.MeshStandardMaterial({
                 color: side === 'bottom' ? 0xfbbf24 : 0x38bdf8,
                 emissive: side === 'bottom' ? 0xd97706 : 0x0284c7,
                 emissiveIntensity: 0.55,
@@ -1467,27 +1483,11 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 side: THREE.FrontSide,
                 depthWrite: false,
             });
-        const hoverMatTop = createCachedHoverMat('top');
-        const hoverMatBottom = createCachedHoverMat('bottom');
-
-        const updateHoverOverlay = (refKey: string | null, side: 'top' | 'bottom') => {
-            clearHoverHighlightGroup();
-            if (!refKey || (selectedRefRef.current && selectedRefRef.current.toUpperCase() === refKey.toUpperCase())) {
-                requestRender(false);
-                return;
-            }
-            const upper = refKey.toUpperCase();
-            const box = componentBoxesRef.current.get(upper);
-            if (!box || box.isEmpty()) {
-                requestRender(false);
-                return;
-            }
-            const hoverMat = side === 'bottom' ? hoverMatBottom : hoverMatTop;
             const compGeo = componentHighlightGeosRef.current.get(upper);
             let mesh: THREE.Mesh;
             if (compGeo) {
                 mesh = new THREE.Mesh(compGeo, hoverMat);
-                mesh.userData = { ownsGeometry: false, sharedMaterial: true };
+                mesh.userData = { ownsGeometry: false };
             } else {
                 const size = box.getSize(new THREE.Vector3());
                 const center = box.getCenter(new THREE.Vector3());
@@ -1498,7 +1498,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 );
                 fallbackGeo.translate(center.x, center.y, center.z);
                 mesh = new THREE.Mesh(fallbackGeo, hoverMat);
-                mesh.userData = { ownsGeometry: true, sharedMaterial: true };
+                mesh.userData = { ownsGeometry: true };
             }
             mesh.renderOrder = 9;
             const grp = new THREE.Group();
@@ -1532,24 +1532,15 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         let lastHoveredRefKey: string | null = null;
         let lastHoveredNetKey: string | null = null;
         let hoverRafId = 0;
-        let hoverTimerId: ReturnType<typeof setTimeout> | null = null;
         let lastHoverPickMs = 0;
-        let lastHoverTooltipX = -9999;
-        let lastHoverTooltipY = -9999;
         let pendingHoverClient: { x: number; y: number } | null = null;
         let pointerDownInfo: { x: number; y: number; button: number } | null = null;
 
         const clearHoverState = () => {
             pendingHoverClient = null;
-            lastHoverTooltipX = -9999;
-            lastHoverTooltipY = -9999;
             if (hoverRafId) {
                 cancelAnimationFrame(hoverRafId);
                 hoverRafId = 0;
-            }
-            if (hoverTimerId) {
-                clearTimeout(hoverTimerId);
-                hoverTimerId = null;
             }
             if (domEl.style.cursor) domEl.style.cursor = '';
             if (lastHoveredRefKey !== null || lastHoveredNetKey !== null) {
@@ -1917,32 +1908,18 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 }
             }
 
-            if (e.buttons === 0 && isControlsDragging) {
-                isControlsDragging = false;
-            }
-            if (
-                !isActiveRef.current ||
-                isSnipLockedRef.current ||
-                e.buttons !== 0 ||
-                isControlsDragging ||
-                transitionRef.current?.active
-            ) {
+            if (!isActiveRef.current || isSnipLockedRef.current || e.buttons !== 0) {
                 clearHoverState();
                 return;
             }
 
             pendingHoverClient = { x: e.clientX, y: e.clientY };
+            const nowHover = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (hoverRafId || nowHover - lastHoverPickMs < 55) return;
 
-            const runHoverPick = () => {
+            hoverRafId = requestAnimationFrame(() => {
                 hoverRafId = 0;
-                if (
-                    disposed ||
-                    !pendingHoverClient ||
-                    isControlsDragging ||
-                    transitionRef.current?.active
-                ) {
-                    return;
-                }
+                if (disposed || !pendingHoverClient) return;
                 lastHoverPickMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 const { x, y } = pendingHoverClient;
                 pendingHoverClient = null;
@@ -1959,28 +1936,19 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     const clampedX = Math.max(8, Math.min(rect.width - 190, localX + 14));
                     const clampedY = Math.max(8, Math.min(rect.height - 40, localY - 34));
 
-                    const netChanged = lastHoveredNetKey !== hit.netName || lastHoveredRefKey !== null;
-                    if (netChanged) {
+                    if (lastHoveredNetKey !== hit.netName || lastHoveredRefKey !== null) {
                         lastHoveredRefKey = null;
                         lastHoveredNetKey = hit.netName;
                         updateNetHoverOverlay(hit.netName);
                     }
-                    if (
-                        netChanged ||
-                        Math.abs(clampedX - lastHoverTooltipX) >= 8 ||
-                        Math.abs(clampedY - lastHoverTooltipY) >= 8
-                    ) {
-                        lastHoverTooltipX = clampedX;
-                        lastHoverTooltipY = clampedY;
-                        setHoveredComp((prev) => (prev ? null : prev));
-                        setHoveredNet({
-                            netName: hit.netName,
-                            layer: hit.layer,
-                            kind: hit.kind,
-                            x: clampedX,
-                            y: clampedY,
-                        });
-                    }
+                    setHoveredComp((prev) => (prev ? null : prev));
+                    setHoveredNet({
+                        netName: hit.netName,
+                        layer: hit.layer,
+                        kind: hit.kind,
+                        x: clampedX,
+                        y: clampedY,
+                    });
                     return;
                 }
 
@@ -1989,8 +1957,6 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     if (lastHoveredRefKey !== null || lastHoveredNetKey !== null) {
                         lastHoveredRefKey = null;
                         lastHoveredNetKey = null;
-                        lastHoverTooltipX = -9999;
-                        lastHoverTooltipY = -9999;
                         updateHoverOverlay(null, 'top');
                     }
                     setHoveredComp((prev) => (prev ? null : prev));
@@ -2012,50 +1978,22 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 const clampedX = Math.max(8, Math.min(rect.width - 170, localX + 14));
                 const clampedY = Math.max(8, Math.min(rect.height - 40, localY - 34));
 
-                const refChanged = lastHoveredRefKey !== hit.reference || lastHoveredNetKey !== null;
-                if (refChanged) {
+                if (lastHoveredRefKey !== hit.reference || lastHoveredNetKey !== null) {
                     lastHoveredNetKey = null;
                     lastHoveredRefKey = hit.reference;
                     updateHoverOverlay(label.reference, label.side);
                 }
 
-                if (
-                    refChanged ||
-                    Math.abs(clampedX - lastHoverTooltipX) >= 8 ||
-                    Math.abs(clampedY - lastHoverTooltipY) >= 8
-                ) {
-                    lastHoverTooltipX = clampedX;
-                    lastHoverTooltipY = clampedY;
-                    setHoveredNet((prev) => (prev ? null : prev));
-                    setHoveredComp({
-                        reference: label.reference,
-                        value: label.value,
-                        footprint: label.footprint,
-                        side: label.side,
-                        x: clampedX,
-                        y: clampedY,
-                    });
-                }
-            };
-
-            const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            const elapsed = nowMs - lastHoverPickMs;
-            if (elapsed >= 55) {
-                if (hoverTimerId) {
-                    clearTimeout(hoverTimerId);
-                    hoverTimerId = null;
-                }
-                if (!hoverRafId) {
-                    hoverRafId = requestAnimationFrame(runHoverPick);
-                }
-            } else if (!hoverTimerId) {
-                hoverTimerId = setTimeout(() => {
-                    hoverTimerId = null;
-                    if (!disposed && pendingHoverClient && !hoverRafId) {
-                        hoverRafId = requestAnimationFrame(runHoverPick);
-                    }
-                }, Math.max(12, 55 - elapsed));
-            }
+                setHoveredNet((prev) => (prev ? null : prev));
+                setHoveredComp({
+                    reference: label.reference,
+                    value: label.value,
+                    footprint: label.footprint,
+                    side: label.side,
+                    x: clampedX,
+                    y: clampedY,
+                });
+            });
         };
 
         const onPointerUp = (e: PointerEvent) => {
@@ -2219,22 +2157,6 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             });
             renderer.render(scene, camera);
         };
-        const handleVisibilityChange = () => {
-            if (typeof document === 'undefined') return;
-            if (document.hidden) {
-                if (rafId) {
-                    cancelAnimationFrame(rafId);
-                    rafId = 0;
-                }
-                if (settleTimer) {
-                    clearTimeout(settleTimer);
-                    settleTimer = null;
-                }
-            } else if (!disposed && isActiveRef.current) {
-                requestRender(false);
-            }
-        };
-        document.addEventListener('visibilitychange', handleVisibilityChange);
         window.addEventListener('ecad-prepare-capture', handlePrepareCapture);
 
         return () => {
@@ -2244,11 +2166,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             transitionRef.current = null;
             if (rafId) cancelAnimationFrame(rafId);
             if (hoverRafId) cancelAnimationFrame(hoverRafId);
-            if (hoverTimerId) clearTimeout(hoverTimerId);
             if (settleTimer) clearTimeout(settleTimer);
-            hoverMatTop.dispose();
-            hoverMatBottom.dispose();
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
             window.removeEventListener('ecad-prepare-capture', handlePrepareCapture);
             resizeObserver.disconnect();
             detachNavigation();
@@ -2367,8 +2285,18 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             const dataUrl = renderer.domElement.toDataURL('image/png');
             (e as CustomEvent)?.detail?.resolve?.(dataUrl);
         };
+        const handlePrepareCapture = () => {
+            const renderer = rendererRef.current;
+            const scene = sceneRef.current;
+            const camera = cameraRef.current;
+            if (renderer && scene && camera) renderer.render(scene, camera);
+        };
         window.addEventListener('arc-ecad-capture-3d-view', handleCapture);
-        return () => window.removeEventListener('arc-ecad-capture-3d-view', handleCapture);
+        window.addEventListener('ecad-prepare-capture', handlePrepareCapture);
+        return () => {
+            window.removeEventListener('arc-ecad-capture-3d-view', handleCapture);
+            window.removeEventListener('ecad-prepare-capture', handlePrepareCapture);
+        };
     }, []);
 
     useEffect(() => {
@@ -2641,23 +2569,35 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             });
 
             const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-            // Use a single stable DPR per board (interactiveDpr === settledDpr) so orbit/zoom never
-            // reallocates D3D11 MSAA backbuffers, and cap fill-rate to keep laptop iGPU usage low.
+            let isIntegratedGpu = false;
+            try {
+                const glCtx = renderer.getContext();
+                const dbg = glCtx?.getExtension('WEBGL_debug_renderer_info');
+                const gpuName = String(dbg ? glCtx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : glCtx?.getParameter(glCtx.RENDERER) || '');
+                isIntegratedGpu = /intel|iris|uhd|hd graphics|vega|radeon.*graphics|mali|adreno|swiftshader|llvmpipe|basic render/i.test(gpuName);
+            } catch {}
             if (isSoftwareGl) {
-                dprConfigRef.current = { interactiveDpr: 0.85, settledDpr: 0.85 };
-                minFrameIntervalMsRef.current = 33;
-            } else if (batched.totalTriangles > 160_000) {
-                const d = Math.min(nativeDpr, 1.0);
-                dprConfigRef.current = { interactiveDpr: d, settledDpr: d };
-                minFrameIntervalMsRef.current = 22;
-            } else if (batched.totalTriangles > 65_000) {
-                const d = Math.min(nativeDpr, 1.15);
-                dprConfigRef.current = { interactiveDpr: d, settledDpr: d };
-                minFrameIntervalMsRef.current = 18;
+                dprConfigRef.current = { interactiveDpr: 0.75, settledDpr: 0.95 };
+            } else if (isIntegratedGpu) {
+                // Keep a single stable DPR on laptop integrated GPUs (e.g. Intel Iris Xe) to avoid
+                // 150ms+ mid-drag MSAA swapchain reallocations and 3x fragment over-shading.
+                const stableDpr = Math.min(nativeDpr, batched.totalTriangles > 120_000 ? 1.0 : 1.15);
+                dprConfigRef.current = { interactiveDpr: stableDpr, settledDpr: stableDpr };
+            } else if (batched.totalTriangles > 220_000) {
+                dprConfigRef.current = {
+                    interactiveDpr: Math.min(nativeDpr, 0.95),
+                    settledDpr: Math.min(nativeDpr, 1.25),
+                };
             } else {
-                const d = Math.min(nativeDpr, 1.25);
-                dprConfigRef.current = { interactiveDpr: d, settledDpr: d };
-                minFrameIntervalMsRef.current = 16.5;
+                dprConfigRef.current = {
+                    interactiveDpr: Math.min(nativeDpr, 1.1),
+                    settledDpr: Math.min(nativeDpr, 1.5),
+                };
+            }
+            renderer.setPixelRatio(dprConfigRef.current.settledDpr);
+            const hostNow = mountRef.current;
+            if (hostNow && hostNow.clientWidth > 0 && hostNow.clientHeight > 0) {
+                renderer.setSize(hostNow.clientWidth, hostNow.clientHeight, false);
             }
 
             for (const g of componentHighlightGeosRef.current.values()) {
@@ -2745,6 +2685,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
             lastLoadedPathRef.current = pcb3dGlbPath;
             loadedGlbKeyRef.current = targetGlbKey;
+            // Seamlessly hand off from the live 3D build overlay to the final baked GLB on the exact
+            // frame the new GLB mounts so the viewer never snaps back to the pre-layout board.
+            const curEcadSt = useEcadStore.getState();
+            if (curEcadSt.liveBuildSnapshot && (!curEcadSt.autoLayoutProgress || curEcadSt.autoLayoutProgress.stage >= 8)) {
+                useEcadStore.setState({ liveBuildSnapshot: null });
+            }
 
             if (controlsRef.current) {
                 const bRadius = sphere.radius || 0.05;

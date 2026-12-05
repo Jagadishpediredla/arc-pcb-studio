@@ -41,6 +41,7 @@ fn fp_with(
         is_board_edge_cutout: false,
         model_offset_z_mm: 0.0,
         mating_outward_local_deg: None,
+        courtyard_sub_boxes: Vec::new(),
         pads: pads
             .into_iter()
             .enumerate()

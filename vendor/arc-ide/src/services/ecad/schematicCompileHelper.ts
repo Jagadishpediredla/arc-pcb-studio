@@ -115,14 +115,16 @@ async function lookupSingleSymbolOrQuery(
             ? await fetchSuggestionsForFootprint(query, callKicadMcp)
             : [];
         if (detail?.lib_id && Array.isArray(detail?.pins)) recordSymbolVerified();
-        const symOut = compactSymbolObj(item?.level === 'full' ? JSON.parse(rawSym) : detail, item?.level === 'full');
+        const isFull = item?.level === 'full';
+        const symOut = compactSymbolObj(isFull ? JSON.parse(rawSym) : detail, isFull);
         return {
             ok: true,
             lib_id: symOut?.lib_id || libId,
+            name: symOut?.name,
+            pin_count: symOut?.pin_count,
             default_footprint: defaultFp || null,
             pins_compact: symOut?.pins_compact,
-            pins: symOut?.pins,
-            symbol: symOut,
+            ...(isFull ? { pins: symOut?.pins, symbol: symOut } : {}),
             ...(fpMatches.length > 0 ? { footprint_matches: fpMatches } : {}),
         };
     }
@@ -170,9 +172,9 @@ async function lookupSingleSymbolOrQuery(
         ...(errors.length > 0 ? { errors } : {}),
         query: query || libId,
         ...(topLibId ? { top_lib_id: topLibId } : {}),
-        ...(topSymbolDetail?.pins_compact ? { pins_compact: topSymbolDetail.pins_compact, pins: topSymbolDetail.pins } : {}),
+        ...(topSymbolDetail?.pins_compact ? { pins_compact: topSymbolDetail.pins_compact } : {}),
         symbols: Array.isArray(symbols) ? symbols : [],
-        ...(includePins ? { top_symbol_detail: topSymbolDetail } : {}),
+        ...(includePins && item?.level === 'full' ? { top_symbol_detail: topSymbolDetail } : {}),
         ...(kind !== 'symbol' ? { footprints: Array.isArray(footprints) ? footprints : [] } : {}),
     };
 }
@@ -190,6 +192,12 @@ export async function handleLookupLibrary(
         const defaultKind = args?.kind ?? args?.type ?? 'both';
         const defaultMax = args?.max_results ?? 6;
         const defaultIncludePins = args?.include_pins !== false;
+        const verifiedLibIds = new Set(
+            verifyParts
+                .map((p: any) => (typeof p?.lib_id === 'string' ? p.lib_id.trim() : ''))
+                .filter(Boolean)
+        );
+        const dedupedLibIds = libIds.filter((id: any) => !verifiedLibIds.has(String(id || '').trim()));
 
         const [queryResults, symbolDetails, verifyResult] = await Promise.all([
             queries.length > 0
@@ -207,9 +215,9 @@ export async function handleLookupLibrary(
                     })
                 )
                 : Promise.resolve(undefined),
-            libIds.length > 0
+            dedupedLibIds.length > 0
                 ? Promise.all(
-                    libIds.map((id: any) =>
+                    dedupedLibIds.map((id: any) =>
                         lookupSingleSymbolOrQuery({ lib_id: String(id || ''), kind: defaultKind, level: args?.level }, callKicadMcp)
                     )
                 )
@@ -256,20 +264,18 @@ export async function handleVerifySchematicParts(
     }
     const symbols = new Map<string, Promise<any>>();
     const footprints = new Map<string, Promise<boolean>>();
-    const results = [];
 
-    for (const part of args.parts) {
+    const results = await Promise.all(args.parts.map(async (part: any) => {
         const libId = typeof part?.lib_id === 'string' ? part.lib_id.trim() : '';
         const requestedFootprint = typeof part?.footprint === 'string' ? part.footprint.trim() : '';
         if (!EXACT_ID_RE.test(libId) || (requestedFootprint && !EXACT_ID_RE.test(requestedFootprint))) {
             const suggested_symbols = libId ? await fetchSuggestionsForSymbol(libId, callKicadMcp) : [];
-            results.push({
+            return {
                 lib_id: libId,
                 ok: false,
                 error: 'Use exact Library:Name identifiers.',
                 suggested_symbols,
-            });
-            continue;
+            };
         }
         try {
             if (!symbols.has(libId)) {
@@ -304,7 +310,7 @@ export async function handleVerifySchematicParts(
             const missingPins = requestedPins.filter((num: string) => !pins.some((pin: any) => pin.number === num));
             const ok = Boolean(footprintExists) && !missingPins.length;
             if (ok) recordSymbolVerified();
-            results.push({
+            return {
                 lib_id: libId,
                 footprint: fp || null,
                 ok,
@@ -315,17 +321,18 @@ export async function handleVerifySchematicParts(
                 missing_pins: missingPins,
                 pins: pins.slice(0, 24).map((pin: any) => [pin.number, pin.name, pin.electrical_type]),
                 pins_truncated: pins.length > 24,
-            });
+                pins_compact: pins.map((pin: any) => `${pin.number}:${pin.name}:${pin.electrical_type}`),
+            };
         } catch (err) {
             const suggested_symbols = await fetchSuggestionsForSymbol(libId, callKicadMcp);
-            results.push({
+            return {
                 lib_id: libId,
                 ok: false,
                 error: err instanceof Error ? err.message : String(err),
                 ...(suggested_symbols.length ? { suggested_symbols } : {}),
-            });
+            };
         }
-    }
+    }));
 
     return JSON.stringify({
         ok: results.every((part) => part.ok),

@@ -137,10 +137,10 @@ export class AdkLocalStreamer {
                 domainTools = specialistsMod.OFFICE_TOOLS;
             } else if (requestedSpecialist === 'PICO') {
                 specialistSystemPrompt = specialistsMod.PICO_SYSTEM_PROMPT;
-                const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS, PCB_STAGE_TOOLS, PICO_PCB_TOOLS } =
+                const { PICO_MINIMAL_ORCHESTRATOR_TOOLS, PICO_DEEP_SEARCH_TOOL, PICO_DEEP_FETCH_TOOL, SCHEMATIC_STAGE_TOOLS, PCB_STAGE_TOOLS } =
                     await import('../../agents/specialists/picoTools');
                 const workspaceEcadTools = specialistsMod.PICO_TOOLS
-                    .filter(tool => tool.name === 'ecad_create_schematic' || tool.name === 'snip_ui');
+                    .filter(tool => tool.name === 'ecad_create_schematic');
                 const schematicSnip = SCHEMATIC_STAGE_TOOLS.find(tool => tool.name === 'ecad_snip_view');
                 domainTools = [
                     ...PICO_MINIMAL_ORCHESTRATOR_TOOLS,
@@ -156,19 +156,19 @@ export class AdkLocalStreamer {
                 reconcilePicoLifecycleForTurn(userPrompt);
                 const requestedStage = userPrompt.match(/\b(schematic|pcb)(?:\s+only[,.:]?)?\s+stage\s+([1-5])\b/i);
                 if (!requestedStage) {
-                    const primary = new Set([
-                        'ecad_lookup_library', 'ecad_research_supporting_components',
-                        'ecad_manage_component', 'ecad_manage_layout', 'ecad_nets',
-                        'ecad_run_erc', 'ecad_lint_and_repair_schematic', 'ecad_get_summary', 'ecad_snip_view',
+                    const primarySch = new Set([
+                        'ecad_lookup_library', 'ecad_manage_component', 'ecad_manage_layout',
+                        'ecad_nets', 'ecad_run_erc', 'ecad_get_summary', 'ecad_snip_view',
                     ]);
                     for (const tool of SCHEMATIC_STAGE_TOOLS) {
-                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                        if (primarySch.has(tool.name) && !domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
                     }
-                    for (const tool of [...PCB_STAGE_TOOLS, ...PICO_PCB_TOOLS]) {
-                        if (!domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
+                    const primaryPcb = new Set(['ecad_edit_pcb', 'ecad_run_drc', 'ecad_export']);
+                    for (const tool of PCB_STAGE_TOOLS) {
+                        if (primaryPcb.has(tool.name) && !domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
                     }
                     if (/\bschematic[-\s]+only\b/i.test(userPrompt)) {
-                        picoStageContext = 'Schematic flow: ground parts with the declared ecad_lookup_library tool. Batch symbol searches with kind=symbol and inspect pins for the chosen symbols. Use the active workspace manifest path and write one complete arc-kicad-v2 kicad.json with write_file to lint and compile it. Each block needs real components and explicit pin-to-net mappings. Continue through ecad_run_erc and ecad_snip_view in the same task. Report a passing circuit only when the populated schematic and its check results exist.';
+                        picoStageContext = 'Fast schematic flow: call deep_web_search({ mode: "circuit_design", query }) ONCE -> write others/circuit/kicad.json directly with write_file (system auto-downloads missing KiCad CDN libraries/footprints, validates in parallel, and compiles .kicad_sch) -> run ecad_run_erc({ sch_path, auto_repair: true }) and ecad_snip_view.';
                     }
                 }
                 if (requestedStage) {
@@ -206,7 +206,8 @@ export class AdkLocalStreamer {
             const merged = [...domainTools];
             if (!merged.some(t => t.name === 'update_plan')) merged.push(UPDATE_PLAN_TOOL);
             if (!merged.some(t => t.name === 'run_script')) merged.push(RUN_SCRIPT_TOOL);
-            toolDefs = withRequiredToolTitleParameters(merged);
+            const deduped = Array.from(new Map(merged.filter(t => t && t.name).map(t => [t.name, t])).values());
+            toolDefs = withRequiredToolTitleParameters(deduped);
             activeToolNames = toolDefs.map(t => t.name);
         } else {
             activeToolNames = resolveLocalAgentToolNames(echoEnabled);
@@ -604,6 +605,8 @@ export class AdkLocalStreamer {
             projectId: identity.projectId || request.projectId || undefined,
             systemPrompt: baseSystemPrompt,
             model: modelName,
+            maxLoops: requestedSpecialist === 'PICO' ? 48 : undefined,
+            maxToolCalls: requestedSpecialist === 'PICO' ? 180 : undefined,
             signal,
             stopHooks,
             afterToolCallback: requestedSpecialist === 'PICO'

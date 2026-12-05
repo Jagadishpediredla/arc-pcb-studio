@@ -467,6 +467,7 @@ mod tests {
             body_width: 8.5, body_length: 6.5, body_offset_x: 0.0, body_offset_y: 0.0, body_height: 3.2,
             has_polarity_mark: true, has_3d_model: false, exclude_from_pos_or_bom: false,
             is_board_edge_cutout: false, model_offset_z_mm: 0.0, mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(),
             pads: vec![
                 PadSemantic {
                     number: "A4".into(), pad_type: "smd".into(), shape: "roundrect".into(),

@@ -65,11 +65,12 @@ pub struct BoardGeometryAudit {
     pub board_area_mm2: f64,
 }
 
-/// Exact 2D Oriented Bounding Box (OBB) Separating Axis Theorem (SAT) overlap test.
-/// Uses true local courtyard centers (`courtyard_offset_x`, `courtyard_offset_y`) so
-/// asymmetric Pin-1-origin KiCad footprints (`PinHeader`, `DIP`, `TerminalBlock`) are exact.
-/// Returns `Some((penetration_mm, signed_unit_mtv_from_a_to_b))` when two courtyards intersect.
-pub fn check_obb_sat_overlap(a: &FootprintSemantic, b: &FootprintSemantic) -> Option<(f64, Point2D)> {
+fn check_single_obb_sat(
+    a: &FootprintSemantic,
+    box_a: (f64, f64, f64, f64),
+    b: &FootprintSemantic,
+    box_b: (f64, f64, f64, f64),
+) -> Option<(f64, Point2D)> {
     let rad_a = a.rotation.to_radians();
     let rad_b = b.rotation.to_radians();
     let axes = [
@@ -78,27 +79,22 @@ pub fn check_obb_sat_overlap(a: &FootprintSemantic, b: &FootprintSemantic) -> Op
         Point2D { x: rad_b.cos(), y: rad_b.sin() },
         Point2D { x: -rad_b.sin(), y: rad_b.cos() },
     ];
-    let corners_of = |fp: &FootprintSemantic| -> [Point2D; 4] {
-        let hw = fp.courtyard_width * 0.5;
-        let hl = fp.courtyard_length * 0.5;
-        let ox = fp.courtyard_offset_x;
-        let oy = fp.courtyard_offset_y;
+    let corners_of = |fp: &FootprintSemantic, bx: (f64, f64, f64, f64)| -> ([Point2D; 4], Point2D) {
         let local = [
-            (ox - hw, oy - hl),
-            (ox + hw, oy - hl),
-            (ox + hw, oy + hl),
-            (ox - hw, oy + hl),
+            (bx.0, bx.1),
+            (bx.2, bx.1),
+            (bx.2, bx.3),
+            (bx.0, bx.3),
         ];
         let mut out = [Point2D { x: 0.0, y: 0.0 }; 4];
         for (idx, (lx, ly)) in local.iter().enumerate() {
             out[idx] = fp.world_point(*lx, *ly);
         }
-        out
+        let ctr = fp.world_point((bx.0 + bx.2) * 0.5, (bx.1 + bx.3) * 0.5);
+        (out, ctr)
     };
-    let ca = corners_of(a);
-    let cb = corners_of(b);
-    let center_a = a.world_courtyard_center();
-    let center_b = b.world_courtyard_center();
+    let (ca, center_a) = corners_of(a, box_a);
+    let (cb, center_b) = corners_of(b, box_b);
     let dx = center_b.x - center_a.x;
     let dy = center_b.y - center_a.y;
     let mut min_overlap = f64::INFINITY;
@@ -133,6 +129,67 @@ pub fn check_obb_sat_overlap(a: &FootprintSemantic, b: &FootprintSemantic) -> Op
         }
     }
     Some((min_overlap, best_axis))
+}
+
+/// Exact 2D Oriented Bounding Box (OBB) Separating Axis Theorem (SAT) overlap test.
+/// Tests exact pairwise `courtyard_sub_boxes` when either footprint is non-convex (e.g. T/L RF
+/// modules or notched connectors) while preserving zero-alloc single-OBB speed otherwise.
+pub fn check_obb_sat_overlap(a: &FootprintSemantic, b: &FootprintSemantic) -> Option<(f64, Point2D)> {
+    let single_a = (
+        a.courtyard_offset_x - a.courtyard_width * 0.5,
+        a.courtyard_offset_y - a.courtyard_length * 0.5,
+        a.courtyard_offset_x + a.courtyard_width * 0.5,
+        a.courtyard_offset_y + a.courtyard_length * 0.5,
+    );
+    let single_b = (
+        b.courtyard_offset_x - b.courtyard_width * 0.5,
+        b.courtyard_offset_y - b.courtyard_length * 0.5,
+        b.courtyard_offset_x + b.courtyard_width * 0.5,
+        b.courtyard_offset_y + b.courtyard_length * 0.5,
+    );
+    if a.courtyard_sub_boxes.len() < 2 && b.courtyard_sub_boxes.len() < 2 {
+        return check_single_obb_sat(a, single_a, b, single_b);
+    }
+    check_single_obb_sat(a, single_a, b, single_b)?;
+
+    let mut best: Option<(f64, Point2D)> = None;
+    let a_single_arr = [BoundingBox2D {
+        min_x: single_a.0,
+        min_y: single_a.1,
+        max_x: single_a.2,
+        max_y: single_a.3,
+    }];
+    let b_single_arr = [BoundingBox2D {
+        min_x: single_b.0,
+        min_y: single_b.1,
+        max_x: single_b.2,
+        max_y: single_b.3,
+    }];
+    let a_list: &[BoundingBox2D] = if a.courtyard_sub_boxes.len() >= 2 {
+        &a.courtyard_sub_boxes
+    } else {
+        &a_single_arr
+    };
+    let b_list: &[BoundingBox2D] = if b.courtyard_sub_boxes.len() >= 2 {
+        &b.courtyard_sub_boxes
+    } else {
+        &b_single_arr
+    };
+    for sa in a_list {
+        for sb in b_list {
+            if let Some((pen, axis)) = check_single_obb_sat(
+                a,
+                (sa.min_x, sa.min_y, sa.max_x, sa.max_y),
+                b,
+                (sb.min_x, sb.min_y, sb.max_x, sb.max_y),
+            ) {
+                if best.map_or(true, |(bp, _)| pen > bp) {
+                    best = Some((pen, axis));
+                }
+            }
+        }
+    }
+    best
 }
 
 /// Ray-casting point-in-polygon test for zone fills and keepout polygons.

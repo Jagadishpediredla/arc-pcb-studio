@@ -206,7 +206,7 @@ export const SCHEMATIC_STAGE_TOOLS: ToolDefinition[] = [
     {
         name: 'ecad_snip_view',
         description:
-            'PRIMARY Visual Inspection Snip Tool (Schematic + PCB 2D + 3D): Snip full sheet, functional block, component neighborhood, or PCB 2D layers / 3D angles. BATCH FIRST: pass `views[]` (up to 6 blocks/sheets/layers/3D presets) to inspect multiple views in ONE call.',
+            'PRIMARY Visual Inspection Tool (Schematic + PCB 2D Layers + 3D Angles). Supports isolating specific layers (`layers: ["F.CrtYd", "Edge.Cuts"]` for top/bottom courtyard placement overview, or `F.Cu`, `B.Cu`, `F.SilkS`, `B.SilkS`) and 3D presets (`top`, `iso`, `bottom`). BATCH FIRST: pass `views[]` (up to 6 views) in ONE call.',
         parameters: {
             type: 'object',
             properties: {
@@ -218,7 +218,7 @@ export const SCHEMATIC_STAGE_TOOLS: ToolDefinition[] = [
                 sheet_name: { type: 'string', description: 'Optional child sheet name in multi-sheet projects.' },
                 sheet_index: { type: 'number', description: 'Optional 0-based sheet index.' },
                 side: { type: 'string', enum: ['top', 'bottom', 'all'], description: 'PCB 2D/3D side filter.' },
-                layers: { type: 'array', items: { type: 'string' }, description: 'PCB 2D layers to isolate (e.g. ["F.Cu", "F.SilkS"]).' },
+                layers: { type: 'array', items: { type: 'string' }, description: 'PCB 2D layers to isolate (e.g. ["F.CrtYd", "Edge.Cuts"], ["F.Cu", "F.SilkS"], ["B.CrtYd", "B.SilkS"]).' },
                 preset: { type: 'string', enum: ['iso', 'top', 'bottom', 'front', 'back', 'left', 'right'], description: '3D camera preset.' },
                 xray: { type: 'boolean', description: '3D transparent/X-Ray mode.' },
                 spotlight: { type: 'boolean', description: 'Dim other parts around ref.' },

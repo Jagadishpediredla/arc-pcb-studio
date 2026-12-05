@@ -651,7 +651,8 @@ mod tests {
             courtyard_width: w, courtyard_length: h, courtyard_offset_x: 0.0, courtyard_offset_y: 0.0,
             body_width: w, body_length: h, body_offset_x: 0.0, body_offset_y: 0.0, body_height: 1.5,
             has_polarity_mark: false, has_3d_model: false, exclude_from_pos_or_bom: false,
-            is_board_edge_cutout: false, model_offset_z_mm: 0.0, mating_outward_local_deg: None, pads,
+            is_board_edge_cutout: false, model_offset_z_mm: 0.0, mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(), pads,
         }
     }
 

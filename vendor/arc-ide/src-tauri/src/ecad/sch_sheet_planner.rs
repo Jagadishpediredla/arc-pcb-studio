@@ -215,13 +215,15 @@ pub fn allocate_sheet_grid(requests: &[SheetBlockRequest], paper: &str) -> Vec<A
                 .fold(50.80, f64::max)
         }).collect();
         let total: f64 = minimums.iter().sum();
-        let available = page_height - 25.4 - gutter * active_rows.len().saturating_sub(1) as f64;
+        let bottom_margin = if !is_a4 && active_rows.len() <= 2 { 50.8 } else { 12.7 };
+        let max_bottom = snap_127(page_height - bottom_margin);
+        let available = page_height - 12.7 - bottom_margin - gutter * active_rows.len().saturating_sub(1) as f64;
         let scale = (available / total).min(1.0);
         let extra = ((available - total) / active_rows.len() as f64).max(0.0);
         let mut top = 12.7;
         for (&row, height) in active_rows.iter().zip(minimums) {
             let bottom = snap_127(top + (height * scale + extra).max(50.80));
-            sized_bands.insert(row, (top, bottom.min(snap_127(page_height - 12.7))));
+            sized_bands.insert(row, (top, bottom.min(max_bottom)));
             top = snap_127(bottom + gutter);
         }
     }
@@ -236,7 +238,7 @@ pub fn allocate_sheet_grid(requests: &[SheetBlockRequest], paper: &str) -> Vec<A
         } else if active_rows.len() == 1 {
             (12.7, 190.5)
         } else if active_rows.len() == 2 {
-            if row == active_rows[0] { (12.7, 134.62) } else { (139.7, 259.08) }
+            if row == active_rows[0] { (12.7, 127.0) } else { (132.08, 246.38) }
         } else {
             match row {
                 1 => (12.7, 86.36),
@@ -255,7 +257,7 @@ pub fn allocate_sheet_grid(requests: &[SheetBlockRequest], paper: &str) -> Vec<A
             .map(|(_, w, req)| (*w, *req))
             .collect();
         let (y1, y2) = row_band(row);
-        let hits_title_keepout = y2 > page_height - 62.0 || (row >= keepout_row && (active_rows.len() >= 3 || is_a4));
+        let hits_title_keepout = y2 > page_height - 49.0 || (row >= keepout_row && (active_rows.len() >= 3 || is_a4));
         let row_max_x = if hits_title_keepout {
             snap_127(keepout_x - gutter)
         } else {

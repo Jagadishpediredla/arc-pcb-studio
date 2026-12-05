@@ -301,9 +301,9 @@ pub(crate) fn compute_tight_rectangle_packed_board_size(
             }
             FunctionalCluster::RfWirelessModule => {
                 let pb = body_box(fp.x, fp.y, fp.rotation, fp);
-                top_span += cb.width() + gap + 0.5;
-                int_min_x = int_min_x.min(pb.min_x);
-                int_max_x = int_max_x.max(pb.max_x);
+                top_span += pb.width() + gap + 0.5;
+                int_min_x = int_min_x.min(pb.min_x.max(bb.min_x));
+                int_max_x = int_max_x.max(pb.max_x.min(bb.max_x));
                 int_min_y = int_min_y.min(pb.min_y.max(bb.min_y));
                 int_max_y = int_max_y.max(pb.max_y);
             }

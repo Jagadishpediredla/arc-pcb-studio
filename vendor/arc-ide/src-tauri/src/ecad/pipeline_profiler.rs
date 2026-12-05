@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,6 +48,12 @@ struct ActiveSession {
 }
 
 static ACTIVE_SESSION: OnceLock<Mutex<Option<Arc<ActiveSession>>>> = OnceLock::new();
+static PIPELINE_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Returns true while the backend auto-layout pipeline (Stages 1..7) is actively mutating the PCB.
+pub fn is_pipeline_running() -> bool {
+    PIPELINE_RUNNING.load(Ordering::Acquire)
+}
 
 fn session_lock() -> &'static Mutex<Option<Arc<ActiveSession>>> {
     ACTIVE_SESSION.get_or_init(|| Mutex::new(None))
@@ -61,6 +68,7 @@ fn now_epoch_ms() -> u64 {
 
 /// Starts a fresh profiling session for an Auto Layout run.
 pub fn begin_session(project_root: &Path) {
+    PIPELINE_RUNNING.store(true, Ordering::Release);
     let sess = Arc::new(ActiveSession {
         project_root: project_root.to_path_buf(),
         started_at: Instant::now(),
@@ -142,6 +150,7 @@ pub fn flush_backend_profile(
     nets_count: usize,
     eco_retries: u32,
 ) {
+    PIPELINE_RUNNING.store(false, Ordering::Release);
     let sess_opt = session_lock().lock().ok().and_then(|g| g.clone());
     let Some(sess) = sess_opt else { return };
     let spans = sess

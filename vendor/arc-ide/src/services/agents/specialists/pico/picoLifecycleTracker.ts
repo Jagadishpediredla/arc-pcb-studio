@@ -252,11 +252,15 @@ export function syncPicoLifecycleFromTool(
         setSch('stage_3_verify_erc', `${toolName} verified`);
     } else if (toolName === 'ecad_run_erc' && !isErr) {
         const passed = Boolean(parsed?.passed && Number(parsed?.error_count ?? 0) === 0);
-        setSch(
-            'stage_3_verify_erc',
-            passed ? 'ERC passed (0 errors)' : `ERC failed (${parsed?.error_count ?? '?'} errors)`,
-            passed ? null : `${parsed?.error_count ?? 1} ERC error(s) remaining`
-        );
+        if (manager.getMode() === 'pcb' && pcbOrder >= 4 && passed) {
+            setPcb('stage_5_verification_drc_export', 'ERC re-verified (0 errors)');
+        } else {
+            setSch(
+                'stage_3_verify_erc',
+                passed ? 'ERC passed (0 errors)' : `ERC failed (${parsed?.error_count ?? '?'} errors)`,
+                passed ? null : `${parsed?.error_count ?? 1} ERC error(s) remaining`
+            );
+        }
     } else if (toolName === 'ecad_edit_pcb' && !isErr) {
         const action = String(args?.action || '').toLowerCase();
         if (action === 'batch' && Array.isArray(parsed?.steps)) {
@@ -273,7 +277,27 @@ export function syncPicoLifecycleFromTool(
             return getPicoLifecycleState(manager);
         }
         const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-        if (['create_board', 'compute_optimal_board_size', 'set_board_size', 'set_copper_layers', 'set_design_rules'].includes(action)) {
+        if (action === 'auto_layout') {
+            const unrouted =
+                typeof data?.unrouted_nets_count === 'number'
+                    ? data.unrouted_nets_count
+                    : typeof data?.routing?.unrouted_nets_count === 'number'
+                      ? data.routing.unrouted_nets_count
+                      : typeof parsed?.unrouted_nets_count === 'number'
+                        ? parsed.unrouted_nets_count
+                        : !explicitFail
+                          ? 0
+                          : null;
+            if (!explicitFail && (unrouted === 0 || unrouted === null)) {
+                setPcb('stage_5_verification_drc_export', 'auto_layout complete -> verify silkscreen, 3D & DRC');
+            } else {
+                setPcb(
+                    'stage_4_signal_routing',
+                    'auto_layout ran',
+                    unrouted && unrouted > 0 ? `${unrouted} unrouted net(s)` : 'auto_layout incomplete'
+                );
+            }
+        } else if (['create_board', 'compute_optimal_board_size', 'set_board_size', 'set_copper_layers', 'set_design_rules'].includes(action)) {
             if (manager.getMode() !== 'pcb' || pcbOrder <= 1) {
                 setPcb('stage_1_board_sync_dfm', `board setup (${action})`);
             }
@@ -284,14 +308,29 @@ export function syncPicoLifecycleFromTool(
             } else {
                 setPcb('stage_1_board_sync_dfm', 'sync blocked', `${oob} out-of-board or sync error`);
             }
-        } else if (['auto_place_board', 'apply_placement_plan', 'check_courtyards', 'place_footprint', 'move_rotate_footprint'].includes(action)) {
+        } else if (['check_courtyards', 'inspect_spatial_map', 'inspect_layer_items', 'check_silkscreen'].includes(action)) {
+            const oob = Number(data?.out_of_board_count ?? 0);
+            const collisions = Number(data?.collision_count ?? data?.overlap_count ?? 0);
+            const clean = !explicitFail && oob === 0 && collisions === 0;
+            if (manager.getMode() === 'pcb' && pcbOrder >= 4 && clean) {
+                setPcb('stage_5_verification_drc_export', `${action} verified clean`);
+            } else if (clean && pcbOrder < 3) {
+                setPcb('stage_3_power_return_planes', 'courtyards clean -> pour planes');
+            } else if (!clean) {
+                setPcb(
+                    pcbOrder >= 4 ? 'stage_5_verification_drc_export' : 'stage_2_floorplan_placement',
+                    `${action} found issues`,
+                    `collisions=${collisions}, oob=${oob}`
+                );
+            }
+        } else if (['auto_place_board', 'apply_placement_plan', 'place_footprint', 'move_rotate_footprint'].includes(action)) {
             const oob = Number(data?.out_of_board_count ?? 0);
             const collisions = Number(data?.collision_count ?? data?.overlap_count ?? 0);
             const unplaced = Array.isArray(data?.unplaced_refs) ? data.unplaced_refs.length : 0;
             const clean = !explicitFail && oob === 0 && collisions === 0 && unplaced === 0;
-            if (clean && ['auto_place_board', 'apply_placement_plan', 'check_courtyards'].includes(action)) {
+            if (clean && ['auto_place_board', 'apply_placement_plan'].includes(action)) {
                 setPcb('stage_3_power_return_planes', 'placement clean -> pour planes');
-            } else {
+            } else if (manager.getMode() !== 'pcb' || pcbOrder <= 2 || !clean) {
                 setPcb(
                     'stage_2_floorplan_placement',
                     `${action} ran`,
@@ -324,6 +363,10 @@ export function syncPicoLifecycleFromTool(
             [
                 'place_silkscreen_refs',
                 'add_board_silkscreen',
+                'add_board_text',
+                'edit_board_text',
+                'delete_board_text',
+                'lint_silkscreen',
                 'auto_silkscreen_and_3d_audit',
                 'export_fastfab_bundle',
                 'audit_evidence',

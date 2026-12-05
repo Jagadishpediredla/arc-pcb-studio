@@ -174,10 +174,10 @@ pub(crate) fn refine_disjoint_blocks_parallel(
     schematic_groups: &[Vec<String>],
 ) -> usize {
     let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(|n| n.get() / 2)
         .unwrap_or(2)
-        .clamp(1, 8);
-    if workers <= 1 || states.len() < 40 {
+        .clamp(1, 4);
+    if workers <= 1 || states.len() < 16 {
         return 0;
     }
 

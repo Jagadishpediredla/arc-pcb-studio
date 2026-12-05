@@ -13,6 +13,7 @@ import { pickPcb3dComponentAtNdc, resolvePcb3dComponentLabel } from './pcb3dPick
 import { applyPcb3dStudioLighting, fitPcb3dStudioShadows, Pcb3dStudioLightingRig } from './pcb3dStudioLighting';
 import { buildFallbackBare3dSlabMesh } from './pcbBareBoardRenderer';
 import { applyCad3dNavMode, applyCadCursorAnchoredZoom, attachCad3dNavigation, Cad3dNavMode, createCad3dDampingTracker } from '../../utils/cad3dNavigation';
+import { createCad3dFramePacer, detectIntegratedWebglGpu } from '../../utils/cad3dFramePacer';
 import { findBestPcbComponentAtPoint, type ResolvedPcbComponentBox } from './pcb2dHighlightRenderer';
 import { InlineTooltip } from '../Common/InlineTooltip';
 
@@ -222,6 +223,7 @@ export const PcbBareBoard3DViewer = forwardRef<Pcb2dLayerStack3DHandle, PcbBareB
             let needsRender = false;
             let isControlsDragging = false;
             const dampingTracker = createCad3dDampingTracker();
+            const framePacer = createCad3dFramePacer(detectIntegratedWebglGpu(renderer));
 
             const renderTick = () => {
                 rafId = 0;
@@ -230,9 +232,18 @@ export const PcbBareBoard3DViewer = forwardRef<Pcb2dLayerStack3DHandle, PcbBareB
                 try {
                     const dampingStep = dampingTracker.step(camera, controls as any, isControlsDragging);
                     if (dampingStep.moved || needsRender) {
-                        needsRender = false;
-                        syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
-                        renderer.render(scene, camera);
+                        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                        const mode = !dampingStep.keepAlive && !isControlsDragging ? 'immediate' : isControlsDragging ? 'interact' : 'animate';
+                        if (framePacer.shouldRender(nowMs, mode)) {
+                            needsRender = false;
+                            syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
+                            const t0 = typeof performance !== 'undefined' ? performance.now() : nowMs;
+                            renderer.render(scene, camera);
+                            const t1 = typeof performance !== 'undefined' ? performance.now() : t0;
+                            framePacer.recordRender(t1, t1 - t0);
+                        } else {
+                            needsRender = true;
+                        }
                     }
                     if ((dampingStep.keepAlive || needsRender) && !rafId) rafId = requestAnimationFrame(renderTick);
                 } finally {

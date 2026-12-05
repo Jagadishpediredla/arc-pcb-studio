@@ -97,9 +97,21 @@ pub fn get_symbol_detail(symbols_dir: &Path, lib_id: &str) -> Result<SymbolDetai
         lib_name,
         find_symbol_library_file,
     )
+    .or_else(|| {
+        let cdn_dir = super::cdn_libs::cdn_symbols_dir();
+        if cdn_dir != symbols_dir && cdn_dir.is_dir() {
+            super::sym_lib_cache::resolve_cached_lib_file(
+                &cdn_dir,
+                lib_name,
+                find_symbol_library_file,
+            )
+        } else {
+            None
+        }
+    })
     .ok_or_else(|| {
         format!(
-            "Symbol library '{}.kicad_sym' not found under {}",
+            "Symbol library '{}.kicad_sym' not found under {} or CDN cache",
             lib_name,
             symbols_dir.display()
         )

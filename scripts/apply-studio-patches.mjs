@@ -312,10 +312,12 @@ patchFile(
   'src/components/Chat/hooks/useChatScrollManager.ts',
   (src) => {
     let out = src;
-    out = out.replace(
-      '    const lastScrollTopRef = useRef<number>(0);',
-      '    const lastScrollTopRef = useRef<number>(0);\n    const lastScrollHeightRef = useRef<number>(0);'
-    );
+    if (!out.includes('const lastScrollHeightRef')) {
+      out = out.replace(
+        '    const lastScrollTopRef = useRef<number>(0);',
+        '    const lastScrollTopRef = useRef<number>(0);\n    const lastScrollHeightRef = useRef<number>(0);'
+      );
+    }
     out = out.replace(
       '        if (!immediate && !isAtBottomRef.current) return;\n        container.scrollTop = container.scrollHeight;',
       '        if (!immediate && !isAtBottomRef.current) return;\n        programmaticScrollUntilRef.current = performance.now() + 120;\n        container.scrollTop = container.scrollHeight;'
@@ -815,7 +817,7 @@ patchFile(
   'src/services/agents/specialists/prompts/pico_schematic_prompt.md',
   (src) => {
     if (src.includes('MINIMUM 30 COMPONENTS RULE')) return src;
-    const anchor = '## 1. Scriptable Declarative `kicad.json` (`arc-kicad-v2`) Engine';
+    const anchor = src.includes('## 2. `arc-kicad-v2` Schema Reference') ? '## 2. `arc-kicad-v2` Schema Reference' : '## 1. Scriptable Declarative `kicad.json` (`arc-kicad-v2`) Engine';
     const rule = '\n- **MINIMUM 30 COMPONENTS RULE (ARC CIRCUIT)**: Every new schematic design in `kicad.json` MUST contain **at least 30 components (`>= 30` components across 4–8 functional blocks)**. Never create a tiny 5–10 component schematic. Always ask `deep_web_search({ mode: "circuit_design" })` for a complete >= 35-component production blueprint and include all major ICs, protection, regulators, debug headers, status LEDs, connectors, and decoupling/pull-up passives.';
     return src.replace(anchor, anchor + rule);
   },
@@ -853,22 +855,33 @@ patchFile(
   'picoWorkspaceContext.ts: enforce >= 30 components and schematic-first completion without unrequested PCB stage push'
 );
 
+// Fix upstream arc-ide buildPicoWorkspaceStatusBlock missing const ecad declaration
 patchFile(
-  'src/services/tools/executor/kicadJsonEditHook.ts',
+  'src/services/agents/specialists/pico/picoWorkspaceContext.ts',
   (src) => {
-    if (src.includes('SCALE REQUIREMENT WARNING')) return src;
-    const oldRet = `            return allWarnAndAudit.length > 0
-                ? \`\${header}\\n\${detail}\\nPost-Compile Linter & Warnings (\${allWarnAndAudit.length}):\\n\${allWarnAndAudit.join('\\n')}\\nAction: Resolve any collision (SCH_LINT_004/020) or power/ground short (ERC-POWER-SHORT/ERC-NET-LABEL-COLLISION) in kicad.json or via ecad_manage_layout.\`
-                : \`\${header}\\n\${detail}\`;`;
-    const newRet = `            const scaleWarning = compCount > 0 && compCount < 30
-                ? \`\\n[SCALE REQUIREMENT WARNING]: Compiled schematic only has \${compCount} components (ARC Circuit requires >= 30 components minimum — never create small 5-15 component circuits!). Immediately expand kicad.json via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and multi-channel I/O blocks so total components >= 30 before finishing.\`
-                : '';
-            return (allWarnAndAudit.length > 0
-                ? \`\${header}\\n\${detail}\\nPost-Compile Linter & Warnings (\${allWarnAndAudit.length}):\\n\${allWarnAndAudit.join('\\n')}\\nAction: Resolve any collision (SCH_LINT_004/020) or power/ground short (ERC-POWER-SHORT/ERC-NET-LABEL-COLLISION) in kicad.json or via ecad_manage_layout.\`
-                : \`\${header}\\n\${detail}\`) + scaleWarning;`;
-    return src.replace(oldRet, newRet);
+    if (src.includes('const ecad = useEcadStore.getState();')) return src;
+    return src.replace(
+      /(export function buildPicoWorkspaceStatusBlock\(\): string \{\s*const snap = computePicoWorkspaceSnapshot\(\);)/,
+      '$1\n  const ecad = useEcadStore.getState();'
+    );
   },
-  'kicadJsonEditHook.ts: warn and nudge Pico if compiled kicad.json has < 30 components'
+  'picoWorkspaceContext.ts: declare ecad store state in buildPicoWorkspaceStatusBlock'
 );
 
-console.log('ARC Circuit studio patches complete.');
+// Support forwarding ContentBlock attachments via remote-chat-request (Home hero composer -> Workspace chat)
+patchFile(
+  'src/components/Chat/hooks/useChatAutoHeal.ts',
+  (src) => {
+    let out = src;
+    out = out.replace(
+      'handleSend: (text: string) => void | Promise<void>;',
+      'handleSend: (text: string, blocks?: any[]) => void | Promise<void>;'
+    );
+    out = out.replace(
+      'const { text } = e.detail;\n            if (text) handleSend(text);',
+      'const { text, blocks } = e.detail || {};\n            if (text || (Array.isArray(blocks) && blocks.length > 0)) handleSend(text || "", blocks);'
+    );
+    return out;
+  },
+  'useChatAutoHeal.ts: forward optional ContentBlock attachments from Home hero composer'
+);

@@ -397,14 +397,19 @@ fn fit_built_frames_impl(
         } else {
             desired_top.clamp(top, (bottom - frame_height).max(top))
         };
-        let mut new_bottom = new_top + frame_height;
+        let mut new_bottom = if grow_height {
+            new_top + frame_height
+        } else {
+            padded_bottom.clamp(new_top + 25.4, bottom)
+        };
         if new_right - new_left + 0.01 < text_width + 7.62
             || new_right - extent.2 + 0.01 < 2.54
             || extent.0 - new_left + 0.01 < 2.54
         {
             (new_left, new_right) = (left, right);
         }
-        if new_bottom - extent.3 + 0.01 < footer || extent.1 - new_top + 0.01 < 10.16 {
+        let min_top_clear = (extent.1 - top).min(8.89);
+        if new_bottom - extent.3 + 0.01 < footer || extent.1 - new_top + 0.01 < min_top_clear {
             (new_top, new_bottom) = (top, bottom);
         }
         expanded |= new_left < left - 0.01

@@ -255,6 +255,11 @@ pub fn start_watching_project(
                         pending.insert(more);
                     }
                     let files: Vec<String> = pending.drain().collect();
+                    // Never trigger Stage 8 3D/2D watcher refreshes while Stages 1..7 are actively
+                    // writing intermediate placement/ECO/routing snapshots (avoids CPU contention & flicker).
+                    if super::pipeline_profiler::is_pipeline_running() {
+                        continue;
+                    }
                     if !files.is_empty() {
                         let renderable = handle_bidirectional_sync(
                             &app,

@@ -70,6 +70,46 @@ export function enrichDrcOutputWithDfm(rawDrc: string, dfmProfile?: string): str
 
         drcObj.dfm_compliance = compliance;
         if (focusTarget) drcObj.focus_target = focusTarget;
+        if (errs > 0 || compliance.unconnectedCount > 0) {
+            const unresolvedPositions: Array<{
+                rule: string;
+                severity: string;
+                desc: string;
+                pos_mm: [number, number] | null;
+                items: string[];
+            }> = [];
+            if (Array.isArray(drcObj.violations)) {
+                for (const v of drcObj.violations) {
+                    if (v?.excluded || unresolvedPositions.length >= 15) continue;
+                    const vItems = Array.isArray(v?.items) ? v.items : [];
+                    const firstWithPos = vItems.find((it: any) => typeof it?.pos_x === 'number' && typeof it?.pos_y === 'number');
+                    unresolvedPositions.push({
+                        rule: String(v?.rule_type || 'drc'),
+                        severity: String(v?.severity || 'error'),
+                        desc: String(v?.description || firstWithPos?.description || 'DRC violation'),
+                        pos_mm: firstWithPos ? [Number(firstWithPos.pos_x), Number(firstWithPos.pos_y)] : null,
+                        items: vItems.slice(0, 4).map((it: any) => String(it?.description || '')).filter(Boolean),
+                    });
+                }
+            }
+            if (Array.isArray(drcObj.unconnected_items)) {
+                for (const u of drcObj.unconnected_items) {
+                    if (unresolvedPositions.length >= 15) break;
+                    const uItems = Array.isArray(u?.items) ? u.items : [];
+                    const firstWithPos = uItems.find((it: any) => typeof it?.pos_x === 'number' && typeof it?.pos_y === 'number');
+                    unresolvedPositions.push({
+                        rule: 'unconnected_items',
+                        severity: 'error',
+                        desc: String(u?.description || 'Unconnected ratsnest items'),
+                        pos_mm: firstWithPos ? [Number(firstWithPos.pos_x), Number(firstWithPos.pos_y)] : null,
+                        items: uItems.slice(0, 4).map((it: any) => String(it?.description || '')).filter(Boolean),
+                    });
+                }
+            }
+            if (unresolvedPositions.length > 0) {
+                drcObj.unresolved_positions = unresolvedPositions;
+            }
+        }
         drcObj.harness_hint =
             errs === 0 && compliance.compliant
                 ? `DRC & DFM (${compliance.profile}) PASS (0 errors). Ready to export Gerbers, Drill, BOM, POS, and 3D STEP/GLB via ecad_export.`
@@ -151,27 +191,27 @@ export function checkPreSyncSchematicGate(input: {
     });
 }
 
+export function drcMatchesPcbPath(cachedDrc: any, pcbPath?: string): boolean {
+    if (!cachedDrc) return false;
+    const drcTarget = String(cachedDrc.target_path || '').replace(/\\/g, '/').toLowerCase();
+    const reqTarget = String(pcbPath || '').replace(/\\/g, '/').toLowerCase();
+    const drcTail = drcTarget.split('/').slice(-2).join('/');
+    const reqTail = reqTarget.split('/').slice(-2).join('/');
+    return (
+        !reqTarget ||
+        !drcTarget ||
+        drcTarget.endsWith(reqTarget) ||
+        reqTarget.endsWith(drcTarget) ||
+        Boolean(drcTail && drcTail === reqTail)
+    );
+}
+
 export function checkPreExportDrcGate(input: {
     target: string;
     pcbPath?: string;
     cachedDrc?: any;
 }): string | null {
-    let relevantDrc: any = null;
-    if (input.cachedDrc) {
-        const drcTarget = String(input.cachedDrc.target_path || '').replace(/\\/g, '/').toLowerCase();
-        const reqTarget = String(input.pcbPath || '').replace(/\\/g, '/').toLowerCase();
-        const drcTail = drcTarget.split('/').slice(-2).join('/');
-        const reqTail = reqTarget.split('/').slice(-2).join('/');
-        if (
-            !reqTarget ||
-            !drcTarget ||
-            drcTarget.endsWith(reqTarget) ||
-            reqTarget.endsWith(drcTarget) ||
-            (drcTail && drcTail === reqTail)
-        ) {
-            relevantDrc = input.cachedDrc;
-        }
-    }
+    const relevantDrc: any = drcMatchesPcbPath(input.cachedDrc, input.pcbPath) ? input.cachedDrc : null;
 
     const decision = evaluatePcbExportGate({
         target: input.target,

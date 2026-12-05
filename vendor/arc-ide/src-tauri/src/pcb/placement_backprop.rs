@@ -48,7 +48,12 @@ pub fn backprop_2d_shelf_sizing(
         let (short_s, long_s) = (cw.min(len), cw.max(len));
         match cl {
             FunctionalCluster::MechanicalLocked => { hole_dia = hole_dia.max(long_s); hole_count += 1; }
-            FunctionalCluster::RfWirelessModule => { rf_w += short_s + gap; rf_h = rf_h.max(long_s); }
+            FunctionalCluster::RfWirelessModule => {
+                let bw = fp.body_width.max(0.8);
+                let bl = fp.body_length.max(0.8);
+                rf_w += bw.min(bl) + gap;
+                rf_h = rf_h.max(bw.max(bl));
+            }
             FunctionalCluster::EdgeConnector => {
                 if top_conn_w == 0.0 || long_s <= 11.0 {
                     top_conn_w += long_s + 1.5;
@@ -60,7 +65,7 @@ pub fn backprop_2d_shelf_sizing(
             }
             FunctionalCluster::UserButton => { bot_btn_w += long_s + 1.6; bot_btn_h = bot_btn_h.max(short_s); }
             _ => {
-                interior_inflated += (cw + gap) * (len + gap);
+                interior_inflated += fp.effective_courtyard_area() + (cw + len) * gap + gap * gap;
                 max_int_w = max_int_w.max(long_s);
                 max_int_h = max_int_h.max(short_s);
             }
@@ -513,7 +518,7 @@ pub(crate) fn run_two_pass_stage_backpropagation(
     };
     let mut total = 0usize;
     let t_bp = std::time::Instant::now();
-    let bp_budget = std::time::Duration::from_millis(800);
+    let bp_budget = std::time::Duration::from_millis(if model.footprints.len() >= 45 { 1150 } else { 850 });
     for round in 0..rounds {
         if t_bp.elapsed() >= bp_budget {
             break;
@@ -590,8 +595,8 @@ pub fn compute_post_placement_backprop_board_size(
         .min_by(|&(aw, ah), &(bw, bh)| (aw * ah).total_cmp(&(bw * bh)))?;
     if model.footprints.len() >= 75 || total_pads >= 240 {
         let bb = BoardGeometryEngine::audit_board_outline(model).bounding_box;
-        let min_w = (bb.width() * 0.93).ceil();
-        let min_h = (bb.height() * 0.93).ceil();
+        let min_w = (bb.width() * 0.84).ceil();
+        let min_h = (bb.height() * 0.84).ceil();
         Some((cand.0.max(min_w), cand.1.max(min_h)))
     } else {
         Some(cand)

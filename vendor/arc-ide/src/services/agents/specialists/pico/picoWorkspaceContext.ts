@@ -177,23 +177,20 @@ export function computePicoWorkspaceSnapshot(): PicoWorkspaceSnapshot {
     recommendedNextAction = `Identity Mismatch: Loaded document belongs to another project. Please load or create the schematic for '${projectName}' before proceeding.`;
   } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
     recommendedNextAction =
-      `Empty workspace/schematic detected (0 components). Call ecad_create_schematic({ project_name: "<descriptive_name>" }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements — request a complete >= 35-50+ component production circuit across 4-8 blocks>" }) in parallel, then author '${kicadJsonPath || "kicad.json"}' with AT LEAST 30 components (>= 30 components minimum) via write_file.`;
+      `Empty schematic (0 parts). Call deep_web_search({ mode: "circuit_design", query }) ONCE -> write '${kicadJsonPath || "others/circuit/kicad.json"}' directly (system CDN auto-hydrates libs/footprints & validates in parallel).`;
   } else if (ercStatus === "NOT_RUN" && hasSch) {
     recommendedNextAction =
-      `MODE B (Loaded File Audit): Inspect '${kicadJsonPath || "others/circuit/kicad.json"}' (auto-extracted from .kicad_sch) or ecad_manage_layout({ action: "list_structure" }), and run ecad_lint_and_repair_schematic + ecad_run_erc.`;
+      `Run ecad_run_erc({ sch_path: "${rootSchPath || ""}", auto_repair: true }) and inspect schematic.`;
   } else if (ercStatus === "FAIL") {
-    recommendedNextAction = `Repair ${ercErrors} schematic ERC/linter error(s) via edit_file on '${kicadJsonPath || "kicad.json"}', ecad_manage_component, ecad_nets, or ecad_lint_and_repair_schematic({ auto_repair: true }), then re-run ecad_run_erc until 0 errors.`;
-  } else if (componentCount > 0 && componentCount < 30) {
-    recommendedNextAction =
-      `WARNING: Current schematic only has ${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand '${kicadJsonPath || "kicad.json"}' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.`;
+    recommendedNextAction = `Fix ${ercErrors} schematic ERC error(s) in '${kicadJsonPath || "kicad.json"}' (or ecad_manage_component / ecad_nets), then re-run ecad_run_erc({ auto_repair: true }).`;
   } else if (!hasPopulatedPcb && ercStatus === "PASS") {
     recommendedNextAction =
-      "ALL GOOD & SCHEMATIC COMPLETED: Schematic ERC is PASS (0 errors) with >= 30 components. Capture schematic visual verification via ecad_snip_view and present the completed design summary. Do NOT manually run PCB stages unless explicitly asked — ARC Circuit automatically synthesizes, places, and routes the PCB directly when the user clicks on the PCB view. If the user later asks to move or tweak a PCB component, use ecad_edit_pcb directly.";
+      `Schematic ERC PASS. Run ecad_edit_pcb({ pcb_path: "${pcbPath || ""}", action: "auto_layout" }) for 1-shot PCB placement, routing & DRC.`;
   } else if (hasPopulatedPcb && drcStatus === "NOT_RUN") {
     recommendedNextAction =
-      `Schematic ERC is PASS (0 errors) and PCB has ${pcbFootprintCount} footprints. Continue PCB stages (auto_place_board -> add_zone GND -> autoroute -> place_silkscreen_refs) and run unified PCB DRC (ecad_run_drc).`;
+      `PCB has ${pcbFootprintCount} parts. Run ecad_run_drc({ pcb_path: "${pcbPath || ""}" }) + ecad_snip_view (include F.CrtYd courtyard overview + copper/3D).`;
   } else if (hasPopulatedPcb && drcStatus === "FAIL") {
-    recommendedNextAction = `Repair ${drcErrors} PCB DRC/connectivity/clearance error(s) using ecad_edit_pcb, then re-run ecad_run_drc until 0 errors.`;
+    recommendedNextAction = `Resolve ${drcErrors} DRC error(s) via ecad_edit_pcb / pcb.json, then re-run ecad_run_drc (or report exact unresolved_positions if blocked).`;
   } else {
     recommendedNextAction =
       "ALL GOOD & COMPLETED: Both Schematic Unified ERC (0 errors) and PCB Unified DRC (0 errors, 0 unrouted nets) pass. Visually inspect 2D & 3D views (ecad_snip_view) and present the final engineering sign-off summary.";
@@ -265,11 +262,12 @@ export function buildPicoWorkspaceStatusBlock(): string {
     `  unified_erc_gate: ${snap.ercStatus} (${snap.ercErrors} errors, ${snap.ercWarnings} warnings)\n` +
     (snap.ercWarningSummary ? `  erc_warnings_detail: ${snap.ercWarningSummary}\n` : "") +
     `  unified_drc_gate: ${snap.drcStatus} (${snap.drcErrors} errors, ${snap.drcWarnings} warnings)\n` +
+    (ecad.autoLayoutProgress ? `  auto_layout_live: RUNNING stage ${ecad.autoLayoutProgress.stage}/${ecad.autoLayoutProgress.totalStages} "${ecad.autoLayoutProgress.label}"\n` : "") +
+    `  pcb_config: side=${ecad.pcbPlacementSideMode} | density=${ecad.pcbPlacementDensityMode} | layers=${ecad.pcbCopperLayersMode}\n` +
     `  completion_gate: ${completionStatusText}\n` +
     (gateChecklist ? `${gateChecklist}\n` : "") +
     (pcbGateChecklist ? `${pcbGateChecklist}\n` : "") +
-    `  fast_path_order: [1:run_script/batch_lookup, 2:kicad.json_or_run_pcb_script, 3:summarize_board_sections+inspect_spatial_map, 4:ecad_run_erc/ecad_run_drc+ecad_snip_view]\n` +
-    `  extra_tool_servers: [arc-stages(schematic/ERC/snip), arc-pcb(ecad_edit_pcb/ecad_run_drc/ecad_export), arc-3d(ecad_visualize/snip_ui)]\n` +
+    `  fast_path_order: [1:deep_web_search(circuit_design), 2:write_file(kicad.json), 3:ecad_run_erc(auto_repair)+ecad_snip_view, 4:ecad_edit_pcb(auto_layout)->pcb.json/silk_tweaks->ecad_snip_view(F.CrtYd+3D)+ecad_run_drc]\n` +
     `  next_action_directive: ${snap.recommendedNextAction}\n` +
     `</pico_workspace_status>\n` +
     formatCompactDesignMemoryBlock(getActiveProjectKey()) + '\n'

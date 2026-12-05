@@ -59,6 +59,67 @@ const POLY_HEAD = `<style>html,body{background-color:var(--bg-card)!important;co
 
 export const ARC_IFRAME_BRIDGE_SCRIPT = `
 <script>
+(function() {
+    var _origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+    var _origCaf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+    if (!_origRaf || !_origCaf) return;
+    var _hostVisible = true;
+    var _nextId = 1;
+    var _pausedQueue = [];
+    var _activeHandles = Object.create(null);
+    function _isVisible() {
+        return _hostVisible && !document.hidden && window.innerWidth > 2 && window.innerHeight > 2;
+    }
+    function _flushPaused() {
+        if (!_isVisible() || _pausedQueue.length === 0) return;
+        var batch = _pausedQueue.splice(0, _pausedQueue.length);
+        for (var i = 0; i < batch.length; i++) {
+            var item = batch[i];
+            if (!item.cancelled) {
+                (function(it) {
+                    _activeHandles[it.id] = _origRaf(function(ts) {
+                        delete _activeHandles[it.id];
+                        if (!it.cancelled) it.cb(ts);
+                    });
+                })(item);
+            }
+        }
+    }
+    window.requestAnimationFrame = function(cb) {
+        if (typeof cb !== 'function') return 0;
+        var id = _nextId++;
+        if (_isVisible()) {
+            _activeHandles[id] = _origRaf(function(ts) {
+                delete _activeHandles[id];
+                cb(ts);
+            });
+        } else {
+            _pausedQueue.push({ id: id, cb: cb, cancelled: false });
+        }
+        return id;
+    };
+    window.cancelAnimationFrame = function(id) {
+        if (_activeHandles[id] !== undefined) {
+            _origCaf(_activeHandles[id]);
+            delete _activeHandles[id];
+            return;
+        }
+        for (var i = 0; i < _pausedQueue.length; i++) {
+            if (_pausedQueue[i].id === id) {
+                _pausedQueue[i].cancelled = true;
+                break;
+            }
+        }
+    };
+    window.addEventListener('message', function(e) {
+        if (e && e.data && e.data.type === 'arc-host-visibility') {
+            _hostVisible = Boolean(e.data.visible);
+            if (_hostVisible) _flushPaused();
+        }
+    });
+    document.addEventListener('visibilitychange', _flushPaused);
+    window.addEventListener('resize', _flushPaused);
+})();
   (function() {
     window.ARC = window.ARC || {};
     var _arcThemeCbs = [];

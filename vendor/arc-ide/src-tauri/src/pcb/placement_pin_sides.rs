@@ -460,7 +460,8 @@ pub(crate) fn pack_passives_to_pin_sides_with_groups(
     // Pass 1 refines sibling shunt passives & multi-link chains around settled neighbors.
     for pass in 0..2 {
         let t_pin_pass = std::time::Instant::now();
-        let pin_pass_budget = std::time::Duration::from_millis(900);
+        let pin_pass_budget = std::time::Duration::from_millis(420);
+        let pass_start_packed = packed;
         for &(si, _) in &passive_order {
             if t_pin_pass.elapsed() >= pin_pass_budget {
                 break;
@@ -719,8 +720,10 @@ pub(crate) fn pack_passives_to_pin_sides_with_groups(
                 let anchor_x = secondary.map(|(_, s)| 0.5 * (primary_pad.x + s.x)).unwrap_or(primary_pad.x);
                 let anchor_y = secondary.map(|(_, s)| 0.5 * (primary_pad.y + s.y)).unwrap_or(primary_pad.y);
                 let pocket_step = step.max(0.5);
-                for (ax, ay) in [(anchor_x, anchor_y), (primary_pad.x, primary_pad.y)] {
-                    for ring in 1..=14 {
+                let anchors: [(f64, f64); 2] = [(anchor_x, anchor_y), (primary_pad.x, primary_pad.y)];
+                let anchor_count = if (anchor_x - primary_pad.x).hypot(anchor_y - primary_pad.y) > 1.2 { 2 } else { 1 };
+                for &(ax, ay) in &anchors[..anchor_count] {
+                    for ring in 1..=10 {
                         let r = ring as f64 * pocket_step;
                         for (dx, dy) in [
                             (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0),
@@ -745,6 +748,9 @@ pub(crate) fn pack_passives_to_pin_sides_with_groups(
                 sp_grid.update(si, courtyard_box(states[si].x, states[si].y, states[si].rot, fp));
                 packed += 1;
             }
+        }
+        if packed == pass_start_packed {
+            break;
         }
     }
     packed

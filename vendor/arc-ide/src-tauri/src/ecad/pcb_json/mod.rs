@@ -178,6 +178,14 @@ pub fn decompile_pcb_to_pcb_json_with_board(
             layer: fp.layer.clone(),
             locked: fp.locked || existing_locked.get(&fp.reference).copied().unwrap_or(false),
             island: ref_to_island.get(&fp.reference).cloned(),
+            w_mm: {
+                let w = if fp.courtyard_width > 0.05 { fp.courtyard_width } else { fp.body_width };
+                if w > 0.05 { Some(round3(w)) } else { None }
+            },
+            h_mm: {
+                let h = if fp.courtyard_length > 0.05 { fp.courtyard_length } else { fp.body_length };
+                if h > 0.05 { Some(round3(h)) } else { None }
+            },
         })
         .collect();
     components.sort_by(|a, b| a.reference.cmp(&b.reference));
@@ -191,6 +199,27 @@ pub fn decompile_pcb_to_pcb_json_with_board(
             clearance_mm: round3(z.clearance),
             priority: z.priority,
             keepout: z.is_keepout,
+        })
+        .collect();
+
+    let silkscreen: Vec<PcbSilkTextSpec> = board
+        .silk_texts
+        .iter()
+        .filter(|t| {
+            t.category == "user"
+                && !t.text.trim().is_empty()
+                && matches!(
+                    t.layer.as_str(),
+                    "F.SilkS" | "B.SilkS" | "F.Silkscreen" | "B.Silkscreen"
+                )
+        })
+        .map(|t| PcbSilkTextSpec {
+            text: t.text.clone(),
+            x: round3(t.x),
+            y: round3(t.y),
+            rot: round3(t.rotation),
+            layer: if t.layer.starts_with("B.") { "B.SilkS".to_string() } else { "F.SilkS".to_string() },
+            size_mm: round3(t.height.max(0.4)),
         })
         .collect();
 
@@ -224,6 +253,7 @@ pub fn decompile_pcb_to_pcb_json_with_board(
         islands,
         components,
         zones,
+        silkscreen,
         stats: Some(PcbStatsSummary {
             footprint_count: board.footprints.len(),
             net_count: board.nets.len(),
@@ -468,11 +498,75 @@ pub fn lint_and_sync_pcb_json(
     }
     let applied_moves = worker_moves.len();
     if !worker_moves.is_empty() {
-        let _ = super::mcp_pcb::pcb_edit(
-            &pcb_path,
-            "apply_placement_plan",
-            &json!({ "moves": worker_moves }),
-        )?;
+        let raw_pcb = fs::read_to_string(&pcb_path)
+            .map_err(|e| format!("Failed reading .kicad_pcb '{}': {e}", pcb_path.display()))?;
+        let transforms: Vec<crate::pcb::transform_engine::FootprintTransformRequest> = worker_moves
+            .iter()
+            .filter_map(|m| {
+                let reference = m.get("reference")?.as_str()?.to_string();
+                let x = m.get("x")?.as_f64()?;
+                let y = m.get("y")?.as_f64()?;
+                let rotation = m.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
+                let side = m.get("layer").and_then(Value::as_str).map(|l| {
+                    if l.starts_with("B.") || l.eq_ignore_ascii_case("bottom") {
+                        "bottom".to_string()
+                    } else {
+                        "top".to_string()
+                    }
+                });
+                Some(crate::pcb::transform_engine::FootprintTransformRequest {
+                    reference,
+                    x,
+                    y,
+                    rotation,
+                    side,
+                })
+            })
+            .collect();
+        let (patched, _, _, _, _, _) =
+            crate::pcb::transform_engine::apply_atomic_footprint_transforms_to_pcb_text(
+                &raw_pcb,
+                &transforms,
+                false,
+            );
+        if patched != raw_pcb {
+            fs::write(&pcb_path, &patched)
+                .map_err(|e| format!("Failed writing .kicad_pcb '{}': {e}", pcb_path.display()))?;
+        }
+    }
+
+    // 2b. Sync silkscreen texts declared in pcb.json (adds any newly added silkscreen entries cleanly)
+    if !doc.silkscreen.is_empty() {
+        let existing_silks: HashSet<(String, String)> = current_board
+            .as_ref()
+            .map(|b| {
+                b.silk_texts
+                    .iter()
+                    .filter(|t| t.category == "user")
+                    .map(|t| {
+                        let lay = if t.layer.starts_with("B.") { "B.SilkS" } else { "F.SilkS" };
+                        (t.text.clone(), lay.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for s in &doc.silkscreen {
+            let lay = if s.layer.starts_with("B.") { "B.SilkS" } else { "F.SilkS" };
+            if !s.text.trim().is_empty() && !existing_silks.contains(&(s.text.clone(), lay.to_string())) {
+                let _ = super::mcp_pcb_sexpr_ops::execute_edit_pcb_sexpr(
+                    &pcb_path,
+                    &json!({
+                        "op": "add_text",
+                        "text": s.text,
+                        "x_mm": s.x,
+                        "y_mm": s.y,
+                        "rotation_deg": s.rot,
+                        "layer": lay,
+                        "size_mm": s.size_mm,
+                    }),
+                );
+            }
+        }
     }
 
     // 3. Optional parallelized Rust SA + OBB auto-placement

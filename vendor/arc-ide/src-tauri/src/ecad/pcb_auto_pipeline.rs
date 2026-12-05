@@ -799,7 +799,7 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                     "density_mode": resolved_density,
                     "edge_margin_mm": edge_margin_mm,
                     "courtyard_gap_mm": courtyard_gap_mm,
-                    "grid_step_mm": 0.1,
+                    "grid_step_mm": if model_cur.footprints.len() >= 45 { 0.25 } else { 0.1 },
                     "anneal_seeds": 1,
                     "apply": true,
                     "force_apply": false
@@ -977,6 +977,7 @@ pub fn run_full_pcb_auto_pipeline_with_options(
     let mut polish_detail_str: Option<String> = None;
     let mut final_cu_layers = active_cu_layers;
     if root_sch_path.is_file() {
+        let mega_board = pre_fp_cnt >= 160 || pre_routable_nets >= 120;
         let very_dense_board = pre_fp_cnt >= 75 || pre_routable_nets >= 55;
         let dense_board = pre_fp_cnt >= 42 || pre_routable_nets >= 30;
         let autoroute_params = if incremental_copper_mode {
@@ -1017,9 +1018,9 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                 "skip_external_drc": true,
                 "skip_post_chamfer": true,
                 "skip_post_sync": true,
-                "max_passes": if very_dense_board { 16 } else if dense_board { 12 } else { 8 },
+                "max_passes": if mega_board { 20 } else if very_dense_board { 16 } else if dense_board { 12 } else { 8 },
                 "multi_start": 1,
-                "timeout_secs": if very_dense_board { 32 } else if dense_board { 22 } else { 14 }
+                "timeout_secs": if mega_board { 44 } else if very_dense_board { 30 } else if dense_board { 20 } else { 14 }
             })
         };
         let route_res = super::mcp_pcb::pcb_edit(
@@ -1074,9 +1075,9 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                         "skip_external_drc": true,
                         "skip_post_chamfer": true,
                         "skip_post_sync": true,
-                        "max_passes": if very_dense_board { 14 } else { 10 },
+                        "max_passes": if very_dense_board { 16 } else { 12 },
                         "multi_start": 1,
-                        "timeout_secs": if very_dense_board { 28 } else { 16 }
+                        "timeout_secs": if very_dense_board { 30 } else { 20 }
                     }),
                 ) {
                     applied = four_res.get("applied").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1153,7 +1154,9 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                     }
                 }
             }
-            let should_expand = !promoted_layers;
+            // When promoting 4L -> 6L with >= 4 unrouted nets, F.Cu fine-pitch pin congestion
+            // needs gentle channel widening alongside the extra inner layers so we solve in 1 ECO pass.
+            let should_expand = !promoted_layers || (active_cu_layers >= 6 && prev_unrouted >= 4);
             if should_expand {
                 expanded_for_current_layers = true;
                 if let Ok(info) = super::mcp_pcb::pcb_get_board_info(&target) {
@@ -1198,8 +1201,8 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                 4,
                 &format!("FastRoute {}L Autorouting (ECO {})", active_cu_layers, eco_tier),
             );
-            let eco_passes = if very_dense_board { 16 } else if eco_tier == 1 { 12 } else { 16 };
-            let eco_timeout = if very_dense_board { 28 } else if eco_tier == 1 { 20 } else { 26 };
+            let eco_passes = if mega_board { 20 } else if very_dense_board { 16 } else if eco_tier == 1 { 12 } else { 16 };
+            let eco_timeout = if mega_board { 40 } else if very_dense_board { 30 } else if eco_tier == 1 { 20 } else { 26 };
             if let Ok(eco_res) = super::mcp_pcb::pcb_edit(
                 &target,
                 "autoroute",

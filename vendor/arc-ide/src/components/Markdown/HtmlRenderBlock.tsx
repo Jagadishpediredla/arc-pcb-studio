@@ -228,6 +228,33 @@ export const HtmlRenderBlock: React.FC<HtmlRenderBlockProps> = ({
     return () => observer.disconnect();
   }, []);
 
+  const isVisibleRef = useRef<boolean>(true);
+  useEffect(() => {
+    const el = iframeRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const vis = isFullscreenRef.current || Boolean(entries[0]?.isIntersecting);
+        isVisibleRef.current = vis;
+        try {
+          el.contentWindow?.postMessage({ type: 'arc-host-visibility', visible: vis }, '*');
+        } catch {}
+      },
+      { threshold: 0 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [reloadKey, viewMode]);
+
+  useEffect(() => {
+    if (isFullscreen) {
+      isVisibleRef.current = true;
+      try {
+        iframeRef.current?.contentWindow?.postMessage({ type: 'arc-host-visibility', visible: true }, '*');
+      } catch {}
+    }
+  }, [isFullscreen]);
+
   const handleCopy = () => {
     copyToClipboard(cleanContent);
     setCopied(true);
@@ -426,6 +453,10 @@ export const HtmlRenderBlock: React.FC<HtmlRenderBlockProps> = ({
                   try {
                     iframeRef.current?.contentWindow?.postMessage(
                       { type: "arc-theme-sync", vars: readHostThemeVars() },
+                      "*"
+                    );
+                    iframeRef.current?.contentWindow?.postMessage(
+                      { type: "arc-host-visibility", visible: isFullscreenRef.current || isVisibleRef.current },
                       "*"
                     );
                   } catch {}

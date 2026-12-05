@@ -1,9 +1,13 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { ArrowRight, FolderOpen, Layers, Loader2, Plus, Send } from 'lucide-react';
+import { ArrowRight, Cpu, FolderOpen, Layers, Loader2, Plus } from 'lucide-react';
+import arcWordmark from '@arc-ide/assets/arc_wordmark.png';
+import { ChatInputArea } from '@arc-ide/components/Chat/ChatInputArea';
+import { useModelStore } from '@arc-ide/store/ModelStore';
+import type { ContentBlock } from '@arc-ide/utils/tokenization';
 import { EXAMPLE_PCB_PROJECTS, type ExamplePcbEntry } from '../data/exampleProjects';
 
 interface ArcCircuitHomePageProps {
-  onSubmitPrompt: (prompt: string) => void;
+  onSubmitPrompt: (prompt: string, blocks?: ContentBlock[]) => void;
   onOpenExampleSchematic: (id: string) => Promise<void>;
   onAutoDesignExample: (id: string, hasPrebuiltPcb: boolean) => Promise<void>;
   onOpenLocalProject: () => Promise<void>;
@@ -16,6 +20,11 @@ interface FloatingExampleCardProps {
   onOpenSchematic: (id: string) => void;
   onAutoDesign: (id: string, hasPrebuiltPcb: boolean) => void;
 }
+
+const noop = () => {};
+const EMPTY_FILES: Array<{ path: string; name: string }> = [];
+const EMPTY_LOGS: string[] = [];
+const EMPTY_QUEUE: Array<{ id: string; text: string; blocks?: ContentBlock[] }> = [];
 
 const FloatingExampleCard: React.FC<FloatingExampleCardProps> = React.memo(
   ({ item, busyAction, onOpenSchematic, onAutoDesign }) => {
@@ -139,27 +148,18 @@ export const ArcCircuitHomePage: React.FC<ArcCircuitHomePageProps> = ({
   onOpenLocalProject,
   onOpenBlankWorkspace,
 }) => {
-  const [prompt, setPrompt] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectedModel = useModelStore((s) => s.selectedModel);
+  const availableModels = useModelStore((s) => s.availableModels);
+  const setSelectedModel = useModelStore((s) => s.setSelectedModel);
 
-  const handleSend = useCallback(() => {
-    const trimmed = prompt.trim();
-    if (!trimmed) {
-      inputRef.current?.focus();
-      return;
-    }
-    onSubmitPrompt(trimmed);
-  }, [prompt, onSubmitPrompt]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        handleSend();
-      }
+  const handleHeroSend = useCallback(
+    (text: string, blocks?: ContentBlock[]) => {
+      const trimmed = (text || '').trim();
+      if (!trimmed && (!blocks || blocks.length === 0)) return;
+      onSubmitPrompt(trimmed, blocks);
     },
-    [handleSend]
+    [onSubmitPrompt]
   );
 
   const runCardAction = useCallback(async (key: string, fn: () => Promise<void>) => {
@@ -194,54 +194,87 @@ export const ArcCircuitHomePage: React.FC<ArcCircuitHomePageProps> = ({
       <div className="arc-home-grid-texture pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
       <div className="arc-home-grain pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
 
-      <div className="relative z-10 max-w-[1240px] mx-auto px-8 pt-9 pb-14 flex flex-col gap-10">
-        {/* Floating Hero Command Capsule */}
-        <section className="max-w-[780px] w-full mx-auto">
-          <div className="arc-hero-command w-full rounded-[20px] p-4">
-            <textarea
-              ref={inputRef}
-              id="home-chat-input"
-              rows={2}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Describe a PCB to design..."
-              className="w-full resize-none bg-transparent text-[14.5px] leading-[1.6] tracking-[0.01em] text-[#F8FAFC] placeholder-[#64748B] outline-none border-0 px-1"
+      <div className="relative z-10 max-w-[1240px] mx-auto px-8 pt-8 pb-14 flex flex-col gap-10">
+        {/* ARC IDE Empty Chat Hero: Centered Wordmark + Complete Chat Window + Quick Actions */}
+        <section className="flex flex-col items-center justify-center text-center w-full max-w-[820px] mx-auto pt-4 pb-2 relative z-20">
+          <div className="flex flex-col items-center justify-center mb-6 select-none relative">
+            <img
+              src={arcWordmark}
+              alt="ARC"
+              draggable={false}
+              className="w-[240px] sm:w-[290px] md:w-[330px] h-auto object-contain select-none pointer-events-none drop-shadow-[0_10px_30px_rgba(0,0,0,0.65)] relative z-10"
             />
-            <div className="flex items-center justify-between pt-3 mt-1.5 border-t border-white/[0.06]">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void runCardAction('local-open', onOpenLocalProject)}
-                  disabled={busyAction !== null}
-                  className="arc-glass-btn h-8 px-3.5 rounded-[10px] text-[#CBD5E1] hover:text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#7DD3FC]" />
-                  <span>Open Project</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenBlankWorkspace}
-                  className="arc-glass-btn h-8 px-3.5 rounded-[10px] text-[#CBD5E1] hover:text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#94A3B8]" />
-                  <span>Blank</span>
-                </button>
-              </div>
-              <button
-                id="home-chat-send"
-                type="button"
-                onClick={handleSend}
-                className="arc-primary-btn h-8 px-4 rounded-[10px] text-white text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer border-0 whitespace-nowrap shrink-0"
-              >
-                <span>Start Design</span>
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <span className="font-spacex text-[11px] tracking-[0.34em] text-[#94A3B8]/85 mt-1.5 select-none uppercase">
+              Circuit
+            </span>
+          </div>
+
+          <div
+            data-testid="arc-home-chat-window"
+            className="w-full mb-5 relative text-left"
+            style={{ textAlign: 'left' }}
+          >
+            <ChatInputArea
+              variant="default"
+              isActive={true}
+              isHeroState={true}
+              sessionId="arc-circuit-home-hero"
+              projectId="arc-circuit-standalone"
+              chatHistory={[]}
+              sidebarId="circuit"
+              specialistAgentId="PICO"
+              onSend={handleHeroSend}
+              onStop={noop}
+              onStartLive={noop}
+              isLoading={false}
+              fileMetadata={EMPTY_FILES}
+              terminalLogs={EMPTY_LOGS}
+              queuedComments={EMPTY_QUEUE}
+              onDeleteComment={noop}
+              onEditComment={noop}
+              onSendImmediateComment={noop}
+              onAddToQueue={noop}
+              selectedModel={selectedModel}
+              availableModels={availableModels}
+              onModelChange={setSelectedModel}
+            />
+          </div>
+
+          {/* Quick Actions (matches ARC IDE empty chat suggestion pills bar) */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5 max-w-[680px]">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void runCardAction('local-open', onOpenLocalProject)}
+              className="arc-glass-btn px-3.5 py-1.5 rounded-xl text-[12px] font-medium text-[#E2E8F0] hover:text-white transition-all flex items-center gap-2 cursor-pointer border-0 shadow-sm whitespace-nowrap shrink-0"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+              <span>Open Project</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBlankWorkspace}
+              className="arc-glass-btn px-3.5 py-1.5 rounded-xl text-[12px] font-medium text-[#E2E8F0] hover:text-white transition-all flex items-center gap-2 cursor-pointer border-0 shadow-sm whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#94A3B8]" />
+              <span>Blank Workspace</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onSubmitPrompt(
+                  'Design a production 4-layer industrial CAN-bus & RS485 STM32 controller PCB with isolated power stage and protection'
+                )
+              }
+              className="arc-glass-btn px-3.5 py-1.5 rounded-xl text-[12px] font-medium text-[#E2E8F0] hover:text-white transition-all flex items-center gap-2 cursor-pointer border-0 shadow-sm whitespace-nowrap shrink-0"
+            >
+              <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Design Industrial Controller</span>
+            </button>
           </div>
         </section>
 
-        {/* Floating 3D PCB Examples Grid */}
+        {/* Bottom Example PCBs Grid (3D hardware showcase cards) */}
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between px-0.5">
             <h2 className="text-[13px] font-medium text-[#94A3B8] tracking-[0.02em] m-0">

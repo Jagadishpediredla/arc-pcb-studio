@@ -275,14 +275,35 @@ pub async fn ecad_lint_and_sync_kicad_json(
                     }
                 }
                 if !lib_ids.is_empty() || !fp_ids.is_empty() {
-                    let _ = crate::ecad::cdn_libs::hydrate_libraries_parallel(
-                        &lib_ids,
-                        &fp_ids,
-                        sdir,
-                        fdir,
-                        std::time::Duration::from_secs(8),
-                    )
-                    .await;
+                    let cdn_sym_dir = crate::ecad::cdn_libs::cdn_symbols_dir();
+                    let cdn_fp_dir = crate::ecad::cdn_libs::cdn_footprints_dir();
+                    let missing_libs: Vec<String> = lib_ids
+                        .into_iter()
+                        .filter(|id| {
+                            let Some((lib, _)) = id.split_once(':') else { return false; };
+                            let fname = format!("{}.kicad_sym", lib.trim());
+                            !sdir.join(&fname).is_file() && !cdn_sym_dir.join(&fname).is_file()
+                        })
+                        .collect();
+                    let missing_fps: Vec<String> = fp_ids
+                        .into_iter()
+                        .filter(|fp| {
+                            let Some((lib, name)) = fp.split_once(':') else { return false; };
+                            let rel = PathBuf::from(format!("{}.pretty", lib.trim()))
+                                .join(format!("{}.kicad_mod", name.trim()));
+                            !fdir.join(&rel).is_file() && !cdn_fp_dir.join(&rel).is_file()
+                        })
+                        .collect();
+                    if !missing_libs.is_empty() || !missing_fps.is_empty() {
+                        let _ = crate::ecad::cdn_libs::hydrate_libraries_parallel(
+                            &missing_libs,
+                            &missing_fps,
+                            &cdn_sym_dir,
+                            &cdn_fp_dir,
+                            std::time::Duration::from_secs(10),
+                        )
+                        .await;
+                    }
                 }
             }
         }

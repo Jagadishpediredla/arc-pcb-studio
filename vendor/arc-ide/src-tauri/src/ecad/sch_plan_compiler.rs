@@ -221,6 +221,29 @@ fn compile_single_sheet_plan(
     if blocks_input.is_empty() {
         return Err("Provide at least one block in one schematic plan.".into());
     }
+    // Pre-warm unique symbols in parallel so block planning + placement hits DashMap cache instantaneously.
+    let mut unique_libs: BTreeSet<String> = BTreeSet::new();
+    for b in blocks_input {
+        for part in &b.components {
+            if !part.lib_id.trim().is_empty() {
+                unique_libs.insert(part.lib_id.trim().to_string());
+            }
+        }
+    }
+    if unique_libs.len() > 1 {
+        let lib_vec: Vec<String> = unique_libs.into_iter().collect();
+        std::thread::scope(|s| {
+            let workers = lib_vec.len().min(8);
+            let chunk_size = (lib_vec.len() + workers - 1) / workers;
+            for chunk in lib_vec.chunks(chunk_size.max(1)) {
+                s.spawn(move || {
+                    for lib_id in chunk {
+                        let _ = super::sym_lib::get_symbol_detail(symbols, lib_id);
+                    }
+                });
+            }
+        });
+    }
     let mut blocks_owned = blocks_input.to_vec();
     auto_populate_power_flags(symbols, &mut blocks_owned);
     let blocks = blocks_owned.as_slice();
@@ -345,7 +368,19 @@ fn compile_single_sheet_plan(
             .or(block.block_id.as_deref())
             .unwrap_or(&fallback_name);
         let mut spec = block.clone();
-        if let Some(explicit_bounds) = spec.bounds {
+        if let Some(mut explicit_bounds) = spec.bounds {
+            let [pw, ph] = super::sch_sheet_planner::paper_size_mm(chosen_paper);
+            if !chosen_paper.eq_ignore_ascii_case("A4")
+                && explicit_bounds[2] > pw - 131.0
+                && explicit_bounds[3] > ph - 49.0
+                && explicit_bounds[1] < ph - 110.0
+            {
+                let safe_y2 = super::sch_ast::snap_127(ph - 50.8);
+                if safe_y2 - explicit_bounds[1] >= 50.8 {
+                    explicit_bounds[3] = safe_y2;
+                    spec.bounds = Some(explicit_bounds);
+                }
+            }
             let heading = super::sch_sheet_planner::format_block_heading(idx, name);
             spec.title = Some(heading.clone());
             if !rect_exists_near(draft, explicit_bounds) {
@@ -372,8 +407,6 @@ fn compile_single_sheet_plan(
         let mut receipt = match build_block_with_fallback(draft, symbols, &spec, Some(&cross_block_nets)) {
             Err(error) if allow_row_retry
                 && planned_frames.is_some()
-                && original_source.is_none()
-                && !path.exists()
                 && block.row.is_some()
                 && (error.starts_with("No clear wire and label lane")
                     || error.starts_with("Passive bank needs more vertical routing space")
@@ -644,24 +677,59 @@ pub(super) fn compile_schematic_plan_impl(
         all_receipts.extend(root_receipts);
     }
 
-    for sheet in &opts.sheets {
-        if sheet.blocks.is_empty() {
-            continue;
+    let active_sheets: Vec<(std::path::PathBuf, &HierarchicalSheetBuildSpec)> = opts
+        .sheets
+        .iter()
+        .filter(|sheet| !sheet.blocks.is_empty())
+        .map(|sheet| {
+            let child_file = sanitize_child_filename(&sheet.name, &sheet.filename);
+            (folder.join(child_file), sheet)
+        })
+        .collect();
+    let unique_targets: BTreeSet<&Path> = active_sheets.iter().map(|(p, _)| p.as_path()).collect();
+    if active_sheets.len() > 1 && unique_targets.len() == active_sheets.len() {
+        let results: Vec<Result<Vec<BlockBuildResult>, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = active_sheets
+                .iter()
+                .map(|(child_path, sheet)| {
+                    s.spawn(move || {
+                        compile_single_sheet_plan(
+                            child_path,
+                            symbols,
+                            &sheet.blocks,
+                            sheet.paper.as_deref().or(Some(chosen_paper)),
+                            Some(&sheet.name),
+                            opts.compact_frames,
+                            &[],
+                            false,
+                            true,
+                        )
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("Child sheet compiler thread panicked".into())))
+                .collect()
+        });
+        for res in results {
+            all_receipts.extend(res?);
         }
-        let child_file = sanitize_child_filename(&sheet.name, &sheet.filename);
-        let child_path = folder.join(&child_file);
-        let child_receipts = compile_single_sheet_plan(
-            &child_path,
-            symbols,
-            &sheet.blocks,
-            sheet.paper.as_deref().or(Some(chosen_paper)),
-            Some(&sheet.name),
-            opts.compact_frames,
-            &[],
-            false,
-            true,
-        )?;
-        all_receipts.extend(child_receipts);
+    } else {
+        for (child_path, sheet) in active_sheets {
+            let child_receipts = compile_single_sheet_plan(
+                &child_path,
+                symbols,
+                &sheet.blocks,
+                sheet.paper.as_deref().or(Some(chosen_paper)),
+                Some(&sheet.name),
+                opts.compact_frames,
+                &[],
+                false,
+                true,
+            )?;
+            all_receipts.extend(child_receipts);
+        }
     }
 
     Ok(all_receipts)

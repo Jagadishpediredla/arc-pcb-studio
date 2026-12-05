@@ -7,6 +7,7 @@ import { ToolDefinition } from '../../../types';
 import { getPcbStage, PcbStageId } from './pcbStages';
 
 export const PCB_EDIT_ACTIONS = [
+    'auto_layout',
     'batch',
     'create_board',
     'sync_from_schematic',
@@ -19,6 +20,7 @@ export const PCB_EDIT_ACTIONS = [
     'nudge_footprint',
     'align_footprints',
     'flip_footprint',
+    'transform_components',
     'auto_place_board',
     'apply_placement_plan',
     'route_trace',
@@ -89,7 +91,7 @@ export const PCB_STAGE_TOOLS: ToolDefinition[] = [
     {
         name: 'ecad_edit_pcb',
         description:
-            'Create, sync netlist from schematic, configure outline/layers/rules, place footprints, route tracks, pour zones via pcbnew, OR run ARC native Rust 14-rule AST linting, 5-gate verification, bounded auto-repair, and FastFab bundles. BATCH FIRST: use `action: "batch"` with `steps: [{ action, params }, ...]` (up to 20 steps) to combine setup, multi-move, or plane+via sequences into ONE call.',
+            'PRIMARY PCB Layout & Manipulation Tool. Start new PCBs with `action: "auto_layout"` (matches the UI Auto Layout button: syncs netlist, sizes board, places, pours GND, routes 45-deg copper, places silkscreen, runs DRC + 3D GLB; optional params: side_mode ["top_only"|"double_sided"], density_mode ["compact"|"balanced"|"relaxed"], copper_layers_mode ["auto"|"2"|"4"|"6"]). Use `move_rotate_footprint` / `nudge_footprint` / `flip_footprint` / `transform_components` (`reroute: true` optional) for per-part adjustments, `add_board_text` / `edit_board_text` / `delete_board_text` / `inspect_layer_items` for silkscreen/company labels, `decompile_pcb_json` / `sync_pcb_json` for pcb.json, or `batch` (up to 20 steps).',
         parameters: {
             type: 'object',
             required: ['pcb_path', 'action'],
@@ -98,12 +100,12 @@ export const PCB_STAGE_TOOLS: ToolDefinition[] = [
                 action: {
                     type: 'string',
                     enum: [...PCB_EDIT_ACTIONS],
-                    description: 'PCB mutation, ARC verification action, or "batch" for sequential multi-step execution.',
+                    description: 'Use "auto_layout" for 1-shot complete PCB build, component/text/layer ops for targeted tweaks, or "batch".',
                 },
                 params: {
                     type: 'object',
                     description:
-                        'Action parameters (sch_path, width_mm, height_mm, layers, ref, refs, footprint_id, x_mm, y_mm, dx_mm, dy_mm, d_rotation_deg, mode [horizontal|vertical|distribute_x|distribute_y|stack], target_side, rotation_deg, side_mode [auto|top_only|double_sided], edge_margin_mm, courtyard_gap_mm, constraints [{ref,edge,side,rotation_deg}], title, revision, subtitle, text, layer [F.Cu|B.Cu|F.Mask|B.Mask|F.SilkS|B.SilkS], labels [{text,x_mm,y_mm,layer,height_mm}], op [add_text|edit_text|delete_text|nudge_footprint|rotate_footprint|align_footprints|set_net_class_width|delete_traces|read_summary], miter_mm, net_name, x1_mm, y1_mm, x2_mm, y2_mm, drill_mm, clearance_mm, dfm_profile). autoroute executes embedded in-process Rust FastRoute (multi-start parallel optimizer + diff_pairs + length_groups) + strict 45-deg chamfer_traces before KiCad DRC/parity (multi_start=1..8; apply=false previews; timeout_secs=5..300; max_passes=1..100). Also supports get_pcb_engines, decompile_pcb_json, sync_pcb_json (auto_place, autoroute, run_verify), and lamina_check/lamina_review.',
+                        'auto_layout: { side_mode?: "top_only"|"double_sided", density_mode?: "compact"|"balanced"|"relaxed", copper_layers_mode?: "auto"|"2"|"4"|"6", resync_schematic?, incremental? }. Component ops: { ref, x_mm, y_mm, dx_mm, dy_mm, rotation_deg, d_rotation_deg, side?: "top"|"bottom"|"flip", reroute?: true, moves?: [...] }. Text/Silk: { text, match_text, new_text, layer?: "F.SilkS"|"B.SilkS"|"F.Cu"|"B.Cu"|"F.Mask"|"B.Mask", x_mm, y_mm, rotation_deg, size_mm }. Sync/DRC/Route: { json_path, auto_place, autoroute, width_mm, height_mm, sch_path }.',
                 },
                 steps: {
                     type: 'array',

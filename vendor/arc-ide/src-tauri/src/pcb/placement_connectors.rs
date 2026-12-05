@@ -2,12 +2,12 @@
 //! Guarantees that all connectors, pin headers, buttons, and RF antennas stay strictly along
 //! board corners and perimeter edges (never floating into the interior) with zero overlaps.
 
-use crate::pcb::geometry::{check_obb_sat_overlap, BoundingBox2D};
+use crate::pcb::geometry::BoundingBox2D;
 use crate::pcb::model::{FootprintSemantic, PcbSemanticModel, Point2D};
 use crate::pcb::placement_legalizer::PlacedState;
 use crate::pcb::placement_rules::{
     best_edge_parallel_rotation, body_box, classify_footprint, compute_flush_edge_axis_coord,
-    courtyard_box, footprint_fits_board_bounds, inflated_box, normalize_cardinal,
+    courtyard_box, courtyard_box_on_layer, footprint_fits_board_bounds, normalize_cardinal,
     perimeter_outward_inset, rotated_courtyard_center, round3, snap_inside,
     strict_board_origin_bounds, uses_body_flush_edge_alignment, FunctionalCluster,
 };
@@ -22,69 +22,52 @@ struct PerimeterCandidate {
     edge_pen: f64,
 }
 
-fn slot_fits_cleanly(
-    model: &PcbSemanticModel,
+#[derive(Clone, Copy)]
+struct PrecompPerimNeighbor {
+    is_rf_mech: bool,
+    box_inflated: BoundingBox2D,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slot_fits_cleanly_precomp(
     fp: &FootprintSemantic,
+    cl: FunctionalCluster,
     x: f64,
     y: f64,
     rot: f64,
     layer: &str,
-    has_tht: bool,
-    existing: &[PlacedState],
-    skip_idx: Option<usize>,
+    pre: &[PrecompPerimNeighbor],
     bbox: &BoundingBox2D,
     margin: f64,
     gap: f64,
+    rf_mech_gap: f64,
     keepouts: &[BoundingBox2D],
 ) -> bool {
-    let mut probe = fp.clone();
-    probe.layer = layer.to_string();
-    let raw = courtyard_box(x, y, rot, &probe);
-    let cl = classify_footprint(fp);
-    if !footprint_fits_board_bounds(&probe, cl, x, y, rot, layer, bbox, margin) {
+    if !footprint_fits_board_bounds(fp, cl, x, y, rot, layer, bbox, margin) {
         return false;
     }
-    if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
+    let raw = courtyard_box_on_layer(x, y, rot, layer, fp);
+    if !keepouts.is_empty() && keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
         return false;
     }
-    let base_gap = gap;
-    probe.x = x;
-    probe.y = y;
-    probe.rotation = rot;
-
-    for (idx, ex) in existing.iter().enumerate() {
-        if skip_idx == Some(idx) {
-            continue;
-        }
-        let shares = ex.layer == layer || ex.has_tht || has_tht;
-        if !shares {
-            continue;
-        }
-        let ex_fp = &model.footprints[ex.fp_idx];
-        let mut ex_probe = ex_fp.clone();
-        ex_probe.layer = ex.layer.clone();
-        // RF module's courtyard already embeds its 5mm antenna keepout; don't over-inflate against corner holes
-        let pair_gap = if cl == FunctionalCluster::RfWirelessModule && ex.cluster == FunctionalCluster::MechanicalLocked {
-            gap.clamp(0.25, 0.50)
-        } else {
-            base_gap
-        };
-        let padded = inflated_box(x, y, rot, &probe, pair_gap);
-        if padded.overlap_area(&inflated_box(ex.x, ex.y, ex.rot, &ex_probe, pair_gap)).2 > 0.005 {
+    let inflate_bb = |mut b: BoundingBox2D, pad: f64| -> BoundingBox2D {
+        let h = pad * 0.5;
+        b.min_x -= h;
+        b.max_x += h;
+        b.min_y -= h;
+        b.max_y += h;
+        b
+    };
+    let padded_base = inflate_bb(raw, gap);
+    let padded_rf_mech = if cl == FunctionalCluster::RfWirelessModule {
+        inflate_bb(raw, rf_mech_gap)
+    } else {
+        padded_base
+    };
+    for ex in pre {
+        let padded = if ex.is_rf_mech { &padded_rf_mech } else { &padded_base };
+        if padded.overlap_area(&ex.box_inflated).2 > 0.005 {
             return false;
-        }
-        let mut obb_a = probe.clone();
-        obb_a.courtyard_width += pair_gap * 0.5;
-        obb_a.courtyard_length += pair_gap * 0.5;
-        ex_probe.x = ex.x;
-        ex_probe.y = ex.y;
-        ex_probe.rotation = ex.rot;
-        ex_probe.courtyard_width += pair_gap * 0.5;
-        ex_probe.courtyard_length += pair_gap * 0.5;
-        if let Some((pen, _)) = check_obb_sat_overlap(&obb_a, &ex_probe) {
-            if pen > 0.01 {
-                return false;
-            }
         }
     }
     true
@@ -299,15 +282,40 @@ pub(crate) fn find_free_perimeter_slot(
         (gap.clamp(0.30, 0.45), true, true),
     ];
 
+    let cl_fp = classify_footprint(fp);
     for (tier_gap, dense_fallback, allow_perp) in tiers {
+        let rf_mech_gap = tier_gap.clamp(0.25, 0.50);
+        let mut pre_neighbors: Vec<PrecompPerimNeighbor> = Vec::with_capacity(existing.len());
+        for (idx, ex) in existing.iter().enumerate() {
+            if skip_idx == Some(idx) {
+                continue;
+            }
+            if !(ex.layer == layer || ex.has_tht || has_tht) {
+                continue;
+            }
+            let ex_fp = &model.footprints[ex.fp_idx];
+            let is_rf_mech = cl_fp == FunctionalCluster::RfWirelessModule
+                && ex.cluster == FunctionalCluster::MechanicalLocked;
+            let pair_gap = if is_rf_mech { rf_mech_gap } else { tier_gap };
+            let mut ex_bb = courtyard_box_on_layer(ex.x, ex.y, ex.rot, &ex.layer, ex_fp);
+            let half_p = pair_gap * 0.5;
+            ex_bb.min_x -= half_p;
+            ex_bb.max_x += half_p;
+            ex_bb.min_y -= half_p;
+            ex_bb.max_y += half_p;
+            pre_neighbors.push(PrecompPerimNeighbor {
+                is_rf_mech,
+                box_inflated: ex_bb,
+            });
+        }
         let cands = generate_perimeter_candidates(
             fp, bbox, margin, grid, edge_hint, prefer_corners, dense_fallback, allow_perp,
         );
         let mut best: Option<(f64, f64, f64, f64)> = None;
         for cand in cands {
-            if !slot_fits_cleanly(
-                model, fp, cand.x, cand.y, cand.rot, layer, has_tht,
-                existing, skip_idx, bbox, margin, tier_gap, keepouts,
+            if !slot_fits_cleanly_precomp(
+                fp, cl_fp, cand.x, cand.y, cand.rot, layer,
+                &pre_neighbors, bbox, margin, tier_gap, rf_mech_gap, keepouts,
             ) {
                 continue;
             }

@@ -589,6 +589,7 @@ mod tests {
             is_board_edge_cutout: false,
             model_offset_z_mm: 0.0,
             mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(),
             pads: vec![PadSemantic {
                 number: "1".into(), pad_type: "smd".into(), shape: "rect".into(),
                 rel_x: -8.0, rel_y: 0.0, rotation: 0.0, width: 1.0, height: 1.0,
@@ -642,6 +643,7 @@ mod tests {
             is_board_edge_cutout: false,
             model_offset_z_mm: 0.0,
             mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(),
             pads: vec![
                 PadSemantic {
                     number: "1".into(), pad_type: "smd".into(), shape: "rect".into(),
@@ -699,6 +701,7 @@ mod tests {
             is_board_edge_cutout: false,
             model_offset_z_mm: 0.0,
             mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(),
             pads: vec![
                 PadSemantic {
                     number: "1".into(), pad_type: "smd".into(), shape: "rect".into(),

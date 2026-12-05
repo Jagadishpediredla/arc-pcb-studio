@@ -209,7 +209,7 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
                 search_roots.push(cdn_fp_dir);
             }
         }
-        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 12);
+        let workers = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(3).clamp(2, 4);
         let chunk_size = (fp_list.len() + workers - 1) / workers;
         let parsed_results: Vec<Result<(String, SExprNode), String>> = std::thread::scope(|s| {
             let mut handles = Vec::new();

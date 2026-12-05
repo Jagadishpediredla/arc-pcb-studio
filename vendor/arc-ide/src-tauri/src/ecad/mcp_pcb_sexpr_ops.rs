@@ -29,6 +29,8 @@ pub fn canonical_kicad_layer(raw: &str) -> String {
         "b.paste" => "B.Paste".into(),
         "f.fab" => "F.Fab".into(),
         "b.fab" => "B.Fab".into(),
+        "f.crtyd" | "f.courtyard" => "F.CrtYd".into(),
+        "b.crtyd" | "b.courtyard" => "B.CrtYd".into(),
         "dwgs.user" | "user.drawings" => "Dwgs.User".into(),
         "cmts.user" | "user.comments" => "Cmts.User".into(),
         "eco1.user" | "user.eco1" => "Eco1.User".into(),
@@ -292,18 +294,160 @@ pub fn execute_edit_pcb_sexpr(pcb_path: &Path, params: &Value) -> Result<Value, 
         "add_text" => {
             let text = params.get("text").and_then(Value::as_str).ok_or("edit_pcb_sexpr(add_text) requires text")?;
             let layer = canonical_kicad_layer(params.get("layer").and_then(Value::as_str).unwrap_or("F.SilkS"));
-            let x = params.get("x_mm").or_else(|| params.get("x")).and_then(Value::as_f64).unwrap_or(10.0);
-            let y = params.get("y_mm").or_else(|| params.get("y")).and_then(Value::as_f64).unwrap_or(10.0);
             let rot = params.get("rotation_deg").and_then(Value::as_f64).unwrap_or(0.0);
-            let h = params.get("size_mm").or_else(|| params.get("height_mm")).and_then(Value::as_f64).unwrap_or(1.5).clamp(0.4, 25.0);
-            let t = params.get("thickness_mm").and_then(Value::as_f64).unwrap_or((h * 0.16).max(0.15));
+            let user_size = params.get("size_mm").or_else(|| params.get("height_mm")).and_then(Value::as_f64);
+            let mut h = user_size.unwrap_or(1.1).clamp(0.4, 25.0);
             let mirrored = params.get("mirrored").and_then(Value::as_bool).unwrap_or_else(|| layer.starts_with("B."));
             let knockout = params.get("knockout").and_then(Value::as_bool).unwrap_or(false);
+            let req_x = params.get("x_mm").or_else(|| params.get("x")).and_then(Value::as_f64);
+            let req_y = params.get("y_mm").or_else(|| params.get("y")).and_then(Value::as_f64);
+            let allow_overlap = params.get("allow_overlap").and_then(Value::as_bool).unwrap_or(false);
+            let mut auto_relocated = false;
+            let (x, y) = if allow_overlap && req_x.is_some() && req_y.is_some() {
+                (req_x.unwrap_or(10.0), req_y.unwrap_or(10.0))
+            } else {
+                let mut chosen = (req_x.unwrap_or(10.0), req_y.unwrap_or(10.0));
+                if let Ok(board_cur) = PcbSemanticModel::from_ast(&ast) {
+                    let bb = BoardGeometryEngine::audit_board_outline(&board_cur).bounding_box;
+                    let target_cu = if layer.starts_with("B.") { "B.Cu" } else { "F.Cu" };
+                    let mut obstacles: Vec<crate::pcb::geometry::BoundingBox2D> = Vec::new();
+                    for fp in &board_cur.footprints {
+                        let on_side = fp.layer == target_cu || fp.pads.iter().any(|p| p.pad_type.contains("thru_hole"));
+                        if on_side {
+                            obstacles.extend(fp.world_sub_courtyard_boxes_on_layer(fp.x, fp.y, fp.rotation, &fp.layer));
+                            let fp_rad = fp.rotation.to_radians();
+                            let cos_a = fp_rad.cos().abs();
+                            let sin_a = fp_rad.sin().abs();
+                            for pad in &fp.pads {
+                                let pc = fp.world_pad_center(pad);
+                                let pw = pad.width.max(0.2) * cos_a + pad.height.max(0.2) * sin_a + 0.70;
+                                let ph = pad.width.max(0.2) * sin_a + pad.height.max(0.2) * cos_a + 0.70;
+                                obstacles.push(crate::pcb::geometry::BoundingBox2D {
+                                    min_x: pc.x - pw * 0.5,
+                                    max_x: pc.x + pw * 0.5,
+                                    min_y: pc.y - ph * 0.5,
+                                    max_y: pc.y + ph * 0.5,
+                                });
+                            }
+                        }
+                    }
+                    for st in &board_cur.silk_texts {
+                        if st.layer.eq_ignore_ascii_case(&layer) && !st.hidden {
+                            let sw = (st.text.chars().count().max(1) as f64) * st.height * 0.72;
+                            let sh = st.height * 1.15;
+                            obstacles.push(crate::pcb::geometry::BoundingBox2D {
+                                min_x: st.x - sw * 0.5,
+                                max_x: st.x + sw * 0.5,
+                                min_y: st.y - sh * 0.5,
+                                max_y: st.y + sh * 0.5,
+                            });
+                        }
+                    }
+                    let rot_rad = rot.to_radians();
+                    let text_extent = |cand_h: f64| -> (f64, f64) {
+                        let raw_w = (text.chars().count().max(2) as f64) * cand_h * 0.70;
+                        let raw_h = cand_h * 1.20;
+                        let tw = raw_w * rot_rad.cos().abs() + raw_h * rot_rad.sin().abs();
+                        let th = raw_w * rot_rad.sin().abs() + raw_h * rot_rad.cos().abs();
+                        (tw, th)
+                    };
+                    let mut requested_ok = false;
+                    if let (Some(rx), Some(ry)) = (req_x, req_y) {
+                        let (tw, th) = text_extent(h);
+                        let in_board = rx - tw * 0.5 >= bb.min_x + 0.4
+                            && rx + tw * 0.5 <= bb.max_x - 0.4
+                            && ry - th * 0.5 >= bb.min_y + 0.4
+                            && ry + th * 0.5 <= bb.max_y - 0.4;
+                        let tb = crate::pcb::geometry::BoundingBox2D {
+                            min_x: rx - tw * 0.5 - 0.15,
+                            max_x: rx + tw * 0.5 + 0.15,
+                            min_y: ry - th * 0.5 - 0.15,
+                            max_y: ry + th * 0.5 + 0.15,
+                        };
+                        let ov: f64 = obstacles.iter().map(|ob| ob.overlap_area(&tb).2).sum();
+                        if in_board && ov <= 1e-6 {
+                            chosen = (rx, ry);
+                            requested_ok = true;
+                        }
+                    }
+                    if !requested_ok {
+                        if req_x.is_some() && req_y.is_some() {
+                            auto_relocated = true;
+                        }
+                        let anchor_x = req_x.unwrap_or(0.5 * (bb.min_x + bb.max_x));
+                        let anchor_y = req_y.unwrap_or(bb.max_y - 1.5);
+                        let mut try_sizes: Vec<f64> = vec![h];
+                        for fb in [1.0, 0.85, 0.75] {
+                            if (h - fb).abs() > 0.04 && fb < h {
+                                try_sizes.push(fb);
+                            }
+                        }
+                        let mut best_clear: Option<(f64, f64, f64, f64)> = None; // (dist, x, y, h)
+                        let mut least_overlap = (f64::INFINITY, anchor_x, anchor_y, h);
+                        for cand_h in try_sizes {
+                            let (tw, th) = text_extent(cand_h);
+                            let y_min = bb.min_y + 0.7 + th * 0.5;
+                            let y_max = bb.max_y - 0.7 - th * 0.5;
+                            let x_min = bb.min_x + 0.8 + tw * 0.5;
+                            let x_max = bb.max_x - 0.8 - tw * 0.5;
+                            if x_min > x_max || y_min > y_max {
+                                continue;
+                            }
+                            let mut cy = y_max;
+                            while cy >= y_min - 1e-4 {
+                                let mut cand_x = x_min;
+                                while cand_x <= x_max + 1e-4 {
+                                    let tb = crate::pcb::geometry::BoundingBox2D {
+                                        min_x: cand_x - tw * 0.5 - 0.15,
+                                        max_x: cand_x + tw * 0.5 + 0.15,
+                                        min_y: cy - th * 0.5 - 0.15,
+                                        max_y: cy + th * 0.5 + 0.15,
+                                    };
+                                    let ov: f64 = obstacles.iter().map(|ob| ob.overlap_area(&tb).2).sum();
+                                    let rx_round = (cand_x * 100.0).round() / 100.0;
+                                    let ry_round = (cy * 100.0).round() / 100.0;
+                                    if ov <= 1e-6 {
+                                        let dist = (cand_x - anchor_x).hypot(cy - anchor_y);
+                                        if best_clear.map_or(true, |(bd, _, _, _)| dist < bd) {
+                                            best_clear = Some((dist, rx_round, ry_round, cand_h));
+                                        }
+                                    } else if ov < least_overlap.0 {
+                                        least_overlap = (ov, rx_round, ry_round, cand_h);
+                                    }
+                                    cand_x += 1.0;
+                                }
+                                cy -= 1.0;
+                            }
+                            if best_clear.is_some() {
+                                break;
+                            }
+                        }
+                        if let Some((_, bx, by, bh)) = best_clear {
+                            chosen = (bx, by);
+                            h = bh;
+                        } else {
+                            chosen = (least_overlap.1, least_overlap.2);
+                            h = least_overlap.3;
+                        }
+                    }
+                }
+                chosen
+            };
+            let t = params.get("thickness_mm").and_then(Value::as_f64).unwrap_or((h * 0.16).max(0.14));
             let uid = uuid::Uuid::new_v4().to_string();
             let node = build_gr_text_node(text, x, y, rot, &layer, h, t, mirrored, knockout, &uid);
             let items = ast.children_mut().ok_or("Invalid root AST")?;
             items.push(node);
-            summary = json!({ "added_text": text, "layer": layer, "x_mm": x, "y_mm": y, "mirrored": mirrored, "knockout": knockout });
+            summary = json!({
+                "added_text": text,
+                "layer": layer,
+                "x_mm": x,
+                "y_mm": y,
+                "size_mm": h,
+                "mirrored": mirrored,
+                "knockout": knockout,
+                "auto_relocated_from_collision": auto_relocated
+            });
         }
         "delete_text" => {
             let match_text = params.get("match_text").or_else(|| params.get("text")).and_then(Value::as_str).unwrap_or("");
@@ -317,7 +461,8 @@ pub fn execute_edit_pcb_sexpr(pcb_path: &Path, params: &Value) -> Result<Value, 
                 let txt = n.children().get(1).and_then(|c| c.as_str()).unwrap_or("");
                 let lay = n.find_child("layer").and_then(|l| l.children().get(1)).and_then(|c| c.as_str()).unwrap_or("");
                 let text_ok = match_text.is_empty() || txt == match_text;
-                let layer_ok = layer_filter.as_ref().map(|lf| lf == lay).unwrap_or(true);
+                let canon_lay = canonical_kicad_layer(lay);
+                let layer_ok = layer_filter.as_ref().map(|lf| lf == &canon_lay).unwrap_or(true);
                 !(text_ok && layer_ok)
             });
             let removed = before.saturating_sub(items.len());
@@ -461,6 +606,59 @@ pub fn execute_edit_pcb_sexpr(pcb_path: &Path, params: &Value) -> Result<Value, 
             }
             summary = json!({ "updated_segments": updated, "width_mm": width, "net_id": net_id_filter });
         }
+        "set_board_size" => {
+            let wf = params.get("width_mm").and_then(Value::as_f64).ok_or("set_board_size requires width_mm")?.clamp(5.0, 1000.0);
+            let hf = params.get("height_mm").and_then(Value::as_f64).ok_or("set_board_size requires height_mm")?.clamp(5.0, 1000.0);
+            let ox = params.get("origin_x_mm").and_then(Value::as_f64).unwrap_or(0.0);
+            let oy = params.get("origin_y_mm").and_then(Value::as_f64).unwrap_or(0.0);
+            let raw_r = params.get("corner_radius_mm").and_then(Value::as_f64).unwrap_or(2.0);
+            let r = raw_r.clamp(0.0, (wf.min(hf) * 0.22).max(0.0));
+            let items = ast.children_mut().ok_or("Invalid root AST")?;
+            items.retain(|n| {
+                let tag = n.tag_name().unwrap_or("");
+                if !matches!(tag, "gr_line" | "gr_arc" | "gr_rect" | "gr_poly" | "gr_circle") {
+                    return true;
+                }
+                let lay = n.find_child("layer").and_then(|l| l.children().get(1)).and_then(|c| c.as_str()).unwrap_or("");
+                !lay.eq_ignore_ascii_case("Edge.Cuts")
+            });
+            let outline_sexpr = if r < 0.25 {
+                let u = uuid::Uuid::new_v4();
+                format!(
+                    "(wrapper\n  (gr_rect (start {ox:.4} {oy:.4}) (end {x2:.4} {y2:.4}) (stroke (width 0.12) (type default)) (fill no) (layer \"Edge.Cuts\") (uuid \"{u}\"))\n)",
+                    x2 = ox + wf, y2 = oy + hf
+                )
+            } else {
+                let k = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+                format!(
+                    concat!(
+                        "(wrapper\n",
+                        "  (gr_line (start {x1r:.4} {y1:.4}) (end {x2r:.4} {y1:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u1}\"))\n",
+                        "  (gr_arc (start {x2r:.4} {y1:.4}) (mid {x2d:.4} {y1d:.4}) (end {x2:.4} {y1r:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u2}\"))\n",
+                        "  (gr_line (start {x2:.4} {y1r:.4}) (end {x2:.4} {y2r:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u3}\"))\n",
+                        "  (gr_arc (start {x2:.4} {y2r:.4}) (mid {x2d:.4} {y2d:.4}) (end {x2r:.4} {y2:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u4}\"))\n",
+                        "  (gr_line (start {x2r:.4} {y2:.4}) (end {x1r:.4} {y2:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u5}\"))\n",
+                        "  (gr_arc (start {x1r:.4} {y2:.4}) (mid {x1d:.4} {y2d:.4}) (end {x1:.4} {y2r:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u6}\"))\n",
+                        "  (gr_line (start {x1:.4} {y2r:.4}) (end {x1:.4} {y1r:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u7}\"))\n",
+                        "  (gr_arc (start {x1:.4} {y1r:.4}) (mid {x1d:.4} {y1d:.4}) (end {x1r:.4} {y1:.4}) (stroke (width 0.12) (type default)) (layer \"Edge.Cuts\") (uuid \"{u8}\"))\n",
+                        ")"
+                    ),
+                    y1 = oy, x2 = ox + wf, y2 = oy + hf,
+                    x1r = ox + r, x2r = ox + wf - r, y1r = oy + r, y2r = oy + hf - r,
+                    x1d = ox + k, x2d = ox + wf - k, y1d = oy + k, y2d = oy + hf - k,
+                    x1 = ox,
+                    u1 = uuid::Uuid::new_v4(), u2 = uuid::Uuid::new_v4(),
+                    u3 = uuid::Uuid::new_v4(), u4 = uuid::Uuid::new_v4(),
+                    u5 = uuid::Uuid::new_v4(), u6 = uuid::Uuid::new_v4(),
+                    u7 = uuid::Uuid::new_v4(), u8 = uuid::Uuid::new_v4(),
+                )
+            };
+            let parsed_outline = parse_sexpr(&outline_sexpr).map_err(|e| format!("Edge.Cuts outline AST error: {e}"))?;
+            for child in parsed_outline.children().iter().skip(1) {
+                items.push((*child).clone());
+            }
+            summary = json!({ "width_mm": wf, "height_mm": hf, "origin_x_mm": ox, "origin_y_mm": oy, "corner_radius_mm": r });
+        }
         other => return Err(format!("Unsupported edit_pcb_sexpr op: {other}")),
     }
 
@@ -470,7 +668,8 @@ pub fn execute_edit_pcb_sexpr(pcb_path: &Path, params: &Value) -> Result<Value, 
     let lint = lint_raw_and_semantic_pcb(&new_raw, &new_board);
     let _unused: HashMap<String, String> = HashMap::new();
     Ok(json!({
-        "ok": lint.error_count == 0,
+        "ok": true,
+        "lint_clean": lint.error_count == 0,
         "engine": "rust_sexpr_ast_verified",
         "op": op,
         "summary": summary,

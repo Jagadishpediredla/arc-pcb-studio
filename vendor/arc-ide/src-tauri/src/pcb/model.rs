@@ -106,6 +106,10 @@ pub struct FootprintSemantic {
     pub model_offset_z_mm: f64,
     #[serde(default)]
     pub mating_outward_local_deg: Option<f64>,
+    /// Minimal non-overlapping local sub-rectangles representing non-convex (T/L/U) courtyards.
+    /// Empty when a single AABB already covers >=88% of union area (fast zero-alloc path).
+    #[serde(default)]
+    pub courtyard_sub_boxes: Vec<crate::pcb::geometry::BoundingBox2D>,
     pub pads: Vec<PadSemantic>,
 }
 
@@ -133,6 +137,73 @@ impl FootprintSemantic {
     /// World-space center of the footprint's physical mechanical body (`F.Fab`/`B.Fab`).
     pub fn world_body_center(&self) -> Point2D {
         self.world_point(self.body_offset_x, self.body_offset_y)
+    }
+
+    /// True courtyard union area (`mm^2`), respecting decomposed sub-rectangles on T/L footprints.
+    pub fn effective_courtyard_area(&self) -> f64 {
+        if self.courtyard_sub_boxes.len() >= 2 {
+            self.courtyard_sub_boxes
+                .iter()
+                .map(|b| b.width() * b.height())
+                .sum::<f64>()
+                .max(0.1)
+        } else {
+            self.courtyard_width.max(0.1) * self.courtyard_length.max(0.1)
+        }
+    }
+
+    /// World-space AABBs for each sub-courtyard rectangle on `layer`.
+    /// Falls back to the single rotated courtyard AABB when `courtyard_sub_boxes` has < 2 boxes.
+    pub fn world_sub_courtyard_boxes_on_layer(
+        &self,
+        x: f64,
+        y: f64,
+        rot_deg: f64,
+        layer: &str,
+    ) -> Vec<crate::pcb::geometry::BoundingBox2D> {
+        let rad = rot_deg.to_radians();
+        let cos_a = rad.cos().abs();
+        let sin_a = rad.sin().abs();
+        let cos_r = rad.cos();
+        let sin_r = rad.sin();
+        let flip_sign = if (layer == "B.Cu") != (self.layer == "B.Cu") { -1.0 } else { 1.0 };
+
+        if self.courtyard_sub_boxes.len() < 2 {
+            let w = self.courtyard_width.max(1.0) * cos_a + self.courtyard_length.max(1.0) * sin_a;
+            let h = self.courtyard_width.max(1.0) * sin_a + self.courtyard_length.max(1.0) * cos_a;
+            let ox = self.courtyard_offset_x;
+            let oy = self.courtyard_offset_y * flip_sign;
+            let cx = x + ox * cos_r - oy * sin_r;
+            let cy = y + ox * sin_r + oy * cos_r;
+            return vec![crate::pcb::geometry::BoundingBox2D {
+                min_x: cx - w * 0.5,
+                max_x: cx + w * 0.5,
+                min_y: cy - h * 0.5,
+                max_y: cy + h * 0.5,
+            }];
+        }
+
+        self.courtyard_sub_boxes
+            .iter()
+            .map(|sb| {
+                let l_min_y = (sb.min_y * flip_sign).min(sb.max_y * flip_sign);
+                let l_max_y = (sb.min_y * flip_sign).max(sb.max_y * flip_sign);
+                let lcx = (sb.min_x + sb.max_x) * 0.5;
+                let lcy = (l_min_y + l_max_y) * 0.5;
+                let lw = sb.width().max(0.2);
+                let lh = (l_max_y - l_min_y).max(0.2);
+                let w = lw * cos_a + lh * sin_a;
+                let h = lw * sin_a + lh * cos_a;
+                let cx = x + lcx * cos_r - lcy * sin_r;
+                let cy = y + lcx * sin_r + lcy * cos_r;
+                crate::pcb::geometry::BoundingBox2D {
+                    min_x: cx - w * 0.5,
+                    max_x: cx + w * 0.5,
+                    min_y: cy - h * 0.5,
+                    max_y: cy + h * 0.5,
+                }
+            })
+            .collect()
     }
 
     /// Converts internal Y-down CW `rotation` back to KiCad CCW degrees (`SetOrientationDegrees`).

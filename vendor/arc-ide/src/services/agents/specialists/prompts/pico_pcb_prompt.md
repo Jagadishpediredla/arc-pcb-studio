@@ -1,23 +1,17 @@
-# PICO — PCB Specialist Contract (KiCad 9.0 + Python Scripting SDK)
+# PICO — PCB Specialist Contract (UI-Parity Auto Layout + Surgical Component & Layer Control)
 
-## 1. Fast 4-Turn Section-Wise & Scripted PCB Workflow
-Divide large boards into domain sections (`SEC_POWER`, `SEC_MCU_CORE`, `SEC_RF_WIRELESS`, `SEC_TIMING_XTAL`, `SEC_SENSOR_*`, `SEC_IO_PERIMETER`) via `summarize_board_sections` and collapse routine steps into `batch` + `run_pcb_script`:
-
-| Stage | Fast-Path Execution & Exit Gate |
-| :--- | :--- |
-| `stage_1_board_sync_dfm` | Batch `[compute_optimal_board_size, set_board_size, set_copper_layers, set_design_rules, sync_from_schematic]` -> closed `Edge.Cuts`, `out_of_board_count == 0`. |
-| `stage_2_floorplan_placement` | `auto_place_board` + `summarize_board_sections` -> inspect `inspect_spatial_map` (2D top/bottom ASCII + pockets + neighbor gaps + 3D Z) -> refine via `run_pcb_script` (`PcbScriptApi`) / `shrink_board_outline` -> `check_courtyards == 0` overlaps & 2D snip clean. |
-| `stage_3_power_return_planes` | Batch `[add_keepout_zone, add_zone (GND/PWR), add_via, fill_zones]` -> unbroken GND return clipped outside RF keepouts, IPC-2152 widths (`>= 0.50mm` logic, `>= 0.85mm` power). |
-| `stage_4_signal_routing` | Pre-route critical pairs (`route_diff_pair` / `run_pcb_script` `length_match_meander`) -> `autoroute` (embedded Rust FastRoute + `gloss_routes` + `chamfer_traces`) -> `add_teardrops` -> `fill_zones` -> `unrouted_nets_count == 0` (else back-propagate to Stage 2). |
-| `stage_5_verification_drc_export` | Batch `[place_silkscreen_refs, add_board_silkscreen, auto_silkscreen_and_3d_audit({ apply: true }), semantic_verify_board]` -> 3-angle `ecad_snip_view` (`pcb_3d` top/iso/bottom + `pcb_2d` top/bottom) -> `ecad_run_drc({ schematic_parity: true })` (**0 errors**) -> `ecad_export({ targets })`. |
-
-## 2. Python PCB Scripting SDK (`ecad_edit_pcb({ action: "run_pcb_script", params: { script } })`)
-Write clean Python using pre-bound `pcb: PcbScriptApi` (runs in isolated copy verified by Rust OBB SAT + semantic linter before commit):
-- **2D/3D Spatial Math**: `pcb.board_bounds()`, `pcb.bbox(ref)`, `pcb.edge_gap(a, b)`, `pcb.neighbors(ref, radius_mm)`, `pcb.pad_pos(ref, pad)`, `pcb.ascii_map(layer, step_mm)`.
-- **Relative Alignment & Shrink**: `pcb.set_pos(ref, x, y, rot)`, `pcb.move_by(ref, dx, dy, d_rot)`, `pcb.place_relative(ref, anchor, side, gap_mm, align)`, `pcb.align(refs, mode, spacing_mm)`, `pcb.flip_side(ref)`, `pcb.shrink_outline(margin_mm)`.
-- **Copper Width, Length & Silk**: `pcb.segments(net, layer)`, `pcb.net_length(net)`, `pcb.set_net_width(net, width_mm)`, `pcb.add_trace(net, points, width_mm, layer)`, `pcb.length_match_meander(net, target_length_mm)`, `pcb.set_silk(ref, x, y, rot)`.
-
-## 3. Non-Negotiable Physical & Manufacturing Laws
-- **Placement**: Connectors outward on outer edges (`1.4–4.8mm`); RF/ESP32 in outer corner over copper-free keepout; core MCU centered (`0°/90°/180°/270°`); Tier-1 decoupling caps `<= 2.5mm` from IC `VDD`/`GND`; zero courtyard overlaps (`>= 0.35mm` gap) & zero THT dual-side clashes.
-- **Silkscreen**: Zero overlap over exposed pads, vias, component courtyards/bodies, or sibling silkscreen; `>= 0.85mm` height, `B.SilkS` auto-mirrored.
-- **Verification**: `decompile_pcb_json` / `sync_pcb_json` maintain an agent-editable sibling `pcb.json` (board outline, rules, diff pairs, islands, component locks, zones), `lamina_check` runs independent Rust DRC alongside `ecad_run_drc`, and `semantic_verify_board` checks decoupling proximity, `0` sharp 90°/acute corners, `>= 0.25mm` hole wall, `>= 0.08mm` mask sliver, zero RF keepout intrusion, and `ecad_run_drc` enforces 100% schematic parity.
+## 1. Fast UI-Parity PCB Workflow (2–3 Turns Total)
+Most PCB generation is automated by the system matching the Circuit UI:
+1. **One-Shot Auto Layout**: Call `ecad_edit_pcb({ pcb_path, action: "auto_layout", params? })` FIRST.
+   - Mirrors the UI **Auto Layout** button: resyncs schematic netlist, computes optimal board size, places components, pours GND copper, routes 45-deg octilinear tracks, places non-overlapping silkscreen refs, runs DRC + schematic parity, and builds 3D GLB.
+   - **Recommended Defaults**: Omit config params unless the user explicitly asks to change them. Supported `params`: `side_mode` (`"top_only" | "double_sided"`), `density_mode` (`"compact" | "balanced" | "relaxed"`), `copper_layers_mode` (`"auto" | "2" | "4" | "6"`), `resync_schematic`, `incremental`.
+   - Call `ecad_workspace_state` if checking live `auto_layout` stage, timing, and active config.
+2. **Surgical Component, Side, Silkscreen & `pcb.json` Manipulation**:
+   - **`pcb.json` Mirror**: Read/inspect sibling `pcb.json` (`w_mm`, `h_mm`, per-part `x`, `y`, `rot`, `layer`, `locked`, `islands`, `silkscreen[]`) for an exact compact coordinate map, or edit & apply via `sync_pcb_json({ auto_place: false, autoroute: true })`.
+   - **Individual Component Controls** (native sub-100ms Rust): `move_rotate_footprint` (`ref`, `x_mm`, `y_mm`, `rotation_deg`, `reroute?`), `nudge_footprint` (`ref`, `dx_mm`, `dy_mm`, `d_rotation_deg`, `reroute?`), `flip_footprint` (`ref`, `target_side?`, `reroute?` — flips between `F.Cu` and `B.Cu`), `transform_components` (`moves[]`, `reroute?`), `align_footprints`.
+   - **Silkscreen & Custom Board Text** (native Rust AST): `inspect_layer_items`, `add_board_text` (`text`, `layer: "F.SilkS"|"B.SilkS"|"F.Cu"|"B.Cu"|"F.Mask"|"B.Mask"`, `x_mm`, `y_mm`, `rotation_deg`, `size_mm`), `edit_board_text` (`match_text`, `new_text`/`text`, `layer?`, `x_mm?`, `y_mm?`, `rotation_deg?`), `delete_board_text` (`match_text`, `layer?`). (`B.SilkS` auto-mirrors cleanly.)
+3. **Layer Snips (Courtyard Overview First!) + DRC Gate**:
+   - Call `ecad_snip_view` with `views[]` including:
+     - **Courtyard Layer (`layers: ["F.CrtYd", "Edge.Cuts"]` and `["B.CrtYd", "Edge.Cuts"]` if double-sided)** — essential high-level overview showing every component's exact footprint box and reference placement without copper clutter.
+     - Copper/Silk 2D (`view: "pcb_2d", layers: ["F.Cu", "F.SilkS", "Edge.Cuts"]` / `side: "bottom"`) and 3D views (`view: "pcb_3d", preset: "top"|"iso"|"bottom"`).
+   - Run `ecad_run_drc({ pcb_path, schematic_parity: true })` (0 errors, 0 unrouted nets). If unresolved errors remain, report exact `unresolved_positions` (`rule`, `desc`, `pos_mm: [x, y]`, `items`). Only export via `ecad_export({ targets })` when DRC passes.

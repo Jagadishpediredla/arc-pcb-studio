@@ -247,7 +247,7 @@ export class Pcb3dLivePlacementAnimator {
             const isBottom = fp.layer === 'B.Cu';
             const to: Pose3D = {
                 x: p.worldX, y: isBottom ? baseBotY - h * 0.5 : baseTopY + h * 0.5, z: p.worldZ,
-                rx: 0, ry: ((fp.rotation_deg || 0) * Math.PI) / 180,
+                rx: isBottom ? Math.PI : 0, ry: ((fp.rotation_deg || 0) * Math.PI) / 180,
             };
 
             let mesh = this.proxyMeshes.get(key);
@@ -330,7 +330,8 @@ export class Pcb3dLivePlacementAnimator {
             let ctrlX = (c.from.x + c.to.x) * 0.5;
             let ctrlZ = (c.from.z + c.to.z) * 0.5;
             if (swapSign[i] !== 0 && planar > 1e-5) {
-                const bow = Math.min(planar * 0.28, 5.5 * absScale) * swapSign[i];
+                // Keep swap arc tight so animated components never sweep outside the board perimeter
+                const bow = Math.min(planar * 0.14, 2.0 * absScale) * swapSign[i];
                 ctrlX += (-dz / planar) * bow;
                 ctrlZ += (dx / planar) * bow;
             }

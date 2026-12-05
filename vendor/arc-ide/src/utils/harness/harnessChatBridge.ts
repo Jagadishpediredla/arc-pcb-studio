@@ -45,6 +45,9 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
             if (tm.expectedSessionId ? activeId === tm.expectedSessionId : !activeId.startsWith('spec_')) break;
             await new Promise(r => setTimeout(r, 150));
         }
+        if (tm.expectedSessionId && typeof window !== 'undefined') {
+            (window as any).__arcActiveSessionId__ = tm.expectedSessionId;
+        }
         await new Promise(r => setTimeout(r, 300));
     }
 
@@ -62,7 +65,9 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
     const projectPath = (typeof window !== 'undefined'
         ? (window as any).__arcActiveProjectPath__ || localStorage.getItem('arc-project-path') || localStorage.getItem('projectPath') || ''
         : '').replace(/\\/g, '/').replace(/\/$/, '');
-    const sessionId = (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
+    const expectedSessionId = (normalizedTarget && targetMap[normalizedTarget]?.expectedSessionId) || '';
+    const sessionId = expectedSessionId
+        || (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
         || (typeof localStorage !== 'undefined' ? (localStorage.getItem('arc-active-session-id') || localStorage.getItem('activeSessionId') || '') : '');
 
     let hasStarted = false;
@@ -150,8 +155,8 @@ export async function readHarnessChatTurn({
     startTime = Date.now(),
     exact = false,
 }: { userInput: string; sessionId?: string; projectPath?: string; startTime?: number; exact?: boolean }): Promise<HarnessChatResult> {
-    const targetSessionId = (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
-        || sessionId
+    const targetSessionId = sessionId
+        || (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
         || (typeof localStorage !== 'undefined' ? (localStorage.getItem('arc-active-session-id') || localStorage.getItem('activeSessionId') || '') : '');
     const finalProjectPath = projectPath || (typeof window !== 'undefined' ? (window as any).__arcActiveProjectPath__ || localStorage.getItem('arc-project-path') || '' : '');
     const sessionFile = targetSessionId.startsWith('spec_')

@@ -278,9 +278,10 @@ pub(super) fn lint_block_list(
                 if !fp.is_empty() {
                     let exists = *fp_exists_cache.entry(fp.to_string()).or_insert_with(|| {
                         if let Some((lib, name)) = fp.split_once(':') {
-                            fdir.join(format!("{}.pretty", lib))
-                                .join(format!("{}.kicad_mod", name))
-                                .is_file()
+                            let rel = std::path::PathBuf::from(format!("{}.pretty", lib))
+                                .join(format!("{}.kicad_mod", name));
+                            fdir.join(&rel).is_file()
+                                || crate::ecad::cdn_libs::cdn_footprints_dir().join(&rel).is_file()
                         } else {
                             false
                         }

@@ -28,7 +28,7 @@ except Exception:
 
 
 def _emit_json(payload):
-    _PROTO_OUT.write(json.dumps(payload) + "\n")
+    _PROTO_OUT.write("\n" + _PROTO_PREFIX + json.dumps(payload) + "\n")
     _PROTO_OUT.flush()
 
 

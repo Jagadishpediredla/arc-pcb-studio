@@ -74,9 +74,20 @@ async function resolveSchematicTargetBounds(
 }
 
 export async function runEcadSnipView(
-    args: EcadSnipViewArgs,
+    rawArgs: EcadSnipViewArgs & { camera_views?: string[] },
     resolvePath: (p?: string) => string | undefined
 ): Promise<string> {
+    let args: EcadSnipViewArgs = { ...rawArgs };
+    if (args.mode && ['pcb_2d', 'pcb_3d', 'schematic'].includes(String(args.mode))) {
+        if (!args.view) args.view = args.mode as any;
+        args.mode = args.view === 'schematic' ? (args.block ? 'block' : args.ref ? 'component' : 'sheet') : 'board';
+    }
+    if (!Array.isArray(args.views) && Array.isArray((rawArgs as any).camera_views) && (rawArgs as any).camera_views.length > 0) {
+        args.views = (rawArgs as any).camera_views.slice(0, 6).map((preset: string) => ({
+            view: args.view || 'pcb_3d',
+            preset: String(preset),
+        }));
+    }
     if (Array.isArray(args.views) && args.views.length > 0) {
         const batch = args.views.slice(0, 6);
         const { views: _omit, ...sharedDefaults } = args;

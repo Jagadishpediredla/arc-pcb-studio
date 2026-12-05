@@ -174,7 +174,10 @@ pub(crate) fn detect_empty_pockets(
 
     for st in states {
         if st.layer != "F.Cu" && !st.has_tht { continue; }
-        mark_box(courtyard_box(st.x, st.y, st.rot, &model.footprints[st.fp_idx]), gap * 0.45);
+        let fp = &model.footprints[st.fp_idx];
+        for sb in fp.world_sub_courtyard_boxes_on_layer(st.x, st.y, st.rot, &st.layer) {
+            mark_box(sb, gap * 0.45);
+        }
     }
     for k in keepouts { mark_box(*k, 0.25); }
 
@@ -549,11 +552,12 @@ pub fn compute_tight_backprop_board_size(
                 hole_count += 1;
             }
             FunctionalCluster::RfWirelessModule => {
-                // Use physical body for Y so outward 5.25mm antenna air-keepout doesn't falsely inflate board height.
+                // Use physical body width+depth clipped inside board so outward antenna wings in free air
+                // never falsely inflate edge/interior span requirements.
                 let pb = body_box(fp.x, fp.y, fp.rotation, fp);
-                top_span_w += cb.width() + gap + 0.4;
-                int_min_x = int_min_x.min(pb.min_x);
-                int_max_x = int_max_x.max(pb.max_x);
+                top_span_w += pb.width() + gap + 0.4;
+                int_min_x = int_min_x.min(pb.min_x.max(bb.min_x));
+                int_max_x = int_max_x.max(pb.max_x.min(bb.max_x));
                 int_min_y = int_min_y.min(pb.min_y.max(bb.min_y));
                 int_max_y = int_max_y.max(pb.max_y);
             }

@@ -80,8 +80,7 @@ export function useChatSessionLifecycle({
             setVisibleWindowCount(INITIAL_BOTTOM_WINDOW);
         }
 
-        const isSpecialist = localChatProjectId.includes("::__") || sessionId.startsWith("spec_");
-        if (!isSpecialist && (!sessionId || isActive)) {
+        if (!sessionId || isActive) {
             (window as any).__arcActiveSessionId__ = sessionId;
         }
         if (isActive && sessionId && localChatProjectId) {
@@ -109,6 +108,9 @@ export function useChatSessionLifecycle({
     // Announce session change to the Explorer and other components
     useEffect(() => {
         if (isActive && activeSessionId) {
+            if (typeof window !== 'undefined') {
+                (window as any).__arcActiveSessionId__ = activeSessionId;
+            }
             chatSessionCache.markSessionSeen(activeSessionId);
             window.dispatchEvent(new CustomEvent('arc-switch-session', {
                 detail: { sessionId: activeSessionId, projectId: localChatProjectId, source: 'ChatSidebar' }

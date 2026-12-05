@@ -32,6 +32,8 @@ pub struct PcbJsonDoc {
     pub components: Vec<PcbComponentSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<PcbZoneSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silkscreen: Vec<PcbSilkTextSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<PcbStatsSummary>,
 }
@@ -193,7 +195,28 @@ pub struct PcbComponentSpec {
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub island: Option<String>,
+    /// Courtyard/body width in mm (read-only hint populated on decompile).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w_mm: Option<f64>,
+    /// Courtyard/body height in mm (read-only hint populated on decompile).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h_mm: Option<f64>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PcbSilkTextSpec {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub rot: f64,
+    #[serde(default = "default_silk_layer")]
+    pub layer: String,
+    #[serde(default = "default_silk_size_mm")]
+    pub size_mm: f64,
+}
+fn default_silk_layer() -> String { "F.SilkS".to_string() }
+fn default_silk_size_mm() -> f64 { 1.2 }
 
 fn default_top_layer() -> String { "F.Cu".to_string() }
 fn is_false(v: &bool) -> bool { !*v }

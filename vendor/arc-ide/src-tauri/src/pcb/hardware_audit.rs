@@ -425,6 +425,7 @@ mod tests {
                 is_board_edge_cutout: false,
                 model_offset_z_mm: 0.0,
                 mating_outward_local_deg: None,
+                courtyard_sub_boxes: Vec::new(),
                 pads: vec![PadSemantic {
                     number: "A5".into(),
                     pad_type: "smd".into(),

@@ -355,12 +355,32 @@ pub(super) fn build_block_candidate(
         if items.is_empty() { continue; }
         let col_x = *stage_xs.get(&lane).unwrap_or(&mid_x);
         if lane == BlockLane::MainIc && items.len() > 1 {
-            for (item, (pref_x, ang)) in items.iter().zip(compute_multi_ic_xs(items, &upstream_nets, &downstream_nets, col_x)) {
-                let ext = symbol_extents_at_angle(&item.detail, ang);
-                let cx = clamp_x_for_pins(item.spec, &item.detail, ang, pref_x, bx1, bx2).unwrap_or(pref_x);
-                let [x, y] = resolve_safe_pos(item.spec, &item.detail, ang, cx, align_top_to(ext, common_top_datum_y), false, &placed_parts, bounds, active_inner_bot);
-                let p = ensure_and_insert_symbol_spec(&mut top_items, sym_dir, item.spec, x, y, ang)?;
-                placed_parts.push((item.spec, p, lane));
+            let single_row = compute_multi_ic_xs(items, &upstream_nets, &downstream_nets, col_x);
+            let overflows_row = items.iter().zip(single_row.iter()).any(|(item, &(pref_x, ang))| {
+                match clamp_x_for_pins(item.spec, &item.detail, ang, pref_x, bx1, bx2) {
+                    Ok(clamped) => (clamped - pref_x).abs() > 2.54,
+                    Err(_) => true,
+                }
+            });
+            let sub_rows: Vec<&[&ClassifiedComponent<'_>]> = if overflows_row && items.len() >= 3 {
+                let split = (items.len() + 1) / 2;
+                vec![&items[..split], &items[split..]]
+            } else {
+                vec![items.as_slice()]
+            };
+            let mut row_top_y = common_top_datum_y;
+            for sub in sub_rows {
+                let xs = compute_multi_ic_xs(sub, &upstream_nets, &downstream_nets, col_x);
+                let mut row_max_h = 10.16_f64;
+                for (item, (pref_x, ang)) in sub.iter().zip(xs) {
+                    let ext = symbol_extents_at_angle(&item.detail, ang);
+                    row_max_h = row_max_h.max(ext.height());
+                    let cx = clamp_x_for_pins(item.spec, &item.detail, ang, pref_x, bx1, bx2).unwrap_or(pref_x);
+                    let [x, y] = resolve_safe_pos(item.spec, &item.detail, ang, cx, align_top_to(ext, row_top_y), false, &placed_parts, bounds, active_inner_bot);
+                    let p = ensure_and_insert_symbol_spec(&mut top_items, sym_dir, item.spec, x, y, ang)?;
+                    placed_parts.push((item.spec, p, lane));
+                }
+                row_top_y = snap_grid(row_top_y + row_max_h + 15.24);
             }
             continue;
         }

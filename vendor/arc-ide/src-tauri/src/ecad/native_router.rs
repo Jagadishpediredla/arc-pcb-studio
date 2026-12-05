@@ -1079,8 +1079,8 @@ pub fn route_net(pcb_path: &Path, params: &Value) -> Result<Value, String> {
         .clamp(1, 8);
     let optimize = params.get("optimize").and_then(Value::as_bool).unwrap_or(false);
     let threads = std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(2).clamp(2, 6))
-        .unwrap_or(4);
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(3);
 
     let stats = super::fastroute_bridge::run_fastroute_inprocess(
         &dsn,
@@ -1330,7 +1330,7 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
     let passes = params.get("max_passes").and_then(Value::as_u64).unwrap_or(20).clamp(1, 100);
     let multi_start = params.get("multi_start").and_then(Value::as_u64).unwrap_or(1).clamp(1, 8);
     let optimize = params.get("optimize").and_then(Value::as_bool).unwrap_or(false);
-    let threads = std::thread::available_parallelism().map(|n| n.get().saturating_sub(1).clamp(2, 10)).unwrap_or(4);
+    let threads = std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(2, 5)).unwrap_or(4);
 
     let t_inc = std::time::Instant::now();
     let pure_rust_inc = if is_incremental_run && !route_nets.is_empty() && route_nets.len() <= 24 {

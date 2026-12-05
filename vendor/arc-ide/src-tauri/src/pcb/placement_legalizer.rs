@@ -5,13 +5,14 @@ use crate::pcb::geometry::{check_obb_sat_overlap, BoundingBox2D};
 use crate::pcb::model::{FootprintSemantic, PcbSemanticModel, Point2D};
 use crate::pcb::placement_connectors::find_free_perimeter_slot;
 use crate::pcb::placement_rules::{
-    clamp_origin_to_board, clamp_origin_to_board_on_layer, classify_footprint, courtyard_box, courtyard_box_on_layer,
-    footprint_fits_board_bounds, infer_perimeter_edge, inflated_box, is_footprint_on_board_edge,
-    is_gnd_pour_net, is_low_profile_smd_passive, is_perimeter_component, is_power_rail_net,
-    is_sensitive_analog_net, is_switching_noise_net, label_unit_inflated_box, net_hpwl_weight,
-    normalize_cardinal, pad_copper_box_on_layer, rotated_courtyard_center, snap, snap_inside,
-    strict_board_origin_bounds, FloorplanBlock, FunctionalCluster,
-    ProximityClaim,
+    clamp_origin_to_board, clamp_origin_to_board_on_layer, classify_footprint, courtyard_box,
+    courtyard_box_on_layer, courtyard_sub_boxes_on_layer_inflated, footprint_fits_board_bounds,
+    infer_perimeter_edge, inflated_box, is_footprint_on_board_edge, is_gnd_pour_net,
+    is_low_profile_smd_passive, is_perimeter_component, is_power_rail_net,
+    is_sensitive_analog_net, is_switching_noise_net, label_unit_inflated_box,
+    label_unit_sub_boxes_on_layer_inflated, net_hpwl_weight, normalize_cardinal,
+    pad_copper_box_on_layer, rotated_courtyard_center, snap, snap_inside,
+    strict_board_origin_bounds, FloorplanBlock, FunctionalCluster, ProximityClaim,
 };
 use std::collections::HashMap;
 
@@ -193,6 +194,42 @@ pub(crate) fn legalize_strict(
     unplaced
 }
 
+#[inline]
+fn any_sub_box_overlaps(a: &[BoundingBox2D], b: &[BoundingBox2D]) -> bool {
+    for ba in a {
+        for bb in b {
+            if bb_overlaps(ba, bb) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn sub_boxes_pair_overlap_area(
+    a_fp: &FootprintSemantic,
+    a_st: &PlacedState,
+    b_fp: &FootprintSemantic,
+    b_st: &PlacedState,
+    gap: f64,
+    a_single: &BoundingBox2D,
+    b_single: &BoundingBox2D,
+) -> f64 {
+    let (_, _, raw_area) = a_single.overlap_area(b_single);
+    if raw_area <= 0.0 || (a_fp.courtyard_sub_boxes.len() < 2 && b_fp.courtyard_sub_boxes.len() < 2) {
+        return raw_area;
+    }
+    let ab = courtyard_sub_boxes_on_layer_inflated(a_st.x, a_st.y, a_st.rot, &a_st.layer, a_fp, gap);
+    let bb = courtyard_sub_boxes_on_layer_inflated(b_st.x, b_st.y, b_st.rot, &b_st.layer, b_fp, gap);
+    let mut sum = 0.0;
+    for ba in &ab {
+        for bbb in &bb {
+            sum += ba.overlap_area(bbb).2;
+        }
+    }
+    sum
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn is_state_legal(
     model: &PcbSemanticModel,
@@ -208,17 +245,23 @@ pub(crate) fn is_state_legal(
     if !is_footprint_on_board_edge(fp, st.cluster, st.x, st.y, st.rot, &st.layer, bbox, margin) {
         return false;
     }
+    let st_compound = fp.courtyard_sub_boxes.len() >= 2;
     if !keepouts.is_empty() {
-        let raw = courtyard_box(st.x, st.y, st.rot, fp);
-        if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
-            return false;
+        if st_compound {
+            let subs = fp.world_sub_courtyard_boxes_on_layer(st.x, st.y, st.rot, &st.layer);
+            if subs.iter().any(|sb| keepouts.iter().any(|k| sb.overlap_area(k).2 > 0.01)) {
+                return false;
+            }
+        } else {
+            let raw = courtyard_box(st.x, st.y, st.rot, fp);
+            if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
+                return false;
+            }
         }
     }
     let st_tht_or_perim = st.has_tht || is_perimeter_component(st.cluster);
     let big_gap = gap.max(0.85);
     let eff_gap = if st_tht_or_perim { big_gap } else { gap };
-    // Hoist candidate's own inflated boxes & conservative reach radius ONCE before scanning `all`
-    // (eliminates 95%+ redundant trig & silkscreen box work on distant footprints across all 14 passes).
     let st_lbl_eff = label_unit_inflated_box(st.x, st.y, st.rot, &st.layer, fp, eff_gap);
     let st_lbl_big = if (big_gap - eff_gap).abs() > 1e-6 {
         label_unit_inflated_box(st.x, st.y, st.rot, &st.layer, fp, big_gap)
@@ -259,7 +302,24 @@ pub(crate) fn is_state_legal(
             let a = if ex_big && !st_tht_or_perim { st_phys_big } else { st_phys_eff };
             (a, inflated_box(ex.x, ex.y, ex.rot, ex_fp, pair_gap))
         };
-        bb_overlaps(&padded_a, &padded_b)
+        if !bb_overlaps(&padded_a, &padded_b) {
+            return false;
+        }
+        if !st_compound && ex_fp.courtyard_sub_boxes.len() < 2 {
+            return true;
+        }
+        let (subs_a, subs_b) = if same_side {
+            (
+                label_unit_sub_boxes_on_layer_inflated(st.x, st.y, st.rot, &st.layer, fp, pair_gap),
+                label_unit_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap),
+            )
+        } else {
+            (
+                courtyard_sub_boxes_on_layer_inflated(st.x, st.y, st.rot, &st.layer, fp, pair_gap),
+                courtyard_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap),
+            )
+        };
+        any_sub_box_overlaps(&subs_a, &subs_b)
     })
 }
 
@@ -278,10 +338,18 @@ pub(crate) fn is_physical_state_legal(
     if !is_footprint_on_board_edge(fp, st.cluster, st.x, st.y, st.rot, &st.layer, bbox, margin) {
         return false;
     }
+    let st_compound = fp.courtyard_sub_boxes.len() >= 2;
     if !keepouts.is_empty() {
-        let raw = courtyard_box(st.x, st.y, st.rot, fp);
-        if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
-            return false;
+        if st_compound {
+            let subs = fp.world_sub_courtyard_boxes_on_layer(st.x, st.y, st.rot, &st.layer);
+            if subs.iter().any(|sb| keepouts.iter().any(|k| sb.overlap_area(k).2 > 0.01)) {
+                return false;
+            }
+        } else {
+            let raw = courtyard_box(st.x, st.y, st.rot, fp);
+            if keepouts.iter().any(|k| raw.overlap_area(k).2 > 0.01) {
+                return false;
+            }
         }
     }
     let st_box = inflated_box(st.x, st.y, st.rot, fp, gap);
@@ -303,7 +371,15 @@ pub(crate) fn is_physical_state_legal(
         if (st.x - ex.x).abs() > max_d || (st.y - ex.y).abs() > max_d {
             return false;
         }
-        bb_overlaps(&st_box, &inflated_box(ex.x, ex.y, ex.rot, ex_fp, gap))
+        if !bb_overlaps(&st_box, &inflated_box(ex.x, ex.y, ex.rot, ex_fp, gap)) {
+            return false;
+        }
+        if !st_compound && ex_fp.courtyard_sub_boxes.len() < 2 {
+            return true;
+        }
+        let subs_a = courtyard_sub_boxes_on_layer_inflated(st.x, st.y, st.rot, &st.layer, fp, gap);
+        let subs_b = courtyard_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, gap);
+        any_sub_box_overlaps(&subs_a, &subs_b)
     })
 }
 
@@ -355,6 +431,7 @@ pub(crate) fn find_free_slot(
         strict_board_origin_bounds(rot, layer, fp, cl, bbox, tight_margin);
 
     // Precompute candidate local boxes around origin (0, 0) once — zero per-probe trig or allocation!
+    let fp_compound = fp.courtyard_sub_boxes.len() >= 2;
     let rel_raw = courtyard_box_on_layer(0.0, 0.0, rot, layer, fp);
     let rel_lbl_base = label_unit_inflated_box(0.0, 0.0, rot, layer, fp, eff_gap);
     let rel_lbl_tht = label_unit_inflated_box(0.0, 0.0, rot, layer, fp, eff_gap.max(1.0));
@@ -362,11 +439,19 @@ pub(crate) fn find_free_slot(
     let rel_phys_tht = inflated_box(0.0, 0.0, rot, fp, eff_gap.max(1.0));
     let rel_tight = inflated_box(0.0, 0.0, rot, fp, tight_gap);
 
+    let rel_sub_lbl_base = fp_compound.then(|| label_unit_sub_boxes_on_layer_inflated(0.0, 0.0, rot, layer, fp, eff_gap));
+    let rel_sub_lbl_tht = fp_compound.then(|| label_unit_sub_boxes_on_layer_inflated(0.0, 0.0, rot, layer, fp, eff_gap.max(1.0)));
+    let rel_sub_phys_base = fp_compound.then(|| courtyard_sub_boxes_on_layer_inflated(0.0, 0.0, rot, layer, fp, eff_gap));
+    let rel_sub_phys_tht = fp_compound.then(|| courtyard_sub_boxes_on_layer_inflated(0.0, 0.0, rot, layer, fp, eff_gap.max(1.0)));
+    let rel_sub_tight = fp_compound.then(|| courtyard_sub_boxes_on_layer_inflated(0.0, 0.0, rot, layer, fp, tight_gap));
+
     struct PrecompNeighbor {
         same_side: bool,
         ex_tht: bool,
         box_tier1: BoundingBox2D,
         box_tight: BoundingBox2D,
+        sub_tier1: Option<Vec<BoundingBox2D>>,
+        sub_tight: Option<Vec<BoundingBox2D>>,
     }
     let mut pre: Vec<PrecompNeighbor> = Vec::with_capacity(others.len());
     for ex in others {
@@ -375,6 +460,7 @@ pub(crate) fn find_free_slot(
             continue;
         }
         let ex_fp = &model.footprints[ex.fp_idx];
+        let ex_compound = ex_fp.courtyard_sub_boxes.len() >= 2;
         let pair_gap = eff_gap.max(if ex.has_tht { 1.0 } else { gap });
         let box_tier1 = if same_side {
             label_unit_inflated_box(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap)
@@ -382,11 +468,25 @@ pub(crate) fn find_free_slot(
             inflated_box(ex.x, ex.y, ex.rot, ex_fp, pair_gap)
         };
         let box_tight = inflated_box(ex.x, ex.y, ex.rot, ex_fp, tight_gap);
+        let sub_tier1 = if ex_compound {
+            Some(if same_side {
+                label_unit_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap)
+            } else {
+                courtyard_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, pair_gap)
+            })
+        } else {
+            None
+        };
+        let sub_tight = ex_compound.then(|| {
+            courtyard_sub_boxes_on_layer_inflated(ex.x, ex.y, ex.rot, &ex.layer, ex_fp, tight_gap)
+        });
         pre.push(PrecompNeighbor {
             same_side,
             ex_tht: ex.has_tht,
             box_tier1,
             box_tight,
+            sub_tier1,
+            sub_tight,
         });
     }
 
@@ -409,7 +509,27 @@ pub(crate) fn find_free_slot(
                 (false, true) => &a_phys_tht,
                 (false, false) => &a_phys_base,
             };
-            if bb_overlaps(a, &ex.box_tier1) {
+            if !bb_overlaps(a, &ex.box_tier1) {
+                continue;
+            }
+            if !fp_compound && ex.sub_tier1.is_none() {
+                return false;
+            }
+            let a_subs_opt = match (ex.same_side, ex.ex_tht) {
+                (true, true) => rel_sub_lbl_tht.as_deref(),
+                (true, false) => rel_sub_lbl_base.as_deref(),
+                (false, true) => rel_sub_phys_tht.as_deref(),
+                (false, false) => rel_sub_phys_base.as_deref(),
+            };
+            let b_subs: &[BoundingBox2D] = ex.sub_tier1.as_deref().unwrap_or(std::slice::from_ref(&ex.box_tier1));
+            if let Some(a_subs) = a_subs_opt {
+                for sa in a_subs {
+                    let ssa = shift_bb(*sa, sx, sy);
+                    if b_subs.iter().any(|sb| bb_overlaps(&ssa, sb)) {
+                        return false;
+                    }
+                }
+            } else if b_subs.iter().any(|sb| bb_overlaps(a, sb)) {
                 return false;
             }
         }
@@ -417,26 +537,92 @@ pub(crate) fn find_free_slot(
     };
 
     let step_grid = grid.clamp(0.25, 1.0);
-    let max_steps = ((bbox.width().max(bbox.height()) / step_grid).ceil() as usize).clamp(24, 80);
+    let max_steps = ((bbox.width().max(bbox.height()) / step_grid).ceil() as usize).clamp(24, 64);
+    let mut row_forbid: Vec<(f64, f64)> = Vec::with_capacity(24);
     if s_min_ox <= s_max_ox && s_min_oy <= s_max_oy {
+        let mut probed: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::with_capacity(128);
         for step in 0..max_steps {
             let r = (step as f64) * step_grid;
+            let mut any_new = false;
             for (cx, cy) in [
                 (start_x, start_y - r), (start_x + r, start_y), (start_x, start_y + r), (start_x - r, start_y),
                 (start_x + r, start_y - r), (start_x - r, start_y + r), (start_x + r, start_y + r), (start_x - r, start_y - r),
             ] {
                 let sx = snap_inside(cx, s_min_ox, s_max_ox, step_grid);
                 let sy = snap_inside(cy, s_min_oy, s_max_oy, step_grid);
+                let key = ((sx * 100.0).round() as i32, (sy * 100.0).round() as i32);
+                if !probed.insert(key) {
+                    continue;
+                }
+                any_new = true;
                 if fits(sx, sy) {
                     return Some((sx, sy));
                 }
             }
+            if !any_new {
+                break;
+            }
         }
+        // Row-filtered X-interval jump-ahead sweep: skips occupied ICs in O(1) instead of O(W*H*N)
         let sweep = step_grid.max(if pre.len() >= 60 { 1.35 } else if pre.len() >= 30 { 0.95 } else { 0.65 });
         let mut y = snap_inside(s_min_oy, s_min_oy, s_max_oy, sweep);
         while y <= s_max_oy + 1e-4 {
+            row_forbid.clear();
+            for ko in keepouts {
+                if y + rel_raw.max_y > ko.min_y + 0.08 && y + rel_raw.min_y < ko.max_y - 0.08 {
+                    row_forbid.push((ko.min_x - rel_raw.max_x, ko.max_x - rel_raw.min_x));
+                }
+            }
+            for ex in &pre {
+                let rel_a = match (ex.same_side, ex.ex_tht) {
+                    (true, true) => &rel_lbl_tht,
+                    (true, false) => &rel_lbl_base,
+                    (false, true) => &rel_phys_tht,
+                    (false, false) => &rel_phys_base,
+                };
+                let rel_subs_opt = match (ex.same_side, ex.ex_tht) {
+                    (true, true) => rel_sub_lbl_tht.as_deref(),
+                    (true, false) => rel_sub_lbl_base.as_deref(),
+                    (false, true) => rel_sub_phys_tht.as_deref(),
+                    (false, false) => rel_sub_phys_base.as_deref(),
+                };
+                if let (None, None) = (rel_subs_opt, ex.sub_tier1.as_deref()) {
+                    if y + rel_a.max_y > ex.box_tier1.min_y + 0.08 && y + rel_a.min_y < ex.box_tier1.max_y - 0.08 {
+                        row_forbid.push((ex.box_tier1.min_x - rel_a.max_x, ex.box_tier1.max_x - rel_a.min_x));
+                    }
+                } else {
+                    let a_subs = rel_subs_opt.unwrap_or(std::slice::from_ref(rel_a));
+                    let b_subs = ex.sub_tier1.as_deref().unwrap_or(std::slice::from_ref(&ex.box_tier1));
+                    for sa in a_subs {
+                        for sb in b_subs {
+                            if y + sa.max_y > sb.min_y + 0.08 && y + sa.min_y < sb.max_y - 0.08 {
+                                row_forbid.push((sb.min_x - sa.max_x, sb.max_x - sa.min_x));
+                            }
+                        }
+                    }
+                }
+            }
+            row_forbid.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut x = snap_inside(s_min_ox, s_min_ox, s_max_ox, sweep);
+            let mut bi = 0usize;
             while x <= s_max_ox + 1e-4 {
+                let mut jumped = false;
+                while bi < row_forbid.len() && row_forbid[bi].1 <= x - 1e-4 {
+                    bi += 1;
+                }
+                let mut k = bi;
+                while k < row_forbid.len() && row_forbid[k].0 < x - 0.08 {
+                    if row_forbid[k].1 > x + 0.08 {
+                        let next_x = (((row_forbid[k].1 + 1e-3 - s_min_ox) / sweep).ceil() * sweep + s_min_ox).max(x + sweep);
+                        x = next_x;
+                        jumped = true;
+                        break;
+                    }
+                    k += 1;
+                }
+                if jumped {
+                    continue;
+                }
                 if fits(x, y) {
                     return Some((x, y));
                 }
@@ -457,7 +643,21 @@ pub(crate) fn find_free_slot(
         }
         let padded = shift_bb(rel_tight, sx, sy);
         for ex in &pre {
-            if bb_overlaps(&padded, &ex.box_tight) {
+            if !bb_overlaps(&padded, &ex.box_tight) {
+                continue;
+            }
+            if !fp_compound && ex.sub_tight.is_none() {
+                return false;
+            }
+            let b_subs = ex.sub_tight.as_deref().unwrap_or(std::slice::from_ref(&ex.box_tight));
+            if let Some(ref a_subs) = rel_sub_tight {
+                for sa in a_subs {
+                    let ssa = shift_bb(*sa, sx, sy);
+                    if b_subs.iter().any(|sb| bb_overlaps(&ssa, sb)) {
+                        return false;
+                    }
+                }
+            } else if b_subs.iter().any(|sb| bb_overlaps(&padded, sb)) {
                 return false;
             }
         }
@@ -474,8 +674,50 @@ pub(crate) fn find_free_slot(
         };
         let mut ty = snap_inside(t_min_oy, t_min_oy, t_max_oy, tight_sweep);
         while ty <= t_max_oy + 1e-4 {
+            row_forbid.clear();
+            for ko in keepouts {
+                if ty + rel_raw.max_y > ko.min_y + 0.08 && ty + rel_raw.min_y < ko.max_y - 0.08 {
+                    row_forbid.push((ko.min_x - rel_raw.max_x, ko.max_x - rel_raw.min_x));
+                }
+            }
+            for ex in &pre {
+                if rel_sub_tight.is_none() && ex.sub_tight.is_none() {
+                    if ty + rel_tight.max_y > ex.box_tight.min_y + 0.08 && ty + rel_tight.min_y < ex.box_tight.max_y - 0.08 {
+                        row_forbid.push((ex.box_tight.min_x - rel_tight.max_x, ex.box_tight.max_x - rel_tight.min_x));
+                    }
+                } else {
+                    let a_subs = rel_sub_tight.as_deref().unwrap_or(std::slice::from_ref(&rel_tight));
+                    let b_subs = ex.sub_tight.as_deref().unwrap_or(std::slice::from_ref(&ex.box_tight));
+                    for sa in a_subs {
+                        for sb in b_subs {
+                            if ty + sa.max_y > sb.min_y + 0.08 && ty + sa.min_y < sb.max_y - 0.08 {
+                                row_forbid.push((sb.min_x - sa.max_x, sb.max_x - sa.min_x));
+                            }
+                        }
+                    }
+                }
+            }
+            row_forbid.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut tx = snap_inside(t_min_ox, t_min_ox, t_max_ox, tight_sweep);
+            let mut bi = 0usize;
             while tx <= t_max_ox + 1e-4 {
+                let mut jumped = false;
+                while bi < row_forbid.len() && row_forbid[bi].1 <= tx - 1e-4 {
+                    bi += 1;
+                }
+                let mut k = bi;
+                while k < row_forbid.len() && row_forbid[k].0 < tx - 0.08 {
+                    if row_forbid[k].1 > tx + 0.08 {
+                        let next_x = (((row_forbid[k].1 + 1e-3 - t_min_ox) / tight_sweep).ceil() * tight_sweep + t_min_ox).max(tx + tight_sweep);
+                        tx = next_x;
+                        jumped = true;
+                        break;
+                    }
+                    k += 1;
+                }
+                if jumped {
+                    continue;
+                }
                 if tight_fits(tx, ty) {
                     return Some((tx, ty));
                 }
@@ -791,7 +1033,15 @@ pub(crate) fn evaluate_energy_staged(
         for i in 0..states.len() {
             for j in (i + 1)..states.len() {
                 if states[i].layer == states[j].layer || states[i].has_tht || states[j].has_tht {
-                    overlap_pen += boxes[i].overlap_area(&boxes[j]).2 * weights.w_overlap;
+                    overlap_pen += sub_boxes_pair_overlap_area(
+                        &model.footprints[states[i].fp_idx],
+                        &states[i],
+                        &model.footprints[states[j].fp_idx],
+                        &states[j],
+                        gap,
+                        &boxes[i],
+                        &boxes[j],
+                    ) * weights.w_overlap;
                 }
             }
         }
@@ -816,7 +1066,15 @@ pub(crate) fn evaluate_energy_staged(
                     let (i, j) = if bucket[a] < bucket[b] { (bucket[a], bucket[b]) } else { (bucket[b], bucket[a]) };
                     if seen_pairs.insert((i, j), ()).is_some() { continue; }
                     if states[i].layer == states[j].layer || states[i].has_tht || states[j].has_tht {
-                        overlap_pen += boxes[i].overlap_area(&boxes[j]).2 * weights.w_overlap;
+                        overlap_pen += sub_boxes_pair_overlap_area(
+                            &model.footprints[states[i].fp_idx],
+                            &states[i],
+                            &model.footprints[states[j].fp_idx],
+                            &states[j],
+                            gap,
+                            &boxes[i],
+                            &boxes[j],
+                        ) * weights.w_overlap;
                     }
                 }
             }

@@ -519,6 +519,75 @@ pub fn inflated_box(x: f64, y: f64, rot: f64, fp: &FootprintSemantic, pad: f64) 
     b
 }
 
+/// Inflated world-space sub-boxes for compound T/L courtyards on `layer`.
+pub fn courtyard_sub_boxes_on_layer_inflated(
+    x: f64,
+    y: f64,
+    rot_deg: f64,
+    layer: &str,
+    fp: &FootprintSemantic,
+    pad: f64,
+) -> Vec<BoundingBox2D> {
+    let half = pad * 0.5;
+    let mut subs = fp.world_sub_courtyard_boxes_on_layer(x, y, rot_deg, layer);
+    for b in &mut subs {
+        b.min_x -= half;
+        b.max_x += half;
+        b.min_y -= half;
+        b.max_y += half;
+    }
+    subs
+}
+
+/// Compound label-unit inflated sub-boxes respecting RefDes clearance on normal parts
+/// while preserving hollow pockets beside T/L RF modules and notched connectors.
+pub fn label_unit_sub_boxes_on_layer_inflated(
+    x: f64,
+    y: f64,
+    rot_deg: f64,
+    layer: &str,
+    fp: &FootprintSemantic,
+    pad: f64,
+) -> Vec<BoundingBox2D> {
+    if fp.courtyard_sub_boxes.len() < 2 {
+        let b = label_unit_inflated_box(x, y, rot_deg, layer, fp, pad);
+        return vec![b];
+    }
+    let half = pad * 0.5;
+    let mut subs = fp.world_sub_courtyard_boxes_on_layer(x, y, rot_deg, layer);
+    let r = fp.reference.trim().as_bytes();
+    let b0 = r.first().map(|c| c.to_ascii_uppercase()).unwrap_or(0);
+    let b1 = r.get(1).map(|c| c.to_ascii_uppercase()).unwrap_or(0);
+    let is_mech = fp.exclude_from_pos_or_bom
+        || r.is_empty()
+        || b0 == b'H'
+        || (b0 == b'M' && b1 == b'H')
+        || (b0 == b'F' && b1 == b'I')
+        || (b0 == b'T' && b1 == b'P')
+        || fp.reference.trim().eq_ignore_ascii_case("REF**");
+    let max_dim = fp.courtyard_width.max(fp.courtyard_length);
+    if !is_mech && max_dim <= 22.0 {
+        let bc = rotated_body_center_on_layer(x, y, rot_deg, layer, fp);
+        let mut target_idx = 0usize;
+        let mut best_d = f64::INFINITY;
+        for (idx, sb) in subs.iter().enumerate() {
+            let d = sb.point_distance(bc);
+            if d < best_d {
+                best_d = d;
+                target_idx = idx;
+            }
+        }
+        subs[target_idx].min_y -= 1.22;
+    }
+    for b in &mut subs {
+        b.min_x -= half;
+        b.max_x += half;
+        b.min_y -= half;
+        b.max_y += half;
+    }
+    subs
+}
+
 /// Unified Component + RefDes Label entity bounding envelope for same-layer separation.
 /// Reserves each visible component's North-Pole (-Y) silkscreen label band directly attached
 /// to its courtyard so adjacent rows never collapse their RefDes labels onto each other.

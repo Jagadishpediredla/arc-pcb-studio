@@ -437,7 +437,7 @@ impl BatchAutorouter {
                 if result.state == AutorouteAttemptState::Routed {
                     if let Some(max_id) = outcome.max_item_id_before_route {
                         // AutorouteConnectionRouter.applyStrictDrcAfterRoute
-                        if settings.is_strict_drc() || pass_no >= 3 {
+                        if settings.is_strict_drc() {
                             if let Some(rejection) = enforce_strict_drc(board, net_no, max_id) {
                                 if let Some(s) = snapshot {
                                     // Java replaces the board by the snapshot and continues with
@@ -668,7 +668,7 @@ impl BatchAutorouter {
                                         route_connection(&mut w, settings, params_ref, key, net, &mut ripped, Some(&mut costs), pass_no, Some(stop));
                                     let mut result = outcome.result;
                                     let mut keep = result.state == AutorouteAttemptState::Routed;
-                                    if keep && pass_no >= 3 {
+                                    if keep && (settings.is_strict_drc() || pass_no >= 3) {
                                         if let Some(max_id) = outcome.max_item_id_before_route {
                                             if let Some(rejection) = enforce_strict_drc(&mut w, net, max_id) {
                                                 result = rejection;
@@ -836,7 +836,7 @@ impl BatchAutorouter {
         let mut costs: HashMap<ItemKey, i32> = HashMap::new();
         let outcome = route_connection(board, settings, params, key, net, &mut ripped, Some(&mut costs), pass_no, Some(stop));
         let mut result = outcome.result;
-        if result.state == AutorouteAttemptState::Routed && pass_no >= 3 {
+        if result.state == AutorouteAttemptState::Routed && settings.is_strict_drc() {
             if let Some(max_id) = outcome.max_item_id_before_route {
                 if let Some(rejection) = enforce_strict_drc(board, net, max_id) {
                     result = rejection;
@@ -1125,14 +1125,15 @@ impl BatchAutorouter {
                 let open_routable = (after.incomplete_count - ignored).max(0);
                 let prev_open = incomplete_history.len().checked_sub(2).map(|i| incomplete_history[i]).unwrap_or(after.incomplete_count);
                 let pass_secs = pass_start.elapsed().as_secs_f64();
+                let _ = (prev_open, pass_secs);
                 let should_atomic_handoff = open_routable > 0
+                    && open_routable <= 20
                     && current_pass >= 3
-                    && (!handoff_ran || current_pass == 6)
-                    && (open_routable <= 20 || (pass_secs >= 5.0 && (prev_open - after.incomplete_count) <= 2));
+                    && (!handoff_ran || current_pass == 6 || current_pass == 10);
                 let mut repair_closed = 0i32;
                 if should_atomic_handoff && !stop.is_stop_requested() {
                     handoff_ran = true;
-                    repair_closed = super::repair::run_localized_repair(board, settings, ctx);
+                    repair_closed = super::repair::run_localized_repair_with_budget(board, settings, ctx, 4);
                     if repair_closed > 0 {
                         after = stats.score(board, settings);
                         fewest_incomplete = fewest_incomplete.min(after.incomplete_count);

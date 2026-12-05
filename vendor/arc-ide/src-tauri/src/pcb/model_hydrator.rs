@@ -9,8 +9,8 @@ use crate::pcb::model::{
 };
 use crate::pcb::connector_geometry::extract_connector_mating_local_deg;
 use crate::pcb::model_hydrator_helpers::{
-    extract_at, extract_courtyard_bounds, extract_font_effects, extract_layer, extract_layer_or,
-    extract_physical_body_bounds,
+    extract_at, extract_courtyard_bounds, extract_courtyard_sub_boxes, extract_font_effects,
+    extract_layer, extract_layer_or, extract_physical_body_bounds,
     extract_zone_layer,
     extract_net, extract_pts, extract_xy, is_hidden_node,
 };
@@ -280,6 +280,7 @@ impl PcbSemanticModel {
             }
 
             let (cw, cl, off_x, off_y) = extract_courtyard_bounds(fp_node, &pads, x, y, raw_rot);
+            let courtyard_sub_boxes = extract_courtyard_sub_boxes(fp_node, &pads, x, y, raw_rot, cw, cl);
             let (bw, bl, body_off_x, body_off_y) = extract_physical_body_bounds(fp_node, &pads, raw_rot, cw, cl, off_x, off_y);
             let mating_outward_local_deg = extract_connector_mating_local_deg(fp_node, &pads, cw, cl, off_x, off_y);
             let attr_tokens: Vec<String> = fp_node
@@ -362,6 +363,7 @@ impl PcbSemanticModel {
                 is_board_edge_cutout,
                 model_offset_z_mm,
                 mating_outward_local_deg,
+                courtyard_sub_boxes,
                 pads,
             });
         }

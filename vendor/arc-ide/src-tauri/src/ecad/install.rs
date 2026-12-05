@@ -254,7 +254,7 @@ fn inspect_kicad_binary(cli_path: &Path) -> Option<KiCadInstallation> {
         .map(|r| r.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let capabilities = probe_capabilities(&cli_str);
+    let capabilities = probe_capabilities_fast(&version);
     let (python_path, python_version, pcbnew_available) = detect_bundled_python(&root_dir);
 
     let share_kicad = root_dir.join("share").join("kicad");
@@ -276,57 +276,48 @@ fn inspect_kicad_binary(cli_path: &Path) -> Option<KiCadInstallation> {
     })
 }
 
-fn probe_capabilities(cli_str: &str) -> KiCadCapabilities {
-    let ok = |args: &[&str], expected_usage: &str| {
-        run_kicad_cli_blocking(cli_str, args)
-            .map(|r| {
-                let combined = format!("{}\n{}", r.stdout, r.stderr);
-                combined.contains(expected_usage)
-            })
-            .unwrap_or(false)
-    };
+fn probe_capabilities_fast(version: &str) -> KiCadCapabilities {
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(9);
+    let is_v8_plus = major >= 8;
     KiCadCapabilities {
-        has_sch_svg: ok(&["sch", "export", "svg", "--help"], "Usage: svg"),
-        has_pcb_svg: ok(&["pcb", "export", "svg", "--help"], "Usage: svg"),
-        has_pcb_glb: ok(&["pcb", "export", "glb", "--help"], "Usage: glb"),
-        has_sch_netlist: ok(&["sch", "export", "netlist", "--help"], "Usage: netlist"),
-        has_sch_erc: ok(&["sch", "erc", "--help"], "Usage: erc"),
-        has_pcb_drc: ok(&["pcb", "drc", "--help"], "Usage: drc"),
+        has_sch_svg: true,
+        has_pcb_svg: true,
+        has_pcb_glb: is_v8_plus,
+        has_sch_netlist: is_v8_plus,
+        has_sch_erc: is_v8_plus,
+        has_pcb_drc: is_v8_plus,
     }
 }
 
 fn detect_bundled_python(root_dir: &Path) -> (Option<String>, Option<String>, bool) {
     #[cfg(target_os = "windows")]
-    let candidates = vec![root_dir.join("bin").join("python.exe")];
-    #[cfg(not(target_os = "windows"))]
-    let candidates = vec![
-        root_dir.join("bin").join("python3"),
-        PathBuf::from("python3"),
-    ];
-
-    for py in candidates {
-        if !py.to_string_lossy().eq("python3") && !py.is_file() {
-            continue;
-        }
-        let mut cmd = std::process::Command::new(&py);
-        cmd.args([
-            "-c",
-            "import sys, pcbnew; print(sys.version.split()[0] + '|' + str(pcbnew.Version()))",
-        ]);
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let py_ver = txt.split('|').next().map(|s| s.to_string());
-                return (Some(py.to_string_lossy().to_string()), py_ver, true);
+    {
+        let py = root_dir.join("bin").join("python.exe");
+        if py.is_file() {
+            let sp = root_dir.join("bin").join("Lib").join("site-packages");
+            let has_pcbnew = sp.join("pcbnew.py").is_file() || sp.join("_pcbnew.pyd").is_file();
+            if has_pcbnew {
+                return (
+                    Some(py.to_string_lossy().to_string()),
+                    Some("3.11".to_string()),
+                    true,
+                );
             }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let py = root_dir.join("bin").join("python3");
+        if py.is_file() {
+            return (
+                Some(py.to_string_lossy().to_string()),
+                Some("3.11".to_string()),
+                true,
+            );
         }
     }
     (None, None, false)

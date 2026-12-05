@@ -5,6 +5,7 @@ import { mergeUnifiedPcbWithPath, mergeUnifiedSchematicWithPath } from '../../..
 import {
     attachPowerEnvelopeToSummary,
     checkPreExportDrcGate,
+    drcMatchesPcbPath,
     checkPreSyncSchematicGate,
     enrichDrcOutputWithDfm,
     mergeDfmDesignRuleParams,
@@ -165,6 +166,40 @@ async function callKicadMcp(toolName: string, args: Record<string, any>): Promis
         }
     }
     const invokeMcp = async (): Promise<string> => {
+        if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {
+            if (toolName === 'kicad_pcb_edit') {
+                try {
+                    const out = await invoke<any>('arc_pcb_edit_and_verify', {
+                        pcbPath: cleanArgs.pcb_path || '',
+                        action: String(cleanArgs.action || ''),
+                        params: cleanArgs.params || {},
+                    });
+                    return typeof out === 'string' ? out : JSON.stringify(out);
+                } catch (err: any) {
+                    return `Error (${toolName}): ${typeof err === 'string' ? err : err?.message || JSON.stringify(err)}`;
+                }
+            }
+            if (toolName === 'kicad_pcb_get_board_info') {
+                try {
+                    const out = await invoke<any>('arc_pcb_get_board_info', {
+                        pcbPath: cleanArgs.pcb_path || '',
+                    });
+                    return typeof out === 'string' ? out : JSON.stringify(out);
+                } catch (err: any) {
+                    return `Error (${toolName}): ${typeof err === 'string' ? err : err?.message || JSON.stringify(err)}`;
+                }
+            }
+            if (toolName === 'kicad_export_artifacts') {
+                try {
+                    const out = await invoke<any>('ecad_export_artifacts', {
+                        args: cleanArgs,
+                    });
+                    return typeof out === 'string' ? out : JSON.stringify(out);
+                } catch (err: any) {
+                    return `Error (${toolName}): ${typeof err === 'string' ? err : err?.message || JSON.stringify(err)}`;
+                }
+            }
+        }
         const res = await mcpClientManager.callTool('kicad', toolName, cleanArgs);
         if (res.isError) {
             return `Error (${toolName}): ${typeof res.content === 'string' ? res.content : JSON.stringify(res.content)}`;
@@ -1176,10 +1211,103 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
         }
 
         case 'ecad_edit_pcb': {
-            const activePathsForPcb = await getActiveEcadProjectPaths();
-            const resolvedDefaultPcb = resolveEcadPath(args?.pcb_path || args?.file) || activePathsForPcb.pcb;
-            if (resolvedDefaultPcb && (!args || !args.pcb_path)) {
-                args = { ...(args || {}), pcb_path: resolvedDefaultPcb };
+            if (args?.action === 'auto_layout') {
+                if (typeof window === 'undefined') {
+                    return 'Error: auto_layout requires Arc IDE Circuit UI runtime.';
+                }
+                const rawParams = args?.params || {};
+                const { useEcadStore } = await import('../../../../stores/ecadStore');
+                const { openKicadProjectInUi } = await import('../../../ecad/ecadProjectManager');
+                const targetPath = resolveEcadPath(args?.pcb_path || rawParams.sch_path || rawParams.pcb_path);
+                let store = useEcadStore.getState();
+                if (targetPath && (!store.project || (
+                    store.project.pcb_path?.replace(/\\/g, '/').toLowerCase() !== targetPath.replace(/\\/g, '/').toLowerCase()
+                    && store.project.root_sch_path?.replace(/\\/g, '/').toLowerCase() !== targetPath.replace(/\\/g, '/').toLowerCase()
+                ))) {
+                    await openKicadProjectInUi(targetPath, { preferredTab: 'pcb_2d', silent: Boolean(args?.silent) });
+                    store = useEcadStore.getState();
+                }
+                if (!store.project?.root_sch_path) {
+                    return 'Error: No KiCad project open for auto_layout.';
+                }
+                const sideReq = rawParams.side_mode ?? args?.side_mode;
+                if (sideReq === 'top_only' || sideReq === 'double_sided') {
+                    store.setPcbPlacementSideMode(sideReq);
+                }
+                const densityReq = rawParams.density_mode ?? args?.density_mode;
+                if (densityReq === 'compact' || densityReq === 'balanced' || densityReq === 'relaxed') {
+                    store.setPcbPlacementDensityMode(densityReq);
+                }
+                const layersReq = String(rawParams.copper_layers_mode ?? rawParams.copper_layers ?? args?.copper_layers_mode ?? '').trim();
+                if (layersReq === 'auto' || layersReq === '2' || layersReq === '4' || layersReq === '6') {
+                    store.setPcbCopperLayersMode(layersReq);
+                }
+                const ok = await useEcadStore.getState().autoLayoutAndRoutePcb({
+                    resyncSchematic: rawParams.resync_schematic ?? true,
+                    incremental: Boolean(rawParams.incremental),
+                });
+                const next = useEcadStore.getState();
+                const pcbOut = next.project?.pcb_path || targetPath || args?.pcb_path || null;
+                if (pcbOut) {
+                    recordPcbAction(pcbOut, 'auto_layout', JSON.stringify({ ok }));
+                }
+                if (!ok && next.lastError) {
+                    return JSON.stringify({
+                        ok: false,
+                        action: 'auto_layout',
+                        pcb_path: pcbOut,
+                        error: next.lastError,
+                        config: {
+                            side_mode: next.pcbPlacementSideMode,
+                            density_mode: next.pcbPlacementDensityMode,
+                            copper_layers_mode: next.pcbCopperLayersMode,
+                        },
+                    });
+                }
+                const drc = next.drcReport;
+                const drcErrs = Number(drc?.error_count ?? 0);
+                const pcbJsonPath = pcbOut ? pcbOut.replace(/\.kicad_pcb$/i, '.pcb.json') : null;
+                const unresolved = Array.isArray(drc?.violations)
+                    ? drc.violations.filter((v: any) => !v?.excluded && v?.severity !== 'warning').slice(0, 12).map((v: any) => ({
+                        rule: v?.rule_type,
+                        desc: v?.description,
+                        pos_mm: Array.isArray(v?.items) && typeof v.items[0]?.pos_x === 'number'
+                            ? [v.items[0].pos_x, v.items[0].pos_y]
+                            : null,
+                    }))
+                    : [];
+                return JSON.stringify({
+                    ok,
+                    action: 'auto_layout',
+                    pcb_path: pcbOut,
+                    pcb_json_path: pcbJsonPath,
+                    duration_sec: next.lastAutoLayoutDurationSec,
+                    config: {
+                        side_mode: next.pcbPlacementSideMode,
+                        density_mode: next.pcbPlacementDensityMode,
+                        copper_layers_mode: next.pcbCopperLayersMode,
+                    },
+                    board: next.lastAutoLayoutTimings ? {
+                        width_mm: next.lastAutoLayoutTimings.boardWidthMm,
+                        height_mm: next.lastAutoLayoutTimings.boardHeightMm,
+                        copper_layers: next.lastAutoLayoutTimings.copperLayers,
+                        parts: next.lastAutoLayoutTimings.partsCount,
+                        nets: next.lastAutoLayoutTimings.netsCount,
+                        total_ms: next.lastAutoLayoutTimings.totalMs,
+                        placement_ms: next.lastAutoLayoutTimings.placementMs,
+                        routing_ms: next.lastAutoLayoutTimings.routingMs,
+                    } : null,
+                    drc: drc ? {
+                        passed: Boolean(drc.passed),
+                        error_count: drcErrs,
+                        warning_count: Number(drc.warning_count ?? 0),
+                        unresolved_positions: unresolved,
+                    } : null,
+                    net_parity: next.netParityReport ? {
+                        passed: Boolean(next.netParityReport.parity_passed),
+                        summary: next.netParityReport.summary,
+                    } : null,
+                });
             }
             const READONLY_ACTIONS = new Set([
                 'lint_board', 'evaluate_stage_gate', 'check_courtyards', 'get_stackup',
@@ -1246,18 +1374,59 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
 
         case 'ecad_export': {
             await flushWorkspaceRefresh();
+            const ensureExportDrc = async (reqPcbPath?: string): Promise<any> => {
+                const active = await getActiveEcadProjectPaths();
+                const rawPcb = reqPcbPath || active.pcb;
+                const pcbPath = resolveEcadPath(rawPcb) || rawPcb;
+                if (!pcbPath) return null;
+                const projRoot = resolveEcadPath(args?.project_root) || pcbPath.replace(/[\\/][^\\/]*$/, '');
+                let out: string;
+                try {
+                    const nativeDrc = await invoke('ecad_run_drc', {
+                        pcbPath,
+                        projectRoot: projRoot,
+                        schematicParity: true,
+                    });
+                    out = JSON.stringify(nativeDrc);
+                } catch {
+                    out = await callKicadMcp('kicad_run_drc', {
+                        pcb_path: pcbPath,
+                        project_root: args?.project_root,
+                        schematic_parity: true,
+                        level: 'standard',
+                    });
+                }
+                const baseDrc = normalizeValidationForStore(out, pcbPath);
+                const unifiedDrc = await mergeUnifiedPcbWithPath(pcbPath, baseDrc, args?.dfm_profile);
+                const finalDrc = unifiedDrc?.report ?? baseDrc;
+                try {
+                    const { useEcadStore } = await import('../../../../stores/ecadStore');
+                    useEcadStore.setState({ drcReport: finalDrc });
+                } catch {}
+                const unroutedCnt = typeof (finalDrc as any)?.unroutedNetsCount === 'number'
+                    ? (finalDrc as any).unroutedNetsCount
+                    : typeof (finalDrc as any)?.unconnected_count === 'number'
+                        ? (finalDrc as any).unconnected_count
+                        : undefined;
+                recordPcbDrcResult(pcbPath, Boolean(finalDrc?.passed), Number(finalDrc?.error_count ?? 0), unroutedCnt);
+                return finalDrc;
+            };
             if (Array.isArray(args?.targets) && args.targets.length > 0) {
                 const { runBatchedExport } = await import('../../../ecad/ecadBatchHelpers');
-                return await runBatchedExport(args || {}, callKicadMcp);
+                return await runBatchedExport(args || {}, callKicadMcp, ensureExportDrc);
             }
             const exportTarget = String(args?.target || args?.format || '');
             if (!args?.bypass_gate) {
+                const { isManufacturingExportTarget } = await import('../../../ecad/ecadWorkflowGate');
                 let cachedDrc: any = null;
                 if (typeof window !== 'undefined') {
                     try {
                         const { useEcadStore } = await import('../../../../stores/ecadStore');
                         cachedDrc = useEcadStore.getState().drcReport;
                     } catch {}
+                }
+                if (isManufacturingExportTarget(exportTarget) && !drcMatchesPcbPath(cachedDrc, args?.pcb_path)) {
+                    cachedDrc = (await ensureExportDrc(args?.pcb_path)) ?? cachedDrc;
                 }
                 const blocked = checkPreExportDrcGate({
                     target: exportTarget,

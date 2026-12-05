@@ -11,6 +11,8 @@ import { serialService } from '../SerialService';
 import { soundService } from '../soundService';
 import { notificationService } from '../notificationService';
 import { windowService } from '../windowService';
+import { normalizeUsbHexId, recordVerifiedBoardUpload } from '../serial/verifiedBoardRegistry';
+import { resolveFriendlyBoardName } from '../../components/Chat/node/ChatHardwareHelpers';
 
 let _listPortsInFlightPromise: Promise<LocalPort[]> | null = null;
 let _lastListPortsTimestamp = 0;
@@ -306,6 +308,22 @@ export const adkHardware = {
             });
 
             windowService.finishBuildProgress(result.success);
+            if (result.success) {
+                const matchedPort = _lastListPortsResult.find(
+                    (p) => p.path.toUpperCase() === port.trim().toUpperCase(),
+                );
+                recordVerifiedBoardUpload(
+                    {
+                        path: port,
+                        vendorId: matchedPort?.vendorId,
+                        productId: matchedPort?.productId,
+                        serialNumber: matchedPort?.serialNumber,
+                        manufacturer: matchedPort?.manufacturer,
+                    },
+                    resolveFriendlyBoardName(board),
+                    board,
+                );
+            }
             if (!options?.silentNotification) {
                 soundService.play(result.success ? 'upload_success' : 'build_error');
                 notificationService.notify({
@@ -349,18 +367,12 @@ export const adkHardware = {
                             const data = JSON.parse(res.stdout);
                             const ports = data.detected_ports || [];
                             mapped = ports.map((p: any) => {
-                                const pid = String(p.port?.properties?.pid || '').toLowerCase();
-                                const vid = String(p.port?.properties?.vid || '').toLowerCase();
+                                const pid = normalizeUsbHexId(p.port?.properties?.pid);
+                                const vid = normalizeUsbHexId(p.port?.properties?.vid);
                                 const hasBoard = Array.isArray(p.matching_boards) && p.matching_boards.length > 0;
-                                let boardName = hasBoard ? p.matching_boards[0]?.name : '';
+                                const boardName = hasBoard ? p.matching_boards[0]?.name : '';
 
-                                if (!boardName) {
-                                    if ((vid.includes('10c4') && pid.includes('ea60')) || (vid.includes('1a86') && pid.includes('7523'))) {
-                                        boardName = 'ESP32 Dev Module';
-                                    }
-                                }
-
-                                const manufacturer = boardName || p.port?.properties?.manufacturer || p.port?.protocol_label || 'Serial Device';
+                                const manufacturer = boardName || p.port?.properties?.manufacturer || p.port?.protocol_label || 'USB Serial Port';
                                 return {
                                     path: p.port?.address || '',
                                     manufacturer,
@@ -380,14 +392,14 @@ export const adkHardware = {
                         const ports = await invoke<any[]>('list_serial_ports');
                         mapped = ports.map((p) => {
                             const serialNumber = (p.serialNumber ?? p.serial_number ?? '').toString();
-                            const productId = (p.productId ?? p.product_id ?? '').toString();
-                            const vendorId = (p.vendorId ?? p.vendor_id ?? '').toString();
+                            const productId = normalizeUsbHexId(p.productId ?? p.product_id);
+                            const vendorId = normalizeUsbHexId(p.vendorId ?? p.vendor_id);
                             const isUsb = p.isUsb !== undefined
                                 ? Boolean(p.isUsb)
                                 : (p.is_usb !== undefined ? Boolean(p.is_usb) : Boolean(productId || vendorId));
                             return {
                                 path: p.path,
-                                manufacturer: p.manufacturer || 'Unknown',
+                                manufacturer: p.manufacturer || 'USB Serial Port',
                                 serialNumber,
                                 productId,
                                 vendorId,

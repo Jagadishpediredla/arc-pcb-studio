@@ -76,7 +76,7 @@ fn run_deterministic_staged_branch(
 
     let t_s5 = Instant::now();
     // Parallel disjoint functional-block refinement (linearly scales multi-block & 10,000-part boards across CPU cores)
-    if st.len() >= 40 {
+    if st.len() >= 16 {
         let t_par_blk = Instant::now();
         let blk_moves = crate::pcb::placement_block_partition::refine_disjoint_blocks_parallel(
             model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups,
@@ -88,7 +88,6 @@ fn run_deterministic_staged_branch(
     let _ = optimize_esd_inline_placement(model, &mut st, bbox, margin, grid, gap, keepouts);
     let _ = optimize_crystal_and_load_caps(model, &mut st, bbox, margin, grid, gap, keepouts);
     let _ = optimize_decoupling_loops_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
-    let _ = pack_passives_to_pin_sides_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
     dur[4] = t_s5.elapsed().as_micros() as u64;
 
     let t_s6 = Instant::now();
@@ -126,7 +125,6 @@ fn run_deterministic_staged_branch(
     );
     if studio_rep.tiers_formed > 0 || studio_rep.power_column_parts > 0 {
         let _ = optimize_decoupling_loops_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
-        let _ = pack_passives_to_pin_sides_with_groups(model, &mut st, bbox, margin, grid, gap, keepouts, schematic_groups);
         let needs_studio_leg = st.iter().any(|s| {
             !crate::pcb::placement_rules::footprint_fits_board_bounds(
                 &model.footprints[s.fp_idx], s.cluster, s.x, s.y, s.rot, &s.layer, bbox, margin,
@@ -240,9 +238,9 @@ where
     F: FnOnce(&[PlacedState]) -> Vec<PlacedState> + Send,
 {
     let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(|n| n.get() / 2)
         .unwrap_or(2)
-        .clamp(1, 8);
+        .clamp(1, 4);
 
     if !enable_sa_branch || workers <= 1 {
         let (best_state, unplaced_refs, aligned_passive_banks, equal_spacing_banks, studio_rep, stage_durations_us, whitespace_fragmentation_pct) =
@@ -270,7 +268,14 @@ where
         });
         let h_b = scope.spawn(move || {
             let mut sa_st = sa_runner(legal_seed);
-            let _ = legalize_strict(model, &mut sa_st, bbox, margin, grid, gap, allow_double_sided, keepouts);
+            let needs_leg = sa_st.iter().any(|s| {
+                !crate::pcb::placement_rules::footprint_fits_board_bounds(
+                    &model.footprints[s.fp_idx], s.cluster, s.x, s.y, s.rot, &s.layer, bbox, margin,
+                )
+            }) || count_obb_collisions(model, &sa_st, 0.05) > 0;
+            if needs_leg {
+                let _ = legalize_strict(model, &mut sa_st, bbox, margin, grid, gap, allow_double_sided, keepouts);
+            }
             sa_st
         });
         let a = h_a.join().expect("deterministic staged branch thread");
@@ -287,7 +292,7 @@ where
         let col_b = count_obb_collisions(model, &sa_st, 0.05);
         let score_a = score_candidate_with_profile(model, &best_state, bbox, behavior);
         let score_b = score_candidate_with_profile(model, &sa_st, bbox, behavior);
-        if col_b < col_a || (col_b == col_a && score_b < score_a * 0.985) {
+        if col_b < col_a || (col_b == col_a && score_b < score_a * 0.93) {
             let (st2, unp2, ab2, eq2, sr2, _, ws2) = run_deterministic_staged_branch(
                 model, topology, &sa_st, bbox, margin, grid, gap, allow_double_sided, behavior, keepouts, schematic_groups,
             );

@@ -257,7 +257,7 @@ export class BleDeviceRegistry {
 
     if (isEspUsbChip && isDeviceOnlineFn) {
       const onlinePaired = pairedList.find(d => isDeviceOnlineFn(d.name));
-      if (onlinePaired && (!onlinePaired.comPort || onlinePaired.comPort.toUpperCase() === path)) {
+      if (onlinePaired && onlinePaired.comPort && onlinePaired.comPort.toUpperCase() === path) {
         return onlinePaired;
       }
     }

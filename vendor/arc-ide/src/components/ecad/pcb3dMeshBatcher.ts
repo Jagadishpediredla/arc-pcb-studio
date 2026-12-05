@@ -740,18 +740,6 @@ export function batchStaticPcbMeshes(
         return 'copper';
     };
 
-    // Share tuned PBR materials across meshes with identical source material & stackup role
-    // (cuts unique PBR materials on 250-part boards from ~1,000+ down to ~15 so WebGL batches
-    // uniform/PMREM state cleanly; special modes like X-Ray/Dim Others lazily clone per-mesh).
-    const sharedTunedMaterials = new Map<
-        string,
-        {
-            mat: THREE.Material;
-            renderOrder: number;
-            tuningUserData: Record<string, unknown>;
-        }
-    >();
-
     const stampMeshRoleAndBaseMaterial = (
         mesh: THREE.Mesh,
         pcbRole: 'part' | 'substrate' | 'copper',
@@ -759,33 +747,14 @@ export function batchStaticPcbMeshes(
         isCopperTrace = false
     ) => {
         const origMat = Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material;
-        const matKey = `${origMat.uuid}|${pcbRole}|${surfaceLayer}|${isCopperTrace ? 1 : 0}`;
-        let cached = sharedTunedMaterials.get(matKey);
-        if (!cached) {
-            const mat = origMat.clone();
-            mesh.material = mat;
-            const beforeKeys = new Set(Object.keys(mesh.userData || {}));
-            applySurfaceLayerMaterialTuning(mesh, surfaceLayer, isCopperTrace);
-            const tuningUserData: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(mesh.userData || {})) {
-                if (!beforeKeys.has(k)) {
-                    tuningUserData[k] = v;
-                }
-            }
-            cached = { mat, renderOrder: mesh.renderOrder, tuningUserData };
-            sharedTunedMaterials.set(matKey, cached);
-        } else {
-            mesh.material = cached.mat;
-            mesh.renderOrder = cached.renderOrder;
-            mesh.userData = { ...mesh.userData, ...cached.tuningUserData };
-        }
-        const mat = cached.mat;
+        // Clone material per batched mesh so Transparent / Dim Others mutations never cross-contaminate buckets
+        const mat = origMat.clone();
         const anyMat = mat as any;
+        mesh.material = mat;
+        applySurfaceLayerMaterialTuning(mesh, surfaceLayer, isCopperTrace);
         mesh.userData = {
             ...mesh.userData,
             pcbRole,
-            sharedBaseMaterial: mat,
-            baseRenderOrder: cached.renderOrder,
             baseColorHex: anyMat.color?.getHex?.() ?? 0xffffff,
             baseEmissiveHex: anyMat.emissive?.getHex?.() ?? 0x000000,
             baseEmissiveIntensity: Number(anyMat.emissiveIntensity ?? 1),
@@ -804,6 +773,15 @@ export function batchStaticPcbMeshes(
     const dynamicRefs = options?.dynamicRefs;
     const dynamicPartGroups = new Map<string, { group: THREE.Group; center: THREE.Vector3; side: "top" | "bottom" }>();
     const dynamicPartBuckets = new Map<string, Map<string, { mat: THREE.Material; isSilk: boolean; geos: THREE.BufferGeometry[] }>>();
+    const dynamicPartsRoot = new THREE.Group();
+    dynamicPartsRoot.name = '__arc_dynamic_parts_root__';
+    dynamicPartsRoot.visible = false;
+    group.add(dynamicPartsRoot);
+    const staticPartsRoot = new THREE.Group();
+    staticPartsRoot.name = '__arc_static_parts_batch__';
+    staticPartsRoot.visible = true;
+    group.add(staticPartsRoot);
+    const staticPartBuckets = new Map<string, { mat: THREE.Material; isSilk: boolean; geos: THREE.BufferGeometry[] }>();
 
     const addDynamicEntry = (entry: MeshEntry, mat: THREE.Material) => {
         const refKey = entry.refName?.toUpperCase();
@@ -816,7 +794,7 @@ export function batchStaticPcbMeshes(
             partGroup.position.copy(center);
             partGroup.matrixAutoUpdate = false;
             partGroup.userData = { refName: refKey, pcbRole: "part" };
-            group.add(partGroup);
+            dynamicPartsRoot.add(partGroup);
             dyn = { group: partGroup, center, side: componentSides.get(refKey) || "top" };
             dynamicPartGroups.set(refKey, dyn);
         }
@@ -836,8 +814,8 @@ export function batchStaticPcbMeshes(
         const hasNorm = Boolean(transformed.getAttribute("normal"));
         const hasUv = Boolean(transformed.getAttribute("uv"));
         const hasCol = Boolean(transformed.getAttribute("color"));
-        // mergeGeometries below normalizes indexed geometries to non-indexed, so merge both into one draw call per material
-        const bKey = `silk:${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}`;
+        const indexedKey = transformed.index ? "I" : "N";
+        const bKey = `silk:${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${hasNorm ? 1 : 0}|u:${hasUv ? 1 : 0}|c:${hasCol ? 1 : 0}|${indexedKey}`;
         let refBuckets = dynamicPartBuckets.get(refKey);
         if (!refBuckets) {
             refBuckets = new Map();
@@ -953,7 +931,8 @@ export function batchStaticPcbMeshes(
         }
     }
 
-    // Finalize merged meshes per material inside each dynamic component group
+    // Finalize merged meshes per material inside each dynamic component group AND build a single
+    // merged static parts fast-path (~6-10 draw calls instead of 400+ when viewing/orbiting).
     for (const [refKey, refBuckets] of dynamicPartBuckets) {
         const dyn = dynamicPartGroups.get(refKey);
         if (!dyn) continue;
@@ -986,11 +965,55 @@ export function batchStaticPcbMeshes(
                     mesh.userData.refName = refKey;
                 }
                 dyn.group.add(mesh);
-                batchedDrawCalls++;
+                // Also accumulate world-space copy into the static merged fast-path bucket
+                const staticGeo = finalGeo.clone();
+                staticGeo.translate(dyn.center.x, dyn.center.y, dyn.center.z);
+                const staticKey = `${isSilk ? 1 : 0}|${materialSignature(mat)}|n:${staticGeo.getAttribute('normal') ? 1 : 0}|u:${staticGeo.getAttribute('uv') ? 1 : 0}|c:${staticGeo.getAttribute('color') ? 1 : 0}|${staticGeo.index ? 'I' : 'N'}`;
+                let sBucket = staticPartBuckets.get(staticKey);
+                if (!sBucket) {
+                    sBucket = { mat, isSilk, geos: [] };
+                    staticPartBuckets.set(staticKey, sBucket);
+                }
+                sBucket.geos.push(staticGeo);
             }
         }
         dyn.group.updateMatrix();
         dyn.group.updateMatrixWorld(true);
+    }
+    for (const { mat, isSilk, geos } of staticPartBuckets.values()) {
+        if (geos.length === 0) continue;
+        let mergedStatic: THREE.BufferGeometry | null = null;
+        if (geos.length === 1) {
+            mergedStatic = geos[0]!;
+        } else {
+            const normalized = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+            for (let i = 0; i < geos.length; i++) {
+                if (normalized[i] !== geos[i]) geos[i]!.dispose();
+            }
+            mergedStatic = mergeGeometries(normalized, false);
+            for (const g of normalized) g.dispose();
+        }
+        if (mergedStatic) {
+            if (!mergedStatic.getAttribute("normal")) mergedStatic.computeVertexNormals();
+            mergedStatic.computeBoundingBox();
+            mergedStatic.computeBoundingSphere();
+            const mesh = new THREE.Mesh(mergedStatic, mat);
+            mesh.matrixAutoUpdate = false;
+            (mesh as any).matrixWorldAutoUpdate = false;
+            mesh.updateMatrix();
+            if (isSilk) {
+                stampMeshRoleAndBaseMaterial(mesh, "substrate", "silkscreen", false);
+                mesh.userData.isPartSilk = true;
+            } else {
+                stampMeshRoleAndBaseMaterial(mesh, "part");
+            }
+            staticPartsRoot.add(mesh);
+            batchedDrawCalls++;
+        }
+    }
+    if (staticPartsRoot.children.length === 0) {
+        dynamicPartsRoot.visible = true;
+        staticPartsRoot.visible = false;
     }
 
     // Dispose original un-instanced geometries now that their transformed buffers are extracted
@@ -1126,10 +1149,7 @@ export function disposeObject3D(root: THREE.Object3D): void {
     root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
             obj.geometry?.dispose();
-            const mats: (THREE.Material | undefined)[] = Array.isArray(obj.material) ? [...obj.material] : [obj.material];
-            const ud = obj.userData as { sharedBaseMaterial?: THREE.Material; privateMaterial?: THREE.Material } | undefined;
-            if (ud?.sharedBaseMaterial) mats.push(ud.sharedBaseMaterial);
-            if (ud?.privateMaterial) mats.push(ud.privateMaterial);
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
             for (const mat of mats) {
                 if (!mat || disposedMaterials.has(mat)) continue;
                 disposedMaterials.add(mat);

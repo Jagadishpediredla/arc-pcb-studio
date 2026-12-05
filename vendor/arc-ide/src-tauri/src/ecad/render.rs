@@ -155,6 +155,8 @@ pub async fn render_pcb_2d_svg_with_options(
         "B.Silkscreen".to_string(),
         "F.Mask".to_string(),
         "B.Mask".to_string(),
+        "F.CrtYd".to_string(),
+        "B.CrtYd".to_string(),
         "Edge.Cuts".to_string(),
     ];
     let active_layers = if layers.is_empty() { &default_layers } else { layers };
@@ -598,6 +600,8 @@ pub fn try_cached_pcb_2d_svg(
         "B.Silkscreen".to_string(),
         "F.Mask".to_string(),
         "B.Mask".to_string(),
+        "F.CrtYd".to_string(),
+        "B.CrtYd".to_string(),
         "Edge.Cuts".to_string(),
     ];
     let active_layers = if layers.is_empty() { &default_layers } else { layers };

@@ -481,6 +481,26 @@ const LAYER_ALIAS_PAIRS: Array<[string, string]> = [
  * Maps requested KiCad layer names (case-insensitive or alias forms like F.SilkS <-> F.Silkscreen)
  * to the canonical layer names present in the active board.
  */
+function findRenderedLayerKey(
+  rendered: Record<string, string>,
+  layerName: string
+): string | null {
+  if (rendered[layerName]) return layerName;
+  const low = layerName.toLowerCase();
+  for (const key of Object.keys(rendered)) {
+    if (key.toLowerCase() === low && rendered[key]) return key;
+  }
+  for (const [a, b] of LAYER_ALIAS_PAIRS) {
+    const alt = low === a ? b : low === b ? a : null;
+    if (alt) {
+      for (const key of Object.keys(rendered)) {
+        if (key.toLowerCase() === alt && rendered[key]) return key;
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveRequestedLayers(
   requested: string[],
   availableLayers: string[]
@@ -579,6 +599,7 @@ export interface PrepareEcadCaptureArgs {
   stack_3d?: boolean;
   sheet_index?: number;
   surroundings?: number;
+  force_render?: boolean;
   camera?: EcadCameraCommand;
 }
 
@@ -670,9 +691,14 @@ export async function prepareEcadForCapture(
     const renderError = useEcadStore.getState().lastError;
     if (filePath && renderError) throw new Error(`Schematic capture failed: ${renderError}`);
   } else if (targetTab === 'pcb_2d' && store.project?.pcb_path) {
-    await store.renderPcb2d();
+    const has2d = Boolean(store.pcb2dResult?.named_layers && Object.keys(store.pcb2dResult.named_layers).length > 0);
+    if (args.force_render || !has2d) {
+      await store.renderPcb2d();
+    }
   } else if (targetTab === 'pcb_3d' && store.project?.pcb_path) {
-    await store.renderPcb3d();
+    if (args.force_render || !store.pcb3dGlbPath) {
+      await store.renderPcb3d();
+    }
   }
   store = useEcadStore.getState();
 
@@ -742,12 +768,19 @@ export async function prepareEcadForCapture(
       for (const name of allKnown) {
         nextVis[name] = matchedLayers.includes(name);
       }
+      const rendered = useEcadStore.getState().pcb2dResult?.named_layers || {};
+      let missingRendered = false;
       for (const m of matchedLayers) {
         nextVis[m] = true;
+        const rk = findRenderedLayerKey(rendered, m);
+        if (rk) {
+          nextVis[rk] = true;
+        } else {
+          missingRendered = true;
+        }
       }
       useEcadStore.setState({ layerVisibility: nextVis });
-      const rendered = useEcadStore.getState().pcb2dResult?.named_layers || {};
-      if (matchedLayers.some((m) => !rendered[m]) && store.project?.pcb_path) {
+      if (missingRendered && store.project?.pcb_path) {
         await store.renderPcb2d();
       }
     }

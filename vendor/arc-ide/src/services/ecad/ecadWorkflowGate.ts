@@ -39,7 +39,7 @@ export interface WorkflowGateDecision {
     hint: string;
 }
 
-const MANUFACTURING_EXPORT_TARGETS = new Set([
+export const MANUFACTURING_EXPORT_TARGETS = new Set([
     'gerbers',
     'drill',
     'bom_csv',
@@ -159,6 +159,10 @@ export function evaluateSchematicToPcbGate(input: {
  * so the user/agent can inspect broken boards visually, while fabrication deliverables
  * (`gerbers`, `drill`, `bom_csv`, `pos_csv`, `step`, `netlist`) are blocked on DRC errors.
  */
+export function isManufacturingExportTarget(target: string): boolean {
+    return MANUFACTURING_EXPORT_TARGETS.has(String(target || '').toLowerCase().trim());
+}
+
 export function evaluatePcbExportGate(input: {
     target: string;
     drcReport?: any;

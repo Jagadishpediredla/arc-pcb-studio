@@ -80,16 +80,9 @@ export const PICO_LOAD_SKILL_TOOL: ToolDefinition = {
 
 export const PICO_MINIMAL_ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     {
-        name: 'ecad_check_dependencies',
-        description:
-            'Verify KiCad CLI, bundled Python pcbnew, official libraries, and arc-kicad-mcp readiness.',
-        parameters: { type: 'object', properties: {} },
-        metadata: { category: 'PICO_CORE', mutating: false, parallelSafe: true },
-    },
-    {
         name: 'ecad_workspace_state',
         description:
-            'Read live Circuit UI state (opened project, active tab schematic/pcb_2d/pcb_3d, recent projects, storage folder, directory listing) or switch active Circuit tab.',
+            'Read live Circuit UI state (opened project, active tab, ERC/DRC status, live auto_layout stage & timings, config modes, recent projects) or switch active Circuit tab.',
         parameters: {
             type: 'object',
             properties: {

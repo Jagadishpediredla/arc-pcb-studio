@@ -132,8 +132,8 @@ impl WarmPcbWorker {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some(stripped) = trimmed.strip_prefix("<<<ARC_PCB_JSON>>>") {
-                break stripped.trim().to_string();
+            if let Some((_, payload_json)) = trimmed.split_once("<<<ARC_PCB_JSON>>>") {
+                break payload_json.trim().to_string();
             }
             if trimmed.starts_with('{') {
                 break trimmed.to_string();
@@ -199,7 +199,7 @@ fn parse_worker_stdout(action: &str, output: &std::process::Output) -> Result<Va
         .rev()
         .find_map(|line| {
             let t = line.trim();
-            if let Some(s) = t.strip_prefix("<<<ARC_PCB_JSON>>>") {
+            if let Some((_, s)) = t.split_once("<<<ARC_PCB_JSON>>>") {
                 Some(s.trim())
             } else if t.starts_with('{') {
                 Some(t)
@@ -589,6 +589,7 @@ fn execute_native_rust_pcb_action(
                         is_board_edge_cutout: fp_up.contains("BOARD_EDGE") || fp_up.contains("_CUTOUT"),
                         model_offset_z_mm: 0.0,
                         mating_outward_local_deg: None,
+                        courtyard_sub_boxes: Vec::new(),
                         pads,
                     });
                 }
@@ -1045,10 +1046,134 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
             }
         }
     }
+    if action == "set_board_size" && !params.get("mounting_holes").and_then(Value::as_bool).unwrap_or(false) {
+        let mut sp = if params.is_object() { params.clone() } else { json!({}) };
+        if let Some(obj) = sp.as_object_mut() {
+            obj.insert("op".into(), json!("set_board_size"));
+        }
+        let res = super::mcp_pcb_sexpr_ops::execute_edit_pcb_sexpr(pcb_path, &sp)?;
+        let _ = super::pcb_json::decompile_pcb_to_pcb_json(pcb_path);
+        return Ok(res);
+    }
+    if matches!(action, "add_board_text" | "edit_board_text" | "delete_board_text" | "inspect_layer_items") {
+        let mapped_op = match action {
+            "add_board_text" => "add_text",
+            "edit_board_text" => "edit_text",
+            "delete_board_text" => "delete_text",
+            _ => "read_summary",
+        };
+        let mut fp = if params.is_object() { params.clone() } else { json!({}) };
+        if let Some(obj) = fp.as_object_mut() {
+            obj.insert("op".into(), json!(mapped_op));
+        }
+        let res = super::mcp_pcb_sexpr_ops::execute_edit_pcb_sexpr(pcb_path, &fp)?;
+        if action != "inspect_layer_items" {
+            let _ = super::pcb_json::decompile_pcb_to_pcb_json(pcb_path);
+        }
+        return Ok(res);
+    }
+    if matches!(action, "move_rotate_footprint" | "nudge_footprint" | "flip_footprint" | "transform_components") {
+        let raw = fs::read_to_string(pcb_path).map_err(|e| format!("Failed reading PCB: {e}"))?;
+        let ast = parse_sexpr(&raw)?;
+        let board = PcbBoard::from_ast(&ast)?;
+        let fp_map: std::collections::HashMap<String, &crate::pcb::model::FootprintSemantic> = board
+            .footprints
+            .iter()
+            .map(|f| (f.reference.to_ascii_uppercase(), f))
+            .collect();
+        let mut reqs: Vec<crate::pcb::transform_engine::FootprintTransformRequest> = Vec::new();
+        let push_move = |m: &Value, out: &mut Vec<crate::pcb::transform_engine::FootprintTransformRequest>| {
+            let Some(ref_raw) = m.get("ref").or_else(|| m.get("reference")).and_then(Value::as_str) else {
+                return;
+            };
+            let key = ref_raw.trim().to_ascii_uppercase();
+            let Some(cur) = fp_map.get(&key) else {
+                return;
+            };
+            let cur_rot = cur.kicad_ccw_rotation_deg();
+            let x = m.get("x_mm").or_else(|| m.get("x")).and_then(Value::as_f64)
+                .unwrap_or_else(|| cur.x + m.get("dx_mm").or_else(|| m.get("dx")).and_then(Value::as_f64).unwrap_or(0.0));
+            let y = m.get("y_mm").or_else(|| m.get("y")).and_then(Value::as_f64)
+                .unwrap_or_else(|| cur.y + m.get("dy_mm").or_else(|| m.get("dy")).and_then(Value::as_f64).unwrap_or(0.0));
+            let rotation = m.get("rotation_deg").or_else(|| m.get("rotation")).and_then(Value::as_f64)
+                .unwrap_or_else(|| (cur_rot + m.get("d_rotation_deg").and_then(Value::as_f64).unwrap_or(0.0)).rem_euclid(360.0));
+            let side_req = m.get("side").or_else(|| m.get("target_side")).or_else(|| m.get("layer")).and_then(Value::as_str);
+            let side = if action == "flip_footprint" || side_req.is_some_and(|s| s.eq_ignore_ascii_case("flip")) {
+                Some(if cur.layer.starts_with("B.") { "top".to_string() } else { "bottom".to_string() })
+            } else if let Some(s) = side_req {
+                Some(if s.starts_with("B.") || s.eq_ignore_ascii_case("bottom") { "bottom".to_string() } else { "top".to_string() })
+            } else {
+                None
+            };
+            out.push(crate::pcb::transform_engine::FootprintTransformRequest {
+                reference: cur.reference.clone(),
+                x,
+                y,
+                rotation,
+                side,
+            });
+        };
+        if let Some(arr) = params.get("moves").and_then(Value::as_array) {
+            for item in arr {
+                push_move(item, &mut reqs);
+            }
+        } else {
+            push_move(params, &mut reqs);
+        }
+        if reqs.is_empty() {
+            return Err("No matching footprint reference(s) found on board for transform.".to_string());
+        }
+        let (patched, updated_refs, flipped_refs, moved_keepout_zones, moved_vias, stripped_filled_zones) =
+            crate::pcb::transform_engine::apply_atomic_footprint_transforms_to_pcb_text(&raw, &reqs, false);
+        if patched != raw {
+            fs::write(pcb_path, &patched).map_err(|e| format!("Failed writing PCB: {e}"))?;
+            let _ = super::pcb_json::decompile_pcb_to_pcb_json(pcb_path);
+        }
+        let mut rerouted = false;
+        let mut unrouted_nets_count: Option<u64> = None;
+        if params.get("reroute").and_then(Value::as_bool).unwrap_or(false) {
+            let sch_guess = params
+                .get("sch_path")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| pcb_path.with_extension("kicad_sch"));
+            if sch_guess.is_file() {
+                if let Ok(rr) = pcb_edit(
+                    pcb_path,
+                    "autoroute",
+                    &json!({
+                        "sch_path": sch_guess.to_string_lossy(),
+                        "incremental": true,
+                        "moved_refs": updated_refs,
+                        "max_passes": 8,
+                        "multi_start": 1,
+                        "apply": true,
+                        "best_effort_apply": true,
+                    }),
+                ) {
+                    rerouted = rr.get("applied").and_then(Value::as_bool).unwrap_or(false);
+                    unrouted_nets_count = rr.get("unrouted_nets_count").and_then(Value::as_u64);
+                }
+            }
+        }
+        return Ok(json!({
+            "ok": true,
+            "engine": "rust_transform_engine",
+            "action": action,
+            "updated_refs": updated_refs,
+            "flipped_refs": flipped_refs,
+            "moved_keepout_zones": moved_keepout_zones,
+            "moved_vias": moved_vias,
+            "stripped_filled_zones": stripped_filled_zones,
+            "rerouted": rerouted,
+            "unrouted_nets_count": unrouted_nets_count,
+        }));
+    }
     if matches!(
         action,
         "create_board"
             | "compute_optimal_board_size"
+            | "check_courtyards"
             | "lint_board"
             | "evaluate_stage_gate"
             | "auto_repair_board"
@@ -1091,10 +1216,6 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
                     "auto_silkscreen_and_3d_audit",
                     &applied_params,
                 );
-            }
-            if action == "fill_zones" {
-                eprintln!("[ecad] standalone fill_zones fallback (skipping Python fill): {worker_err}");
-                return Ok(json!({ "ok": true, "engine": "rust_standalone_zone_noop", "skipped_python_fill": true }));
             }
             if matches!(action, "create_board" | "check_courtyards") {
                 execute_native_rust_pcb_action(pcb_path, action, params)

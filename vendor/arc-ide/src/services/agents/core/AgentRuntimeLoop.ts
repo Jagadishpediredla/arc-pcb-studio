@@ -439,21 +439,45 @@ export class AgentRuntimeLoop {
       const tReqStart = performance.now();
       console.log(`[Latency] [Loop ${attempt}] 🌐 Requesting inference from [${this.client.providerName}] (model: ${model})`);
       try {
-        response = await this.client.chatCompletion({
-          model,
-          messages: currentMessages,
-          tools: currentTools.length > 0 ? currentTools : undefined,
-          signal,
-          reasoningEffort: this.options.reasoningEffort,
-          sessionNamespace: this.options.sessionNamespace,
-          onToken: (tok: string) => {
-            if (onToken) onToken(tok);
-            emitProgress({ type: 'token', message: tok });
-          },
-          onThought: (thought: string) => {
-            if (onThought) onThought(thought);
+        let stepRetry = 0;
+        while (true) {
+          let stepEmittedToken = false;
+          try {
+            response = await this.client.chatCompletion({
+              model,
+              messages: currentMessages,
+              tools: currentTools.length > 0 ? currentTools : undefined,
+              signal,
+              reasoningEffort: this.options.reasoningEffort,
+              sessionNamespace: this.options.sessionNamespace,
+              onToken: (tok: string) => {
+                stepEmittedToken = true;
+                if (onToken) onToken(tok);
+                emitProgress({ type: 'token', message: tok });
+              },
+              onThought: (thought: string) => {
+                if (onThought) onThought(thought);
+              }
+            });
+            break;
+          } catch (innerErr: any) {
+            const innerMsg = String(innerErr?.message || innerErr || '');
+            const isTransientStreamTimeout = /i\/o timeout|dial tcp|connection reset|econnreset|etimedout|stream stalled|unexpected eof|socket hang up/i.test(innerMsg);
+            if (!signal?.aborted && !stepEmittedToken && isTransientStreamTimeout && stepRetry < 2) {
+              stepRetry++;
+              const backoffMs = 1000 * stepRetry;
+              console.warn(`[Latency] [Loop ${attempt}] ⚠️ Transient stream error (${innerMsg.slice(0, 120)}) — retrying step (${stepRetry}/2) in ${backoffMs}ms...`);
+              emitProgress({
+                type: 'progress',
+                attempt,
+                message: `Transient upstream stream timeout — retrying step ${attempt} (${stepRetry}/2)...`
+              });
+              await new Promise(r => setTimeout(r, backoffMs));
+              continue;
+            }
+            throw innerErr;
           }
-        });
+        }
         console.log(`[Latency] [Loop ${attempt}] ✅ Provider [${this.client.providerName}] finished in ${Math.round(performance.now() - tReqStart)}ms`);
       } catch (err: any) {
         // Codex reactive context-overflow recovery: compact & retry seamlessly instead of failing the turn
@@ -887,11 +911,43 @@ export class AgentRuntimeLoop {
       }
     }
 
-    // Loop limit reached without natural completion
+    // Loop limit reached without natural completion — perform one tool-free synthesis pass so completed work is always summarized
+    if (!signal?.aborted && (!finalResponseText || finalResponseText.trim().length < 120)) {
+      try {
+        const synthPrompt: ModelMessage = {
+          role: 'user',
+          content: '[SYSTEM: Maximum tool-loop budget reached. Do NOT call any tools. Provide a clear, complete final response summarizing all completed work, verification results (ERC/DRC), visual captures, and exported deliverables right now.]'
+        };
+        const synthResp = await this.client.chatCompletion({
+          model,
+          messages: [...messages, synthPrompt],
+          tools: undefined,
+          signal,
+          reasoningEffort: this.options.reasoningEffort,
+          sessionNamespace: this.options.sessionNamespace,
+          onToken: (tok: string) => {
+            if (onToken) onToken(tok);
+            emitProgress({ type: 'token', message: tok });
+          },
+          onThought: (thought: string) => {
+            if (onThought) onThought(thought);
+          }
+        });
+        if (synthResp?.content && synthResp.content.trim().length > 0) {
+          finalResponseText = synthResp.content.trim();
+          const finalAssistantMsg: ModelMessage = { role: 'assistant', content: finalResponseText };
+          messages.push(finalAssistantMsg);
+          newDeltas.push(finalAssistantMsg);
+        }
+      } catch (synthErr: any) {
+        console.warn('[AgentRuntimeLoop] Final tool-free synthesis fallback error:', synthErr?.message || synthErr);
+      }
+    }
+
     const maxLoopsResult: SpecialistTurnResult = {
       response: finalResponseText || 'Task exceeded maximum allowed operations.',
       toolCallsExecuted: totalToolCalls,
-      status: 'max_loops',
+      status: finalResponseText ? 'completed' : 'max_loops',
       turnHistory: messages,
       usage: getReportedUsage(),
       newDeltas,

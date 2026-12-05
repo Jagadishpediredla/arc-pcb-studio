@@ -226,7 +226,7 @@ pub fn run_pipeline(board: &mut RoutingBoard, settings: &mut RouterSettings, ctx
         // Close any remaining open connections via atomic via-escape + corridor sweeper BEFORE optimization.
         if !ctx.stop.is_stop_requested() && repair::effective_incomplete(board) > 0 {
             ctx.observe(board, &LiveEvent::Stage("atomic-repair"));
-            repair::run_localized_repair(board, settings, ctx);
+            repair::run_localized_repair_with_budget(board, settings, ctx, 10);
         }
     }
 
@@ -244,8 +244,8 @@ pub fn run_pipeline(board: &mut RoutingBoard, settings: &mut RouterSettings, ctx
         optimizer.run_batch_loop(board, settings, ctx, &mut stats);
         outcome.optimizer_timed_out = optimizer.timed_out;
     }
-    if ctx.enhancements && !ctx.stop.is_stop_requested() {
-        repair::run_localized_repair(board, settings, ctx);
+    if ctx.enhancements && !ctx.stop.is_stop_requested() && repair::effective_incomplete(board) > 0 {
+        repair::run_localized_repair_with_budget(board, settings, ctx, 8);
     }
     outcome
 }

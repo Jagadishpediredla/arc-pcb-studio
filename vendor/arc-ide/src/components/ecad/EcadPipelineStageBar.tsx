@@ -2,6 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEcadStore } from '../../stores/ecadStore';
 
+const PIPELINE_STAGE_NAMES = [
+    'Sync',
+    'Size',
+    'Place',
+    'Route',
+    'Polish',
+    'Flood',
+    'DRC',
+    'Render',
+] as const;
+
 export const EcadPipelineStageBar: React.FC = () => {
     const progress = useEcadStore(useShallow((s) => s.autoLayoutProgress));
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -37,7 +48,7 @@ export const EcadPipelineStageBar: React.FC = () => {
             aria-live="polite"
         >
             <div
-                className="rounded-xl bg-[#161B24] border-0 px-3.5 py-2 flex flex-col gap-1.5 min-w-[270px] max-w-[400px]"
+                className="rounded-xl bg-[#161B24] border-0 px-3.5 py-2.5 flex flex-col gap-2 min-w-[320px] max-w-[440px]"
                 style={{ boxShadow: '0 10px 28px rgba(0, 0, 0, 0.55)' }}
             >
                 <div className="flex items-center justify-between gap-3 text-[12px]">
@@ -46,7 +57,7 @@ export const EcadPipelineStageBar: React.FC = () => {
                             progress_activity
                         </span>
                         <span className="font-semibold text-white tabular-nums shrink-0">
-                            Stage {current} / {total}
+                            Stage {current}/{total}
                         </span>
                         <span className="text-[#CBD5E1] truncate">{progress.label}</span>
                     </div>
@@ -56,17 +67,35 @@ export const EcadPipelineStageBar: React.FC = () => {
                             : `${elapsedSec.toFixed(1)}s`}
                     </span>
                 </div>
-                <div className="flex items-center gap-1 w-full">
+                <div className="grid grid-cols-8 gap-1 w-full">
                     {Array.from({ length: total }, (_, idx) => {
                         const step = idx + 1;
-                        const active = step <= current;
+                        const completed = step < current;
+                        const active = step === current;
+                        const shortName = PIPELINE_STAGE_NAMES[idx] ?? `S${step}`;
                         return (
-                            <div
-                                key={step}
-                                className={`h-1 flex-1 rounded-full transition-colors duration-200 ${
-                                    active ? 'bg-[#2563EB]' : 'bg-[#222834]'
-                                }`}
-                            />
+                            <div key={step} className="flex flex-col items-center gap-1 min-w-0">
+                                <div
+                                    className={`h-1 w-full rounded-full transition-colors duration-200 ${
+                                        completed
+                                            ? 'bg-[#10B981]'
+                                            : active
+                                              ? 'bg-[#2563EB] animate-pulse'
+                                              : 'bg-[#222834]'
+                                    }`}
+                                />
+                                <span
+                                    className={`text-[9px] leading-none truncate w-full text-center font-medium ${
+                                        completed
+                                            ? 'text-[#10B981]'
+                                            : active
+                                              ? 'text-white'
+                                              : 'text-[#64748B]'
+                                    }`}
+                                >
+                                    {shortName}
+                                </span>
+                            </div>
                         );
                     })}
                 </div>

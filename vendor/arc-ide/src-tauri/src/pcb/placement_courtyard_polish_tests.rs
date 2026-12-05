@@ -16,6 +16,7 @@ fn mk_part(refdes: &str, x: f64, y: f64, w: f64, h: f64, pins: usize, base_net: 
         body_height: 1.0, has_polarity_mark: false, has_3d_model: false,
         exclude_from_pos_or_bom: false, is_board_edge_cutout: false,
         model_offset_z_mm: 0.0, mating_outward_local_deg: None,
+        courtyard_sub_boxes: Vec::new(),
         pads: (0..pins).map(|k| PadSemantic {
             number: format!("{}", k + 1), pad_type: "smd".into(), shape: "rect".into(),
             rel_x: if k % 2 == 0 { -w * 0.35 } else { w * 0.35 }, rel_y: (k as f64) * 0.25,

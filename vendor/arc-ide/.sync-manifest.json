@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-04T04:05:03.637Z",
-  "sourceCommit": "73df7ba9e",
-  "sourceSummary": "fix(pcb-placement): fix FunctionalCluster variant in placement_ic_grid and courtyard polish tests",
+  "syncedAt": "2026-12-05T04:02:27.605Z",
+  "sourceCommit": "1e7952586",
+  "sourceSummary": "fix(pico,ecad,runtime): Pass 1 RSI fixes for loop budget, lifecycle stages, pad-safe add_text, and A3 title-block clearance",
   "sourceMode": "local"
 }

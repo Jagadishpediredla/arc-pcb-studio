@@ -108,7 +108,107 @@ pub fn find_coupled_large_ics(model: &PcbSemanticModel, states: &[PlacedState]) 
     coupled
 }
 
-/// Benefit-gated dual-side allocation honoring Scenarios A–D and Top-Side Priority 1..10.
+/// Returns true when an SMD IC/chip is low-profile and suitable to move onto `B.Cu`
+/// together with its companion decoupling capacitors and resistors as an atomic functional set.
+pub fn is_bottom_cluster_eligible_ic(
+    fp: &FootprintSemantic,
+    cluster: FunctionalCluster,
+    has_tht: bool,
+) -> bool {
+    if has_tht || is_perimeter_component(cluster) {
+        return false;
+    }
+    if matches!(
+        cluster,
+        FunctionalCluster::EdgeConnector
+            | FunctionalCluster::RfWirelessModule
+            | FunctionalCluster::UserButton
+            | FunctionalCluster::IndicatorLed
+            | FunctionalCluster::MechanicalLocked
+            | FunctionalCluster::ClockCrystal
+    ) {
+        return false;
+    }
+    let prio = classify_top_side_priority(fp, cluster, has_tht, false);
+    if prio == 1 {
+        return false;
+    }
+    // Flat SMD ICs/drivers/regulators/FET packages with >= 6 pins and low body height (<= 2.6mm)
+    let low_profile = fp.body_height <= 2.6 || fp.body_height <= 0.01;
+    low_profile && fp.pads.len() >= 6
+}
+
+/// Collects all low-profile SMD passives/support parts belonging to `ic_si` (bound via
+/// `topology.ic_bindings` or directly sharing a non-power signal net with `ic_si`) so the
+/// entire IC + capacitor + resistor sub-circuit moves together onto `B.Cu`.
+fn collect_ic_companion_passives(
+    model: &PcbSemanticModel,
+    topology: &PlacementTopology,
+    states: &[PlacedState],
+    fp_to_si: &HashMap<usize, usize>,
+    ic_si: usize,
+) -> Vec<usize> {
+    let ic_fp_idx = states[ic_si].fp_idx;
+    let mut members: HashSet<usize> = HashSet::new();
+
+    for b in &topology.ic_bindings {
+        if b.ic_idx == ic_fp_idx {
+            if let Some(&psi) = fp_to_si.get(&b.passive_idx) {
+                let pst = &states[psi];
+                let pfp = &model.footprints[pst.fp_idx];
+                if psi != ic_si
+                    && pst.layer != "B.Cu"
+                    && !pst.side_locked
+                    && !pst.edge_locked
+                    && !pst.has_tht
+                    && pst.cluster != FunctionalCluster::IndicatorLed
+                    && is_low_profile_smd_passive(pfp)
+                {
+                    members.insert(psi);
+                }
+            }
+        }
+    }
+
+    let mut ic_sig_nets: HashSet<u32> = HashSet::new();
+    for pad in &model.footprints[ic_fp_idx].pads {
+        if pad.net_id > 0 && !is_power_or_gnd_net(model, pad.net_id, &pad.net_name) {
+            ic_sig_nets.insert(pad.net_id);
+        }
+    }
+    if !ic_sig_nets.is_empty() {
+        for (psi, pst) in states.iter().enumerate() {
+            if psi == ic_si || members.contains(&psi) { continue; }
+            if pst.layer == "B.Cu" || pst.side_locked || pst.edge_locked || pst.has_tht { continue; }
+            if pst.cluster == FunctionalCluster::IndicatorLed { continue; }
+            let pfp = &model.footprints[pst.fp_idx];
+            if !is_low_profile_smd_passive(pfp) { continue; }
+            if let Some(&bi) = topology.binding_by_passive.get(&pst.fp_idx) {
+                if topology.ic_bindings[bi].ic_idx != ic_fp_idx {
+                    continue;
+                }
+            }
+            if pfp.pads.iter().any(|p| p.net_id > 0 && ic_sig_nets.contains(&p.net_id)) {
+                members.insert(psi);
+            }
+        }
+    }
+
+    let ic_x = states[ic_si].x;
+    let ic_y = states[ic_si].y;
+    let mut out: Vec<usize> = members.into_iter().collect();
+    out.sort_by(|&a, &b| {
+        let da = (states[a].x - ic_x).hypot(states[a].y - ic_y);
+        let db = (states[b].x - ic_x).hypot(states[b].y - ic_y);
+        da.total_cmp(&db).then_with(|| a.cmp(&b))
+    });
+    out
+}
+
+/// Whole-cluster + passive dual-side allocation for Top + Bottom (`double_sided`) mode:
+/// - Phase A: Moves entire low-profile multi-pin IC sub-circuits (chip + its bound/connected
+///   decoupling capacitors & resistors) atomically to `B.Cu` to balance area & shorten routes.
+/// - Phase B: Offloads remaining unattached low-profile SMD passives only when top remains dense.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn allocate_dual_side_intelligently(
     model: &PcbSemanticModel,
@@ -125,22 +225,168 @@ pub(crate) fn allocate_dual_side_intelligently(
         return 0;
     }
     let coupled_ics = find_coupled_large_ics(model, states);
+    let state_area = |st: &PlacedState| -> f64 {
+        let cb = courtyard_box(st.x, st.y, st.rot, &model.footprints[st.fp_idx]);
+        cb.width() * cb.height()
+    };
+    let total_smd_area: f64 = states
+        .iter()
+        .filter(|s| !s.has_tht)
+        .map(state_area)
+        .sum::<f64>()
+        .max(1.0);
+    let mut bot_area: f64 = states
+        .iter()
+        .filter(|s| s.layer == "B.Cu")
+        .map(state_area)
+        .sum();
+    let target_bot_ratio = match profile.density_mode {
+        PlacementDensityMode::Compact => 0.48,
+        PlacementDensityMode::Balanced => 0.42,
+        PlacementDensityMode::Relaxed => 0.34,
+    };
+    let target_bot_area = total_smd_area * target_bot_ratio;
+
+    let fp_to_si: HashMap<usize, usize> = states.iter().enumerate().map(|(si, st)| (st.fp_idx, si)).collect();
+    let mut moved_to_bottom = 0usize;
+
+    // Phase A: Atomic IC + companion capacitor/resistor cluster offload to B.Cu.
+    let core_ic_si = topology.core_ic_idx.and_then(|fp_i| fp_to_si.get(&fp_i).copied());
+    let mut ic_candidates: Vec<(bool, usize, f64, usize)> = Vec::new();
+    for (si, st) in states.iter().enumerate() {
+        if st.layer == "B.Cu" || st.side_locked || st.edge_locked || st.has_tht { continue; }
+        let fp = &model.footprints[st.fp_idx];
+        if !is_bottom_cluster_eligible_ic(fp, st.cluster, st.has_tht) { continue; }
+        let is_primary_mcu = core_ic_si == Some(si) || st.cluster == FunctionalCluster::CoreDigitalMcu;
+        ic_candidates.push((is_primary_mcu, fp.pads.len(), state_area(st), si));
+    }
+    // Prioritize high-pin-count, low-profile ICs (largest pad count & area first) so whole
+    // IC + companion capacitor/resistor sub-circuits move together to B.Cu to shrink the board.
+    ic_candidates.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.total_cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+
+    for (is_primary_mcu, pad_cnt, ic_area, ic_si) in ic_candidates {
+        if bot_area >= target_bot_area { break; }
+        let ic_fp_chk = &model.footprints[states[ic_si].fp_idx];
+        let is_flat_high_pin = (ic_fp_chk.body_height <= 1.8 || ic_fp_chk.body_height <= 0.01) && pad_cnt >= 20;
+        if is_primary_mcu && !is_flat_high_pin && pad_cnt < 16 { continue; }
+
+        let companions = collect_ic_companion_passives(model, topology, states, &fp_to_si, ic_si);
+        let snap_states = states.to_vec();
+        let ic_fp = &model.footprints[states[ic_si].fp_idx];
+        let orig_ic_x = states[ic_si].x;
+        let orig_ic_y = states[ic_si].y;
+        let orig_ic_rot = states[ic_si].rot;
+
+        let others_ic: Vec<PlacedState> = states
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| if k == ic_si { None } else { Some(s.clone()) })
+            .collect();
+        let mut ic_placed: Option<(f64, f64, f64)> = None;
+        for &d_rot in &[0.0_f64, 90.0, 180.0, 270.0] {
+            let try_rot = (orig_ic_rot + d_rot).rem_euclid(360.0);
+            if let Some((bx, by)) = find_free_slot(
+                model, ic_fp, orig_ic_x, orig_ic_y, try_rot, "B.Cu", false, &others_ic,
+                bbox, margin, profile.target_gap_mm, grid, keepouts,
+            ) {
+                states[ic_si].x = bx;
+                states[ic_si].y = by;
+                states[ic_si].rot = try_rot;
+                states[ic_si].layer = "B.Cu".to_string();
+                if is_state_legal(model, &states[ic_si], ic_si, states, bbox, margin, profile.target_gap_mm, keepouts) {
+                    ic_placed = Some((bx, by, try_rot));
+                    break;
+                }
+            }
+        }
+        let Some((bx, by, _)) = ic_placed else {
+            states.clone_from_slice(&snap_states);
+            continue;
+        };
+
+        let shift_x = bx - orig_ic_x;
+        let shift_y = by - orig_ic_y;
+        let mut moved_cluster_area = ic_area;
+        let mut moved_companions = 0usize;
+        let mut all_companions_ok = true;
+        for &psi in &companions {
+            let pfp = &model.footprints[states[psi].fp_idx];
+            let target_x = snap(states[psi].x + shift_x, grid);
+            let target_y = snap(states[psi].y + shift_y, grid);
+            let prot = states[psi].rot;
+            let others_p: Vec<PlacedState> = states
+                .iter()
+                .enumerate()
+                .filter_map(|(k, s)| if k == psi { None } else { Some(s.clone()) })
+                .collect();
+            let mut placed_p = false;
+            for &d_rot in &[0.0_f64, 90.0, 180.0, 270.0] {
+                let try_rot = (prot + d_rot).rem_euclid(360.0);
+                if let Some((px, py)) = find_free_slot(
+                    model, pfp, target_x, target_y, try_rot, "B.Cu", false, &others_p,
+                    bbox, margin, profile.target_gap_mm, grid, keepouts,
+                ) {
+                    states[psi].x = px;
+                    states[psi].y = py;
+                    states[psi].rot = try_rot;
+                    states[psi].layer = "B.Cu".to_string();
+                    if is_state_legal(model, &states[psi], psi, states, bbox, margin, profile.target_gap_mm, keepouts) {
+                        states[psi].reason = format!(
+                            "Dual-side cluster moved to B.Cu with parent IC {}",
+                            ic_fp.reference
+                        );
+                        moved_cluster_area += state_area(&states[psi]);
+                        moved_companions += 1;
+                        placed_p = true;
+                        break;
+                    }
+                }
+            }
+            if !placed_p {
+                all_companions_ok = false;
+                break;
+            }
+        }
+
+        if all_companions_ok {
+            states[ic_si].reason = format!(
+                "Dual-side ({}) low-profile {}p IC + {} companion parts moved to B.Cu",
+                profile.density_mode.as_str(), pad_cnt, moved_companions
+            );
+            bot_area += moved_cluster_area;
+            moved_to_bottom += 1 + moved_companions;
+        } else {
+            states.clone_from_slice(&snap_states);
+        }
+    }
+
+    // Phase B: Balance any remaining unattached low-profile passives if B.Cu is still under budget
     let top_density: f64 = states
         .iter()
         .filter(|s| s.layer != "B.Cu")
-        .map(|s| {
-            let cb = courtyard_box(s.x, s.y, s.rot, &model.footprints[s.fp_idx]);
-            cb.width() * cb.height()
-        })
+        .map(state_area)
         .sum::<f64>()
         / (bbox.width() * bbox.height()).max(1.0);
-
-    let fp_to_si: HashMap<usize, usize> = states.iter().enumerate().map(|(si, st)| (st.fp_idx, si)).collect();
 
     let mut candidates: Vec<(u8, usize)> = Vec::new();
     for (si, st) in states.iter().enumerate() {
         if st.layer == "B.Cu" || st.side_locked || st.edge_locked || st.has_tht { continue; }
         let fp = &model.footprints[st.fp_idx];
+        if let Some(&bi) = topology.binding_by_passive.get(&st.fp_idx) {
+            let ic_fp = topology.ic_bindings[bi].ic_idx;
+            if let Some(&ic_si) = fp_to_si.get(&ic_fp) {
+                if states[ic_si].layer != "B.Cu"
+                    && !(profile.density_mode == PlacementDensityMode::Compact && top_density > 0.40)
+                {
+                    continue;
+                }
+            }
+        }
         let prio = classify_top_side_priority(fp, st.cluster, st.has_tht, coupled_ics.contains(&si));
         let eligible = prio >= 8
             || (prio == 6 && profile.density_mode == PlacementDensityMode::Compact && top_density > 0.36);
@@ -151,16 +397,14 @@ pub(crate) fn allocate_dual_side_intelligently(
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
     let max_bottom = match profile.density_mode {
-        PlacementDensityMode::Compact => (states.len() / 2).max(2),
-        PlacementDensityMode::Balanced => (states.len() / 3).max(1),
-        PlacementDensityMode::Relaxed => (states.len() / 5).max(1),
+        PlacementDensityMode::Compact => (states.len() * 3 / 5).max(2),
+        PlacementDensityMode::Balanced => (states.len() / 2).max(2),
+        PlacementDensityMode::Relaxed => (states.len() / 3).max(1),
     };
-
-    let mut moved_to_bottom = 0usize;
     let mut cur_score = score_candidate_with_profile(model, states, bbox, profile);
 
     for (prio, si) in candidates {
-        if moved_to_bottom >= max_bottom { break; }
+        if moved_to_bottom >= max_bottom || bot_area >= target_bot_area { break; }
         let fp_idx = states[si].fp_idx;
         let fp = &model.footprints[fp_idx];
         let orig = states[si].clone();
@@ -202,6 +446,7 @@ pub(crate) fn allocate_dual_side_intelligently(
                 "Dual-side ({}, priority {}) moved to B.Cu (gain {:.1}%)",
                 profile.density_mode.as_str(), prio, gain * 100.0
             );
+            bot_area += state_area(&states[si]);
             cur_score = next_score;
             moved_to_bottom += 1;
         } else {
@@ -225,7 +470,8 @@ mod tests {
             body_width: w * 0.9, body_length: h * 0.9, body_offset_x: 0.0, body_offset_y: 0.0,
             body_height: 1.0, has_polarity_mark: false, has_3d_model: false,
             exclude_from_pos_or_bom: false, is_board_edge_cutout: false,
-            model_offset_z_mm: 0.0, mating_outward_local_deg: None, pads,
+            model_offset_z_mm: 0.0, mating_outward_local_deg: None,
+            courtyard_sub_boxes: Vec::new(), pads,
         }
     }
 

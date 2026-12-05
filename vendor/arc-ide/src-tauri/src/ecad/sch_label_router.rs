@@ -501,7 +501,7 @@ fn route_label_jobs<'a>(
                 route[route.len() - 2]
             };
             let angle = if (prev.0 - tip.0).abs() < 0.01 {
-                if prev.1 > tip.1 { 270.0 } else { 90.0 }
+                if prev.1 > tip.1 { 90.0 } else { 270.0 }
             } else if prev.0 > tip.0 { 180.0 } else { 0.0 };
             let label = estimate_net_label_box(job.name, tip.0, tip.1, angle);
             let padded_obs = inflate_rect_xy(label, 0.45, 0.20);
@@ -572,7 +572,7 @@ fn route_label_jobs<'a>(
                 if steps >= 48 || seen.len() >= 8000 { continue; }
                 let tip = path[path.len() - 1];
                 let prev = path[path.len() - 2];
-                let step_sizes: &[f64] = if allow_wire_over_text { &[2.54, 1.27] } else { &[2.54] };
+                let step_sizes: &[f64] = if allow_wire_over_text || exit_blocked { &[2.54, 1.27] } else { &[2.54] };
                 for &step_mm in step_sizes {
                     for &(dx, dy) in &directions {
                         let next = (snap_127(tip.0 + dx * step_mm), snap_127(tip.1 + dy * step_mm));

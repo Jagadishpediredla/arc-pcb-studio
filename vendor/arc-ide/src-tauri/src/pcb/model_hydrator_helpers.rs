@@ -1,5 +1,6 @@
 //! S-Expression AST extraction helpers for `model_hydrator`.
 
+use crate::pcb::geometry::BoundingBox2D;
 use crate::pcb::model::{NetDef, PadSemantic, Point2D};
 use crate::pcb::sexpr::SExprNode;
 use std::collections::HashMap;
@@ -317,6 +318,310 @@ pub(crate) fn extract_courtyard_bounds(fp_node: &SExprNode, pads: &[PadSemantic]
         (w, l, ox, oy)
     } else {
         (2.0, 2.0, 0.0, 0.0)
+    }
+}
+
+fn sweep_rect_union_area(rects: &[BoundingBox2D]) -> f64 {
+    if rects.is_empty() {
+        return 0.0;
+    }
+    let mut ys: Vec<f64> = Vec::with_capacity(rects.len() * 2);
+    for r in rects {
+        ys.push(r.min_y);
+        ys.push(r.max_y);
+    }
+    ys.sort_by(|a, b| a.total_cmp(b));
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let mut area = 0.0;
+    for w in ys.windows(2) {
+        let dy = w[1] - w[0];
+        if dy <= 1e-4 {
+            continue;
+        }
+        let ym = 0.5 * (w[0] + w[1]);
+        let mut xs: Vec<(f64, f64)> = rects
+            .iter()
+            .filter(|r| r.min_y < ym && r.max_y > ym)
+            .map(|r| (r.min_x, r.max_x))
+            .collect();
+        if xs.is_empty() {
+            continue;
+        }
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut cur_s = xs[0].0;
+        let mut cur_e = xs[0].1;
+        let mut x_cov = 0.0;
+        for &(s, e) in xs.iter().skip(1) {
+            if s <= cur_e + 1e-4 {
+                cur_e = cur_e.max(e);
+            } else {
+                x_cov += (cur_e - cur_s).max(0.0);
+                cur_s = s;
+                cur_e = e;
+            }
+        }
+        x_cov += (cur_e - cur_s).max(0.0);
+        area += x_cov * dy;
+    }
+    area
+}
+
+fn decompose_rectilinear_vertical_edges(v_edges: &[(f64, f64, f64)]) -> Option<Vec<BoundingBox2D>> {
+    if v_edges.len() < 4 {
+        return None;
+    }
+    let mut ys: Vec<f64> = Vec::with_capacity(v_edges.len() * 2);
+    for &(_, y0, y1) in v_edges {
+        ys.push(y0);
+        ys.push(y1);
+    }
+    ys.sort_by(|a, b| a.total_cmp(b));
+    ys.dedup_by(|a, b| (*a - *b).abs() < 0.005);
+    if ys.len() < 3 {
+        return None;
+    }
+    let mut out: Vec<BoundingBox2D> = Vec::new();
+    for w in ys.windows(2) {
+        let dy = w[1] - w[0];
+        if dy <= 0.05 {
+            continue;
+        }
+        let ym = 0.5 * (w[0] + w[1]);
+        let mut xs: Vec<f64> = v_edges
+            .iter()
+            .filter(|&&(_, y0, y1)| y0 < ym && y1 > ym)
+            .map(|&(x, _, _)| x)
+            .collect();
+        if xs.is_empty() {
+            continue;
+        }
+        if xs.len() % 2 != 0 {
+            return None;
+        }
+        xs.sort_by(|a, b| a.total_cmp(b));
+        for pair in xs.chunks_exact(2) {
+            let x0 = pair[0];
+            let x1 = pair[1];
+            if x1 - x0 <= 0.05 {
+                continue;
+            }
+            if let Some(prev) = out.last_mut() {
+                if (prev.min_x - x0).abs() < 0.01
+                    && (prev.max_x - x1).abs() < 0.01
+                    && (prev.max_y - w[0]).abs() < 0.01
+                {
+                    prev.max_y = w[1];
+                    continue;
+                }
+            }
+            out.push(BoundingBox2D {
+                min_x: x0,
+                max_x: x1,
+                min_y: w[0],
+                max_y: w[1],
+            });
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// Extracts minimal non-overlapping local courtyard sub-rectangles for non-convex T/L/U footprints
+/// (`F.CrtYd`/`B.CrtYd` rectilinear outlines + embedded footprint keepout zones + physical body).
+/// Returns an empty vector when a single rectangle already covers >=88% of bounding box area.
+pub(crate) fn extract_courtyard_sub_boxes(
+    fp_node: &SExprNode,
+    pads: &[PadSemantic],
+    fp_x: f64,
+    fp_y: f64,
+    fp_raw_rot_deg: f64,
+    full_cw: f64,
+    full_cl: f64,
+) -> Vec<BoundingBox2D> {
+    let full_area = full_cw.max(0.1) * full_cl.max(0.1);
+    if full_area < 24.0 {
+        return Vec::new();
+    }
+
+    let mut rects: Vec<BoundingBox2D> = Vec::new();
+    let mut line_v_edges: Vec<(f64, f64, f64)> = Vec::new();
+    let mut has_curved_or_diag = false;
+
+    for node in fp_node.find_children("fp_rect") {
+        if extract_layer(node).ends_with("CrtYd") {
+            let s = extract_xy(node.find_child("start"));
+            let e = extract_xy(node.find_child("end"));
+            let x0 = s.x.min(e.x);
+            let x1 = s.x.max(e.x);
+            let y0 = s.y.min(e.y);
+            let y1 = s.y.max(e.y);
+            if x1 - x0 > 0.1 && y1 - y0 > 0.1 {
+                rects.push(BoundingBox2D { min_x: x0, max_x: x1, min_y: y0, max_y: y1 });
+            }
+        }
+    }
+
+    for node in fp_node.find_children("fp_arc").chain(fp_node.find_children("fp_circle")) {
+        if extract_layer(node).ends_with("CrtYd") {
+            has_curved_or_diag = true;
+            break;
+        }
+    }
+
+    for node in fp_node.find_children("fp_line") {
+        if extract_layer(node).ends_with("CrtYd") {
+            let s = extract_xy(node.find_child("start"));
+            let e = extract_xy(node.find_child("end"));
+            let dx = (e.x - s.x).abs();
+            let dy = (e.y - s.y).abs();
+            if dx <= 0.025 && dy > 0.025 {
+                line_v_edges.push((0.5 * (s.x + e.x), s.y.min(e.y), s.y.max(e.y)));
+            } else if dx > 0.025 && dy > 0.025 {
+                has_curved_or_diag = true;
+            }
+        }
+    }
+
+    if !has_curved_or_diag {
+        if let Some(sub) = decompose_rectilinear_vertical_edges(&line_v_edges) {
+            rects.extend(sub);
+        }
+    }
+
+    for node in fp_node.find_children("fp_poly") {
+        if extract_layer(node).ends_with("CrtYd") {
+            let pts = extract_pts(node.find_child("pts"));
+            if pts.len() >= 4 {
+                let mut pv: Vec<(f64, f64, f64)> = Vec::new();
+                let mut poly_diag = false;
+                for idx in 0..pts.len() {
+                    let a = pts[idx];
+                    let b = pts[(idx + 1) % pts.len()];
+                    let dx = (b.x - a.x).abs();
+                    let dy = (b.y - a.y).abs();
+                    if dx <= 0.025 && dy > 0.025 {
+                        pv.push((0.5 * (a.x + b.x), a.y.min(b.y), a.y.max(b.y)));
+                    } else if dx > 0.025 && dy > 0.025 {
+                        poly_diag = true;
+                    }
+                }
+                if !poly_diag {
+                    if let Some(sub) = decompose_rectilinear_vertical_edges(&pv) {
+                        rects.extend(sub);
+                    }
+                }
+            }
+        }
+    }
+
+    // Physical Fab + pads box in local space (ensure physical pins/body are never left uncovered
+    // when embedded keepout zones are unioned separately from F.CrtYd body)
+    let mut phys_min_x = f64::INFINITY;
+    let mut phys_max_x = f64::NEG_INFINITY;
+    let mut phys_min_y = f64::INFINITY;
+    let mut phys_max_y = f64::NEG_INFINITY;
+    let mut exp_phys = |px: f64, py: f64| {
+        if px.is_finite() && py.is_finite() {
+            phys_min_x = phys_min_x.min(px);
+            phys_max_x = phys_max_x.max(px);
+            phys_min_y = phys_min_y.min(py);
+            phys_max_y = phys_max_y.max(py);
+        }
+    };
+    for tag in ["fp_line", "fp_rect", "fp_arc"] {
+        for node in fp_node.find_children(tag) {
+            if extract_layer(node).ends_with("Fab") {
+                let s = extract_xy(node.find_child("start"));
+                let e = extract_xy(node.find_child("end"));
+                exp_phys(s.x, s.y);
+                exp_phys(e.x, e.y);
+            }
+        }
+    }
+    for p in pads {
+        let rad = (p.rotation - fp_raw_rot_deg).to_radians();
+        let pw = p.width * rad.cos().abs() + p.height * rad.sin().abs();
+        let ph = p.width * rad.sin().abs() + p.height * rad.cos().abs();
+        let pad_margin = if p.pad_type.contains("thru_hole") { 0.40 } else { 0.25 };
+        exp_phys(p.rel_x - pw * 0.5 - pad_margin, p.rel_y - ph * 0.5 - pad_margin);
+        exp_phys(p.rel_x + pw * 0.5 + pad_margin, p.rel_y + ph * 0.5 + pad_margin);
+    }
+    if rects.is_empty() && phys_min_x.is_finite() && phys_max_x > phys_min_x && phys_max_y > phys_min_y {
+        rects.push(BoundingBox2D {
+            min_x: phys_min_x,
+            max_x: phys_max_x,
+            min_y: phys_min_y,
+            max_y: phys_max_y,
+        });
+    }
+
+    // Add footprint-embedded keepout rule-area zones only when not redundant with existing rects
+    let fp_rad = (-fp_raw_rot_deg).to_radians();
+    let (cos_r, sin_r) = (fp_rad.cos(), fp_rad.sin());
+    for z_node in fp_node.find_children("zone") {
+        let Some(ko) = z_node.find_child("keepout") else { continue; };
+        let forbid = |k: &str| {
+            ko.find_child(k)
+                .and_then(|n| n.children().get(1))
+                .and_then(|s| s.as_str())
+                .map(|v| v == "not_allowed")
+                .unwrap_or(false)
+        };
+        if !(forbid("footprints") || forbid("pads")) {
+            continue;
+        }
+        if let Some(poly) = z_node.find_child("polygon") {
+            let mut kx0 = f64::INFINITY;
+            let mut kx1 = f64::NEG_INFINITY;
+            let mut ky0 = f64::INFINITY;
+            let mut ky1 = f64::NEG_INFINITY;
+            for pt in extract_pts(poly.find_child("pts")) {
+                let dx = pt.x - fp_x;
+                let dy = pt.y - fp_y;
+                let lx = dx * cos_r + dy * sin_r;
+                let ly = -dx * sin_r + dy * cos_r;
+                kx0 = kx0.min(lx);
+                kx1 = kx1.max(lx);
+                ky0 = ky0.min(ly);
+                ky1 = ky1.max(ly);
+            }
+            if kx0.is_finite() && kx1 - kx0 > 0.2 && ky1 - ky0 > 0.2 {
+                rects.push(BoundingBox2D { min_x: kx0, max_x: kx1, min_y: ky0, max_y: ky1 });
+            }
+        }
+    }
+
+    if rects.len() < 2 {
+        return Vec::new();
+    }
+    // Remove strictly contained/duplicate sub-boxes (within 0.05mm slack)
+    let mut unique: Vec<BoundingBox2D> = Vec::with_capacity(rects.len());
+    for i in 0..rects.len() {
+        let a = rects[i];
+        let mut covered = false;
+        for j in 0..rects.len() {
+            if i == j { continue; }
+            let b = rects[j];
+            let inside = a.min_x >= b.min_x - 0.05
+                && a.max_x <= b.max_x + 0.05
+                && a.min_y >= b.min_y - 0.05
+                && a.max_y <= b.max_y + 0.05;
+            if inside && (j < i || (b.width() * b.height()) > (a.width() * a.height()) + 0.05) {
+                covered = true;
+                break;
+            }
+        }
+        if !covered {
+            unique.push(a);
+        }
+    }
+    if unique.len() < 2 || unique.len() > 8 {
+        return Vec::new();
+    }
+    let union_area = sweep_rect_union_area(&unique);
+    if union_area < full_area * 0.88 {
+        unique
+    } else {
+        Vec::new()
     }
 }
 

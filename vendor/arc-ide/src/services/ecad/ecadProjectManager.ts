@@ -88,6 +88,27 @@ export interface LiveEcadWorkspaceState {
     default_projects_dir: string;
     recent_projects: Array<{ name: string; path: string; kind?: string }>;
     directory_projects?: DiscoveredCircuitProject[];
+    auto_layout: {
+        running: boolean;
+        stage: number | null;
+        total_stages: number | null;
+        label: string | null;
+        elapsed_ms: number | null;
+        stage_elapsed_ms: number | null;
+        last_duration_sec: number | null;
+        last_timings: {
+            total_ms: number;
+            board_width_mm?: number;
+            board_height_mm?: number;
+            copper_layers?: number;
+            stages: Array<{ stage: number; label: string; duration_ms: number; detail?: string | null }>;
+        } | null;
+        config: {
+            side_mode: string;
+            density_mode: string;
+            copper_layers_mode: string;
+        };
+    };
 }
 
 export async function openKicadProjectInUi(
@@ -429,5 +450,37 @@ export async function getLiveEcadWorkspaceState(listDirectory?: string): Promise
         default_projects_dir: defaultDir,
         recent_projects: recentProjects,
         directory_projects: directoryProjects,
+        auto_layout: {
+            running: Boolean(state.autoLayoutProgress),
+            stage: state.autoLayoutProgress?.stage ?? null,
+            total_stages: state.autoLayoutProgress?.totalStages ?? null,
+            label: state.autoLayoutProgress?.label ?? null,
+            elapsed_ms: state.autoLayoutProgress
+                ? Math.max(0, state.autoLayoutProgress.backendElapsedMs ?? Date.now() - state.autoLayoutProgress.startedAtMs)
+                : null,
+            stage_elapsed_ms: state.autoLayoutProgress?.stageStartedAtMs
+                ? Math.max(0, Date.now() - state.autoLayoutProgress.stageStartedAtMs)
+                : null,
+            last_duration_sec: state.lastAutoLayoutDurationSec ?? null,
+            last_timings: state.lastAutoLayoutTimings
+                ? {
+                      total_ms: state.lastAutoLayoutTimings.totalMs,
+                      board_width_mm: state.lastAutoLayoutTimings.boardWidthMm,
+                      board_height_mm: state.lastAutoLayoutTimings.boardHeightMm,
+                      copper_layers: state.lastAutoLayoutTimings.copperLayers,
+                      stages: (state.lastAutoLayoutTimings.stages || []).map((st) => ({
+                          stage: st.stage,
+                          label: st.label,
+                          duration_ms: st.durationMs,
+                          detail: st.detail ?? null,
+                      })),
+                  }
+                : null,
+            config: {
+                side_mode: state.pcbPlacementSideMode,
+                density_mode: state.pcbPlacementDensityMode,
+                copper_layers_mode: state.pcbCopperLayersMode,
+            },
+        },
     };
 }

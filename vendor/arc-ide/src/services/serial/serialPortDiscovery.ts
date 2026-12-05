@@ -2,6 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { deviceAliasStore } from '../deviceAliasStore';
 import { arcBleClient } from '../ble/arc-ble-client';
 import { DetectedPortDetails, normalizePortPath } from './serialTypes';
+import {
+  getGenericSerialPortLabel,
+  lookupVerifiedBoardForPort,
+  normalizeUsbHexId,
+} from './verifiedBoardRegistry';
 
 const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI__;
 
@@ -54,21 +59,37 @@ export class SerialPortDiscovery {
             return;
           }
           const isUsb = p.isUsb !== undefined ? Boolean(p.isUsb) : Boolean(p.is_usb);
-          const vendorId = p.vendorId ?? p.vendor_id;
-          const productId = p.productId ?? p.product_id;
+          const vendorId = normalizeUsbHexId(p.vendorId ?? p.vendor_id);
+          const productId = normalizeUsbHexId(p.productId ?? p.product_id);
           const serialNumber = p.serialNumber ?? p.serial_number;
           if (!isUsb && !vendorId && !productId) {
             return;
           }
           const normPath = normalizePortPath(p.path);
+          const verified = lookupVerifiedBoardForPort({
+            path: normPath,
+            vendorId,
+            productId,
+            serialNumber,
+            manufacturer: p.manufacturer,
+          });
+          const labelName =
+            verified?.boardName ||
+            getGenericSerialPortLabel({
+              path: normPath,
+              vendorId,
+              productId,
+              serialNumber,
+              manufacturer: p.manufacturer,
+            });
           const details: DetectedPortDetails = {
             path: normPath,
             label: normPath,
-            manufacturer: p.manufacturer || 'Unknown Device',
+            manufacturer: labelName,
             serialNumber,
             vendorId,
             productId,
-            board: p.manufacturer
+            board: verified?.boardName || labelName,
           };
           details.nickname = deviceAliasStore.getNickname({
             port: details.path,

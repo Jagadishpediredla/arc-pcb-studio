@@ -155,7 +155,7 @@ pub(super) fn build_block_with_fallback(
     };
     // Try physical connections at each nearby placement before simplifying the block to labels.
     let offsets: &[f64] = if spec.preserve_layout { &[0.0] } else {
-        &[0.0, -5.08, 5.08]
+        &[0.0, -5.08, 5.08, 10.16, -10.16, 15.24]
     };
     for nets in [cross_block_nets, None] {
         for &offset in offsets {

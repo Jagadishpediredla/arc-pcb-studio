@@ -192,16 +192,19 @@ pub fn fanout_board(board: &mut RoutingBoard, settings: &RouterSettings, ctx: &P
     let total_smd_pin_count: i32 = components.iter().map(|c| c.smd_pin_count).sum();
     let start = Instant::now();
     let deadline = if ctx.wall_clock_limits {
-        settings
+        let secs = settings
             .fanout
             .timeout_string
             .as_deref()
             .and_then(fr_settings::parse_timespan_string)
-            .map(|s| start + Duration::from_secs(s.max(0) as u64))
+            .map(|s| s.max(1) as u64)
+            .unwrap_or(4);
+        Some(start + Duration::from_secs(secs))
     } else {
         None
     };
-    let max_passes = settings.fanout.max_passes.unwrap_or(20);
+    let raw_max_passes = settings.fanout.max_passes.unwrap_or(20);
+    let max_passes = if ctx.enhancements { raw_max_passes.min(3) } else { raw_max_passes };
     let stagnation_pass_limit = 3;
     let mut state = FanoutState { total_items_fanouted: 0, timed_out: false, deadline };
     let mut completed_passes = 0;
@@ -305,7 +308,8 @@ fn fanout_pass(
     let (mut routed, mut not_routed, mut insert_errors) = (0, 0, 0);
     let vias_before = board.get_vias().len() as i32;
     let ripup_costs = settings.get_start_ripup_costs().wrapping_mul(pass_no + 1);
-    let base_millis_per_pin = settings.fanout.max_milliseconds_per_pin.unwrap_or(10000);
+    let raw_pin_ms = settings.fanout.max_milliseconds_per_pin.unwrap_or(10000);
+    let base_millis_per_pin = if ctx.wall_clock_limits { raw_pin_ms.min(400) } else { raw_pin_ms };
     let ripup_allowed = settings.fanout.ripup_allowed.unwrap_or(true);
     let effective_ripup_costs = if ripup_allowed { ripup_costs } else { -1 };
     let stop = &ctx.stop;

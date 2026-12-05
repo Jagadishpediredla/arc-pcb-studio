@@ -111,6 +111,55 @@ fn apply_net_selection_filter(
     }
 }
 
+/// Returns true only when the board actually contains a true area-array BGA package
+/// (>= 49 SMD pins with interior pins strictly inside the outer perimeter ring).
+/// Perimeter-pin SMD packages (QFN, LQFP, SOIC, TSSOP, modules) route 5-10x faster directly
+/// in the multi-threaded autorouter without running the single-threaded fanout pre-stage.
+fn board_has_bga_array_package(board: &fr_engine::board::RoutingBoard) -> bool {
+    let mut pins_by_comp: std::collections::HashMap<i32, Vec<(f64, f64)>> =
+        std::collections::HashMap::new();
+    for key in board.get_smd_pins() {
+        let it = board.item(key);
+        let comp = it.component_no();
+        if comp > 0 && it.net_count() > 0 {
+            let c = it.center(board).to_float();
+            pins_by_comp.entry(comp).or_default().push((c.x, c.y));
+        }
+    }
+    for pts in pins_by_comp.values() {
+        if pts.len() < 49 {
+            continue;
+        }
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for &(x, y) in pts {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let span_x = (max_x - min_x).max(1.0);
+        let span_y = (max_y - min_y).max(1.0);
+        let margin_x = span_x / 6.0;
+        let margin_y = span_y / 6.0;
+        let interior = pts
+            .iter()
+            .filter(|&&(x, y)| {
+                x > min_x + margin_x
+                    && x < max_x - margin_x
+                    && y > min_y + margin_y
+                    && y < max_y - margin_y
+            })
+            .count();
+        if interior >= 8 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs the embedded FastRoute engine in-process on `dsn_path` and writes Specctra `ses_path`.
 pub fn run_fastroute_inprocess(
     dsn_path: &Path,
@@ -166,6 +215,19 @@ pub fn run_fastroute_inprocess(
         .map_err(|e| format!("Failed to load DSN into FastRoute board: {:?}", e))?;
     let _ = fr_io::network::extend_class_pair_clearances(&mut board, &dsn);
     let _ = fr_io::post_load::prepare_for_routing(&mut board, &mut settings, None);
+    // Disable single-threaded fanout on non-BGA boards so perimeter SMD packages (QFN/LQFP/SOIC)
+    // go straight into the multi-threaded autorouter instead of burning the routing budget in fanout.
+    if board_has_bga_array_package(&board) {
+        let fanout_secs = (max_time_sec / 6).clamp(2, 4);
+        settings.fanout.enabled = Some(true);
+        settings.fanout.max_passes = Some(2);
+        settings.fanout.max_milliseconds_per_pin = Some(250);
+        settings.fanout.min_escape_length_mm = Some(0.35);
+        settings.fanout.max_escape_length_mm = Some(3.0);
+        settings.fanout.timeout_string = Some(format!("00:00:{:02}", fanout_secs));
+    } else {
+        settings.fanout.enabled = Some(false);
+    }
     // Unlock B.Cu & inner signal layers: remove the excessive +0.8..+1.2 outer_add_costs penalty
     // from B.Cu (solder side) and cap against-preferred direction cost so all signal layers route freely.
     if layers_count > 1 {
@@ -207,10 +269,28 @@ pub fn run_fastroute_inprocess(
         let stop_timer = stop.clone();
         let done_timer = done_flag.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(max_time_sec);
-            while Instant::now() < deadline {
+            let t0 = Instant::now();
+            // Reserve tail seconds for post-loop atomic pin-escape repair so global passes
+            // never starve surgical repair when hitting the wall budget.
+            let repair_reserve = if max_time_sec >= 24 {
+                8
+            } else if max_time_sec >= 14 {
+                6
+            } else if max_time_sec >= 8 {
+                4
+            } else {
+                0
+            };
+            let autoroute_deadline = t0 + Duration::from_secs(max_time_sec.saturating_sub(repair_reserve));
+            let hard_deadline = t0 + Duration::from_secs(max_time_sec.saturating_add(4));
+            let mut soft_sent = false;
+            while Instant::now() < hard_deadline {
                 if done_timer.load(Ordering::Relaxed) {
                     return;
+                }
+                if !soft_sent && repair_reserve > 0 && Instant::now() >= autoroute_deadline {
+                    stop_timer.request_stop_autorouter();
+                    soft_sent = true;
                 }
                 std::thread::sleep(Duration::from_millis(150));
             }
