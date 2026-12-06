@@ -12,7 +12,7 @@ use super::sch_label_fields::{
     score_boxes, update_prop_pos,
 };
 use super::sch_label_router::{
-    estimate_net_label_box, overlaps, route_block_labels, Obstacles, RectBox,
+    overlaps, route_block_labels, Obstacles, RectBox,
 };
 pub(super) use super::sch_label_router::{
     net_label_width_mm, rendered_net_label_bounds, BlockLayout,
@@ -82,6 +82,7 @@ pub(super) fn optimize_schematic_fields(
     };
     let mut placed_text: Vec<RectBox> = Vec::new();
     let mut sym_indices: Vec<(usize, PlacedComponentInfo, bool, RectBox)> = Vec::new();
+    let mut wire_segs: Vec<((f64, f64), (f64, f64))> = Vec::new();
 
     for (idx, node) in top_items.iter().enumerate() {
         match head_name(node) {
@@ -93,6 +94,7 @@ pub(super) fn optimize_schematic_fields(
                         .filter_map(|p| Some((nth_val(p, 1).and_then(as_f64)?, nth_val(p, 2).and_then(as_f64)?)))
                         .collect();
                     for seg in coords.windows(2) {
+                        wire_segs.push((seg[0], seg[1]));
                         obs.wires.push(RectBox {
                             min_x: seg[0].0.min(seg[1].0) - 0.85,
                             max_x: seg[0].0.max(seg[1].0) + 0.85,
@@ -122,9 +124,7 @@ pub(super) fn optimize_schematic_fields(
                 }
             }
             Some("label") | Some("global_label") | Some("hierarchical_label") => {
-                if let (Some(txt), Some((x, y, a))) = (arg_str(node, 1), parse_at_xy_ang(node)) {
-                    placed_text.push(estimate_net_label_box(txt, x, y, super::sch_ast::net_label_visual_angle(node, a)));
-                }
+                // Reserved and repaired in Step 1b via repair_existing_net_labels after power labels.
             }
             Some("text") => {
                 if let (Some(txt), Some((x, y, _))) = (arg_str(node, 1), parse_at_xy_ang(node)) {
@@ -238,6 +238,16 @@ pub(super) fn optimize_schematic_fields(
         top_items[*idx] = update_prop_pos(&top_items[*idx], "Value", best.0, best.1, field_angle, None);
         placed_text.push(pad_text(estimate_text_box(&comp.value, best.0, best.1, 0.0, field_angle, None, 1.27)));
     }
+
+    // 1b. Repair existing net labels whose KiCad SPIN_STYLE (justify ...) or orientation
+    // projects backward into a wire/component body or collides with adjacent bodies/labels.
+    adjusted_count += super::sch_net_label_repair::repair_existing_net_labels(
+        top_items,
+        &mut obs,
+        &mut placed_text,
+        &sym_indices,
+        &wire_segs,
+    );
 
     // 2. Verify non-overlapping component envelopes and route signal net labels around all
     // bodies, wires, junctions, and already-reserved power symbol Value labels.

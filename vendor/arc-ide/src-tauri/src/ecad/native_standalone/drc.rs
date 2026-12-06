@@ -175,9 +175,23 @@ pub fn run_drc_native(
     // 5. Optional Schematic-to-PCB Parity check
     let t_parity = std::time::Instant::now();
     if schematic_parity {
-        if let Ok(proj) = discover_project(project_root) {
-            if let Some(root_sch) = proj.root_sch_path {
-                if let Ok(sch_netlist) = extract_netlist_native(Path::new(&root_sch)) {
+        let sibling_sch = pcb_path.with_extension("kicad_sch");
+        let resolved_sch: Option<std::path::PathBuf> = if sibling_sch.is_file() {
+            Some(sibling_sch)
+        } else {
+            let eff_root = pcb_path.parent().filter(|p| p.is_dir()).unwrap_or(project_root);
+            discover_project(eff_root)
+                .ok()
+                .and_then(|p| p.root_sch_path.map(std::path::PathBuf::from))
+                .or_else(|| {
+                    discover_project(project_root)
+                        .ok()
+                        .and_then(|p| p.root_sch_path.map(std::path::PathBuf::from))
+                })
+        };
+        if let Some(root_sch) = resolved_sch {
+            if true {
+                if let Ok(sch_netlist) = extract_netlist_native(&root_sch) {
                     let pcb_refs: HashSet<String> = board
                         .footprints
                         .iter()

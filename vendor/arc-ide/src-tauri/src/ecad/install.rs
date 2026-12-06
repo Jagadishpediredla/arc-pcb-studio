@@ -130,6 +130,12 @@ pub fn detect_kicad_installations() -> Vec<KiCadInstallation> {
 }
 
 fn detect_kicad_installations_uncached() -> Vec<KiCadInstallation> {
+    if std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return Vec::new();
+    }
     let mut candidates: Vec<PathBuf> = Vec::new();
     let cfg = load_user_config();
 

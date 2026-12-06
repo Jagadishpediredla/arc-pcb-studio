@@ -14,6 +14,7 @@ import {
     deleteProject
 } from '../../../sketchService';
 import { invoke } from '@tauri-apps/api/core';
+import { getIDEConfig } from '../toolExecutorContext';
 
 export const PROJECT_MANAGEMENT_TOOLS = new Set([
     'manage_project',
@@ -36,8 +37,9 @@ export async function handleProjectManagementTool(toolName: string, args: any): 
                     message: 'Missing required "name" parameter for manage_project create.'
                 });
             }
-            const board = args?.board ? String(args.board).trim() : undefined;
-            const fqbn = args?.fqbn ? String(args.fqbn).trim() : undefined;
+            const ideCfg = getIDEConfig();
+            const board = args?.board ? String(args.board).trim() : (ideCfg.selectedBoard || undefined);
+            const fqbn = args?.fqbn ? String(args.fqbn).trim() : (ideCfg.selectedBoardFQBN || undefined);
 
             try {
                 const result = await createNewProject(name, board, fqbn);
@@ -48,17 +50,21 @@ export async function handleProjectManagementTool(toolName: string, args: any): 
                     });
                 }
 
-                const circuitDir = `${result.projectPath.replace(/\\/g, '/')}/others/circuit`;
+                const normalizedProjPath = result.projectPath.replace(/\\/g, '/');
+                const circuitDir = `${normalizedProjPath}/others/circuit`;
 
                 // Automatically load as the main active project in IDE window
                 try {
-                    await openProject(result.projectPath);
+                    await openProject(normalizedProjPath);
                     if (typeof localStorage !== 'undefined') {
-                        localStorage.setItem('arc-project-path', result.projectPath);
+                        localStorage.setItem('projectPath', normalizedProjPath);
+                        localStorage.setItem('arc-project-path', normalizedProjPath);
+                        localStorage.setItem('arc-active-project', normalizedProjPath);
                     }
                     if (typeof window !== 'undefined') {
-                        (window as any).__arcActiveProjectPath__ = result.projectPath;
-                        window.dispatchEvent(new CustomEvent('arc-project-change', { detail: { projectPath: result.projectPath } }));
+                        (window as any).__arcActiveProjectPath__ = normalizedProjPath;
+                        window.dispatchEvent(new CustomEvent('app-open-project', { detail: { path: normalizedProjPath } }));
+                        window.dispatchEvent(new CustomEvent('arc-project-change', { detail: { projectPath: normalizedProjPath } }));
                     }
                     // Attempt to open circuit directory in schematic viewer (clearing stale project state first)
                     const { useEcadStore } = await import('../../../../stores/ecadStore');
@@ -258,10 +264,13 @@ export async function handleProjectManagementTool(toolName: string, args: any): 
                 }
 
                 if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem('projectPath', normPath);
                     localStorage.setItem('arc-project-path', normPath);
+                    localStorage.setItem('arc-active-project', normPath);
                 }
                 if (typeof window !== 'undefined') {
                     (window as any).__arcActiveProjectPath__ = normPath;
+                    window.dispatchEvent(new CustomEvent('app-open-project', { detail: { path: normPath } }));
                     window.dispatchEvent(new CustomEvent('arc-project-change', { detail: { projectPath: normPath } }));
                 }
 

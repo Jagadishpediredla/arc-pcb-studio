@@ -140,6 +140,10 @@ export const MarkdownImage: React.FC<MarkdownImageProps> = ({ src = '', alt = ''
         arcToast.success('Tagged in chat input');
     }, [alt]);
 
+    if (!src || (isError && src.startsWith('data:'))) {
+        return null;
+    }
+
     if (isError) {
         return (
             <div className="my-3 flex items-center gap-3 px-4 py-3 rounded-xl bg-card border-0 shadow-lg text-text-secondary select-none">

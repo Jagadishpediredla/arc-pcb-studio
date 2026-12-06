@@ -416,6 +416,9 @@ pub async fn fetch_symbol_libs_parallel(
 
     let timed_out = tokio::time::timeout(deadline, fut).await.is_err();
     let fetched_now = fetched_map.len();
+    if fetched_now > 0 {
+        super::sym_lib_cache::invalidate_library_caches();
+    }
     for entry in fetched_map.iter() {
         cached_paths.push(entry.value().clone());
     }
@@ -505,6 +508,9 @@ pub async fn fetch_footprints_parallel(
 
     let timed_out = tokio::time::timeout(deadline, fut).await.is_err();
     let fetched_now = fetched_map.len();
+    if fetched_now > 0 {
+        super::sym_lib_cache::invalidate_library_caches();
+    }
     for entry in fetched_map.iter() {
         cached_paths.push(entry.value().clone());
     }
@@ -591,6 +597,9 @@ pub async fn hydrate_board_3d_models_from_cdn(pcb_path: &Path) -> CdnBatchOutcom
 
     let timed_out = tokio::time::timeout(Duration::from_secs(12), fut).await.is_err();
     let fetched_now = fetched_map.len();
+    if fetched_now > 0 {
+        super::sym_lib_cache::invalidate_library_caches();
+    }
     for entry in fetched_map.iter() {
         cached_paths.push(entry.value().clone());
     }

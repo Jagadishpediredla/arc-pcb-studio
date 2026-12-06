@@ -84,12 +84,13 @@ export class StandalonePicoToolExecutor implements IToolExecutor {
     const payload: Record<string, any> = { ...(args || {}) };
 
     // Normalize common parameter aliases so Tauri camelCase Rust args always match cleanly
+    const dirOfPath = (p?: string) => (typeof p === 'string' && /[\\/]/.test(p) ? p.replace(/[\\/][^\\/]*$/, '') : undefined);
     if (toolName === 'ecad_run_erc') {
-      payload.projectRoot = payload.projectRoot || payload.project_root || activeProject?.project_root;
       payload.schPath = payload.schPath || payload.sch_path || payload.file || activeProject?.root_sch_path;
+      payload.projectRoot = payload.projectRoot || payload.project_root || dirOfPath(payload.schPath) || activeProject?.project_root;
     } else if (toolName === 'ecad_run_drc') {
-      payload.projectRoot = payload.projectRoot || payload.project_root || activeProject?.project_root;
       payload.pcbPath = payload.pcbPath || payload.pcb_path || payload.file || activeProject?.pcb_path;
+      payload.projectRoot = payload.projectRoot || payload.project_root || dirOfPath(payload.pcbPath) || activeProject?.project_root;
     } else if (toolName === 'ecad_inspect_schematic' || toolName === 'ecad_get_schematic_ast') {
       payload.schPath = payload.schPath || payload.sch_path || payload.file || activeProject?.root_sch_path;
     } else if (toolName === 'ecad_get_components_and_nets') {

@@ -288,20 +288,42 @@ pub(super) fn lint_block_list(
                     });
                     if !exists {
                         let q = fp.split(':').nth(1).unwrap_or(fp);
-                        let suggestions: Vec<String> = search_footprints(fdir, q, 5)
+                        let mut suggestions: Vec<String> = search_footprints(fdir, q, 5)
                             .unwrap_or_default()
                             .into_iter()
                             .map(|f| f.footprint_id)
                             .collect();
-                        push_warn(
-                            issues,
-                            "LINT_KJ_008",
-                            Some(b_loc.clone()),
-                            Some(ref_clean.to_string()),
-                            format!("Footprint '{}' on '{}' was not found in local KiCad .pretty libraries.", fp, ref_clean),
-                            Some("Use ecad_search_footprints / ecad_lookup_library or pick a suggested footprint.".to_string()),
+                        if suggestions.is_empty() {
+                            let lib_prefix = fp.split(':').next().unwrap_or("").to_ascii_lowercase();
+                            let q_low = q.to_ascii_lowercase();
+                            let tokens: Vec<&str> = q_low.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| t.len() >= 2).collect();
+                            for cand in crate::ecad::cdn_libs::COMMON_FOOTPRINTS.iter() {
+                                let cl = cand.to_ascii_lowercase();
+                                if (!lib_prefix.is_empty() && cl.starts_with(&lib_prefix))
+                                    || tokens.iter().any(|t| cl.contains(t))
+                                {
+                                    if !suggestions.iter().any(|s| s == cand) {
+                                        suggestions.push((*cand).to_string());
+                                        if suggestions.len() >= 5 { break; }
+                                    }
+                                }
+                            }
+                        }
+                        issues.push(KicadJsonLintIssue {
+                            rule_id: "LINT_KJ_008".to_string(),
+                            severity: "error".to_string(),
+                            location: Some(b_loc.clone()),
+                            component: Some(ref_clean.to_string()),
+                            message: format!(
+                                "Footprint '{}' on '{}' was not found in local KiCad .pretty libraries or KiCad official CDN.",
+                                fp, ref_clean
+                            ),
+                            remediation: Some(
+                                "Fix footprint using ecad_lookup_library({ kind: 'footprint', query: ... }) or ecad_search_footprints before compiling.".to_string(),
+                            ),
+                            valid_pins: Vec::new(),
                             suggestions,
-                        );
+                        });
                     }
                 }
             }

@@ -294,12 +294,6 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = React.memo(({
             />
 
             <div className="flex-1 relative overflow-hidden">
-                {!isCentered && !isAnyEmptyState && (
-                    <div
-                        className="absolute top-0 left-0 right-0 h-6 pointer-events-none z-20"
-                        style={{ background: 'var(--gradient-fade-top)' }}
-                    />
-                )}
                 <div
                     ref={setup.chatContainerRef}
                     onScroll={setup.handleScroll}

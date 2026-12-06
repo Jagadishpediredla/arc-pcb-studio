@@ -535,7 +535,21 @@ export function attachSvgPrimitivesToGraph(
                     }
                 }
             }
-            if (textPaths.length === 0 || !Number.isFinite(tMinX)) continue;
+            if (textPaths.length === 0) {
+                for (const r of outerRects) {
+                    tMinX = Math.min(tMinX, r.minX);
+                    tMinY = Math.min(tMinY, r.minY);
+                    tMaxX = Math.max(tMaxX, r.maxX);
+                    tMaxY = Math.max(tMaxY, r.maxY);
+                }
+                for (const p of outerPaths) {
+                    tMinX = Math.min(tMinX, p.minX);
+                    tMinY = Math.min(tMinY, p.minY);
+                    tMaxX = Math.max(tMaxX, p.maxX);
+                    tMaxY = Math.max(tMaxY, p.maxY);
+                }
+            }
+            if (!Number.isFinite(tMinX)) continue;
 
             let minX = tMinX, minY = tMinY, maxX = tMaxX, maxY = tMaxY;
             const paths: SymbolVectorPath[] = [];

@@ -1,3 +1,5 @@
+import type { PowerThermalSimResult, SimDomainTab, SimOverlayMode, SimSignalRole } from '../../components/ecad/pcb3dPowerThermalTypes';
+
 export interface KiCadCapabilities {
     has_sch_svg: boolean;
     has_pcb_svg: boolean;
@@ -309,7 +311,7 @@ export interface EcadLiveBuildSnapshot {
     vias?: [number, number][] | null;
     router_stats?: EcadLiveRouterStats | null;
 }
-export type EcadInspectorTab = 'components' | 'nets' | 'bom' | 'git';
+export type EcadInspectorTab = 'components' | 'nets' | 'bom' | 'git' | 'sim';
 export type EcadDisplayUnit = 'mm' | 'mil';
 export type PcbLayerPresetId = 'default' | 'top' | 'bottom' | 'fab' | 'all';
 export type Pcb2dSideMode = 'all' | 'top' | 'bottom';
@@ -417,6 +419,16 @@ export interface EcadStoreState {
     pcb3dShowParts: boolean;
     pcb3dShowCopper: boolean;
     pcb3dDimOthers: boolean;
+    pcbSimDomain: SimDomainTab;
+    pcbSimMode: SimOverlayMode;
+    pcbSimResult: PowerThermalSimResult | null;
+    pcbSimLoading: boolean;
+    pcbSimError: string | null;
+    pcbSimRailNet: string | null;
+    pcbSimSignalFilter: SimSignalRole;
+    pcbSimSignalNet: string | null;
+    pcbSimLoadOverrides: Record<string, number>;
+    pcbSimAirflowMS: number;
     pcbPlacementSideMode: PcbPlacementSideMode;
     pcbPlacementDensityMode: PcbPlacementDensityMode;
     pcbCopperLayersMode: PcbCopperLayersMode;
@@ -474,7 +486,7 @@ export interface EcadStoreState {
         preferredTab?: EcadActiveTab;
     }) => Promise<EcadProjectInfo | null>;
     openGlbFile: (path: string, options?: { silent?: boolean }) => Promise<EcadProjectInfo | null>;
-    loadSampleProject: (sampleName?: string, options?: { preferredTab?: EcadActiveTab }) => Promise<EcadProjectInfo | null>;
+    loadSampleProject: (sampleName?: string) => Promise<EcadProjectInfo | null>;
     setDetectingProject: (detecting: boolean) => void;
     setSnipLocked: (locked: boolean) => void;
     refreshActiveProject: (force?: boolean, changedFiles?: string[], options?: { skipChoreography?: boolean }) => Promise<void>;
@@ -519,6 +531,15 @@ export interface EcadStoreState {
     setPcb3dShowParts: (showParts: boolean) => void;
     setPcb3dShowCopper: (showCopper: boolean) => void;
     setPcb3dDimOthers: (dimOthers: boolean) => void;
+    setPcbSimDomain: (domain: SimDomainTab) => void;
+    setPcbSimMode: (mode: SimOverlayMode) => void;
+    setPcbSimRailNet: (net: string | null) => void;
+    setPcbSimSignalFilter: (role: SimSignalRole) => void;
+    setPcbSimSignalNet: (net: string | null) => void;
+    setPcbSimLoadOverride: (net: string, amps: number, autoRun?: boolean) => void;
+    togglePcbSimAirflow: (autoRun?: boolean) => void;
+    runPcbPowerThermalSim: (overridesMap?: Record<string, number>, airflow?: number) => Promise<void>;
+    resetPcbSimState: () => void;
     setPcbPlacementSideMode: (mode: PcbPlacementSideMode) => void;
     setPcbPlacementDensityMode: (mode: PcbPlacementDensityMode) => void;
     setPcbCopperLayersMode: (mode: PcbCopperLayersMode) => void;

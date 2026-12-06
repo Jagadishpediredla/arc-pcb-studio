@@ -413,6 +413,11 @@ export async function runNativePythonScript(
             language: 'python',
         };
     } catch (pyErr: any) {
+        const rawErr = pyErr?.message || String(pyErr);
+        const isStandaloneMissingPty = /create_pty|pty.*not found|command .* not found|python.*not found|not recognized/i.test(rawErr);
+        const friendlyErr = isStandaloneMissingPty
+            ? "Python PTY execution is unavailable in standalone mode (no local Python/PTY required). Use run_script with language: 'javascript' (runs natively in-memory with arc.read_file / arc.write_file / JSON.parse) OR use write_file / edit_file directly."
+            : `Python execution error: ${rawErr}`;
         return {
             success: false,
             result: null,
@@ -420,7 +425,7 @@ export async function runNativePythonScript(
             steps,
             toolCallCount: steps.length,
             durationMs: Date.now() - startTime,
-            error: `Python execution error: ${pyErr?.message || String(pyErr)}`,
+            error: friendlyErr,
             language: 'python',
         };
     } finally {

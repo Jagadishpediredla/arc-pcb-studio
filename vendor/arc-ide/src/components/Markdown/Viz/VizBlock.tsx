@@ -21,6 +21,7 @@ import { copyToClipboard } from '../../../utils/clipboard';
 import { GenerativeUiFallback } from '../GenerativeUiFallback';
 import { GenerativeErrorBoundary } from '../GenerativeErrorBoundary';
 import { dispatchAutoHealRender } from '../../../utils/generativeUiHealing';
+import { resolveVizType } from './vizTypeResolver';
 
 interface VizBlockProps {
     raw: string;
@@ -32,8 +33,16 @@ interface VizBlockProps {
 export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStreaming = false, onTag }) => {
     const [copied, setCopied] = useState<boolean>(false);
     const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-    const [fsZoom, setFsZoom] = useState<number>(1.5);
     const blockRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!isFullscreen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsFullscreen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isFullscreen]);
 
     // Parse and Validate the Spec Safely
     const { spec, error } = useMemo<{ spec: VizSpec | null; error: string | null }>(() => {
@@ -41,7 +50,7 @@ export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStrea
             let clean = raw.trim();
             // Strip outer <viz>...</viz> or ```viz...``` if passed directly
             clean = clean.replace(/^<\s*viz(?:\s+[^>]*)?>\s*/i, '').replace(/\s*<\/\s*viz\s*>\s*$/i, '');
-            clean = clean.replace(/^```(?:viz|waveform|circuit|timing|system|pid|simulation)?\s*/i, '').replace(/\s*```$/i, '');
+            clean = clean.replace(/^```(?:viz|waveform|circuit|schematic|cir|wiring|timing|system|pid|pinout|simulation|json)?\s*/i, '').replace(/\s*```$/, '');
 
             const parsed = JSON.parse(clean);
             if (!parsed || typeof parsed !== 'object') {
@@ -79,7 +88,8 @@ export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStrea
     };
 
     const handleDownload = async () => {
-        const typeStr = (spec?.type || 'viz').toLowerCase();
+        const resolved = resolveVizType(spec as Record<string, any>);
+        const typeStr = (resolved !== 'unknown' ? resolved : (spec?.type || 'viz')).toLowerCase();
         const cleanTitle = (spec?.title || typeStr).replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
 
         // Attempt High-Resolution PNG Image Download first
@@ -186,45 +196,47 @@ export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStrea
         );
     }
 
-    const vizType = (spec.type || 'waveform').toLowerCase();
+    const vizType = resolveVizType(spec as Record<string, any>);
+    if (vizType === 'unknown') {
+        return (
+            <GenerativeUiFallback
+                type="Technical Visualization (<viz>)"
+                title="Unsupported Visualization Specification"
+                icon="precision_manufacturing"
+                error="Unrecognized visualization schema: missing supported type or payload fields."
+                rawSnippet={raw}
+                className={className}
+                onTag={onTag || handleTag}
+            />
+        );
+    }
+
     const typeIcons: Record<string, string> = {
         circuit: 'schema',
-        wiring: 'schema',
         waveform: 'waves',
-        protocol: 'waves',
-        timing: 'waves',
         pinout: 'memory',
         pid: 'tune',
-        control: 'tune',
         simulation: 'science',
         system: 'account_tree',
-        architecture: 'account_tree',
     };
     const icon = typeIcons[vizType] || 'precision_manufacturing';
     const displayTitle = spec.title || `${vizType.charAt(0).toUpperCase() + vizType.slice(1)} Visualization`;
 
-    // Select Engine by Type
+    // Select Engine by Resolved Type
     const renderEngine = (inFullscreen: boolean = false) => {
         switch (vizType) {
             case 'waveform':
-            case 'protocol':
-            case 'timing':
-                return <WaveformEngine spec={spec as any} />;
+                return <WaveformEngine spec={spec as any} isFullscreen={inFullscreen} />;
             case 'circuit':
-            case 'wiring':
                 return <CircuitEngine spec={spec as any} isFullscreen={inFullscreen} onTag={onTag || handleTag} />;
             case 'pinout':
                 return <PinoutEngine spec={spec as any} />;
             case 'pid':
-            case 'control':
                 return <ControlEngine spec={spec as any} />;
             case 'simulation':
                 return <SimulationEngine spec={spec as any} />;
             case 'system':
-            case 'architecture':
                 return <SystemDiagramEngine spec={spec as any} />;
-            default:
-                return <WaveformEngine spec={spec as any} />;
         }
     };
 
@@ -262,7 +274,7 @@ export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStrea
                         </button>
                         <button
                             type="button"
-                            onClick={() => { setFsZoom(1.5); setIsFullscreen(true); }}
+                            onClick={() => setIsFullscreen(true)}
                             className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
                             aria-label="Full Screen"
                             title="Full Screen"
@@ -279,101 +291,76 @@ export const VizBlock: React.FC<VizBlockProps> = ({ raw, className = '', isStrea
 
                 {/* Fullscreen Modal View */}
                 {isFullscreen && createPortal(
-                    <div className="fixed inset-0 z-[99999] flex flex-col bg-app/98 backdrop-blur-2xl animate-in fade-in duration-200">
-                        {/* Fullscreen Modal Header */}
-                        <div className="flex items-center justify-between px-6 py-3 border-none bg-card shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
-                            <div className="flex items-center gap-3">
-                                <span className="material-symbols-outlined text-2xl text-sky-400">precision_manufacturing</span>
-                                <div>
-                                    <h2 className="text-xs font-bold text-white uppercase tracking-wider">{spec.title || 'Technical Visualization'}</h2>
-                                    <p className="text-[11px] text-zinc-400">Interactive Fullscreen Technical Inspector</p>
+                    <div
+                        className="fixed inset-0 z-[99999] flex flex-col bg-black/80 p-2 animate-in fade-in duration-150"
+                        onClick={(e) => {
+                            if (e.target === e.currentTarget) setIsFullscreen(false);
+                        }}
+                    >
+                        <div className="flex-1 flex flex-col bg-app rounded-xl overflow-hidden shadow-panel-floating border-0 min-h-0">
+                            {/* Slim Fullscreen Modal Header */}
+                            <div className="flex items-center justify-between h-9 px-3 py-1 border-none bg-card select-none shrink-0" data-testid="viz-fs-header">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="material-symbols-outlined text-[14px] text-text-secondary shrink-0">{icon}</span>
+                                    <h2 className="text-[11px] font-medium text-text-secondary truncate">{displayTitle}</h2>
+                                </div>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={handleCopy}
+                                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
+                                        aria-label="Copy Specification JSON"
+                                        title="Copy JSON"
+                                    >
+                                        <span className="material-symbols-outlined text-[14px]">{copied ? 'done' : 'content_copy'}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownload}
+                                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
+                                        aria-label="Download Spec"
+                                        title="Download Spec"
+                                    >
+                                        <span className="material-symbols-outlined text-[14px]">download</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleTag}
+                                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
+                                        aria-label="Tag in Chat"
+                                        title="Tag in Chat"
+                                    >
+                                        <span className="material-symbols-outlined text-[14px]">add_comment</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsFullscreen(false)}
+                                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
+                                        aria-label="Exit Fullscreen"
+                                        title="Exit Fullscreen (Esc)"
+                                    >
+                                        <span className="material-symbols-outlined text-[14px]">close_fullscreen</span>
+                                    </button>
                                 </div>
                             </div>
-                            <div className="flex items-center gap-1">
-                                {/* Zoom Controls for SVG/Static Visualizations */}
-                                {vizType !== 'circuit' && vizType !== 'wiring' && (
-                                    <div className="flex items-center rounded-lg p-0.5 mr-1 bg-transparent">
-                                        <button
-                                            type="button"
-                                            onClick={() => setFsZoom(z => Math.max(0.4, parseFloat((z - 0.2).toFixed(2))))}
-                                            className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                            title="Zoom Out"
-                                        >
-                                            <span className="material-symbols-outlined text-[15px]">remove</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setFsZoom(1.5)}
-                                            className="px-1.5 h-6 text-[10px] font-bold text-zinc-300 hover:text-sky-400 font-mono transition-colors border-0 bg-transparent cursor-pointer"
-                                            title="Reset Zoom"
-                                        >
-                                            {Math.round(fsZoom * 100)}%
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setFsZoom(z => Math.min(4, parseFloat((z + 0.2).toFixed(2))))}
-                                            className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                            title="Zoom In"
-                                        >
-                                            <span className="material-symbols-outlined text-[15px]">add</span>
-                                        </button>
-                                    </div>
-                                )}
 
-                                <button
-                                    type="button"
-                                    onClick={handleCopy}
-                                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                    aria-label="Copy Specification JSON"
-                                    title="Copy JSON"
-                                >
-                                    <span className="material-symbols-outlined text-[15px]">{copied ? 'done' : 'content_copy'}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleDownload}
-                                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                    aria-label="Download Spec"
-                                    title="Download Spec"
-                                >
-                                    <span className="material-symbols-outlined text-[15px]">download</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleTag}
-                                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                    aria-label="Tag in Chat"
-                                    title="Tag in Chat"
-                                >
-                                    <span className="material-symbols-outlined text-[15px]">add_comment</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setIsFullscreen(false)}
-                                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer"
-                                    aria-label="Exit Fullscreen"
-                                    title="Exit Fullscreen"
-                                >
-                                    <span className="material-symbols-outlined text-[15px]">close_fullscreen</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Fullscreen Canvas View: 100% width and height without box constraints */}
-                        {vizType === 'circuit' || vizType === 'wiring' ? (
-                            <div className="flex-1 w-full h-full min-h-0 relative overflow-hidden bg-app">
-                                {renderEngine(true)}
-                            </div>
-                        ) : (
-                            <div className="flex-1 flex items-center justify-center overflow-auto custom-scrollbar p-4 md:p-8 w-full h-full bg-app">
-                                <div 
-                                    className="w-full flex items-center justify-center transition-transform duration-150"
-                                    style={{ transform: `scale(${fsZoom})`, transformOrigin: 'center center' }}
-                                >
+                            {/* True Full-Viewport Canvas (no CSS scale photo transform) */}
+                            {vizType === 'circuit' ? (
+                                <div className="flex-1 w-full h-full min-h-0 relative overflow-hidden bg-app">
                                     {renderEngine(true)}
                                 </div>
-                            </div>
-                        )}
+                            ) : vizType === 'waveform' ? (
+                                <div className="flex-1 w-full h-full min-h-0 flex flex-col overflow-hidden bg-app p-3 md:p-5">
+                                    {renderEngine(true)}
+                                </div>
+                            ) : (
+                                <div className="flex-1 w-full h-full min-h-0 overflow-auto custom-scrollbar bg-app p-4 md:p-6 flex flex-col">
+                                    <div className="w-full max-w-[1440px] mx-auto my-auto">
+                                        {renderEngine(true)}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
                     </div>,
                     document.body
                 )}

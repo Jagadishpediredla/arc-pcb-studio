@@ -180,7 +180,10 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
     }, []);
 
     const drawNow = useCallback(() => {
-        rafRef.current = 0;
+        if (rafRef.current) {
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = 0;
+        }
         const container = containerRef.current;
         const canvas = canvasRef.current;
         if (!container || !canvas) return;
@@ -590,20 +593,40 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
         el.addEventListener('touchend', onTouchEnd);
         el.addEventListener('touchcancel', onTouchEnd);
 
+        let lastRoW = el.clientWidth;
+        let lastRoH = el.clientHeight;
         const ro = new ResizeObserver(() => {
-            if (el.clientWidth > 0 && el.clientHeight > 0) {
-                const b = boundsRef.current;
-                if (b) {
-                    const prevFitted = vpRef.current.fittedScale;
-                    const ratio = vpRef.current.scale / Math.max(prevFitted, 1e-6);
-                    const nextFitted = Math.min(
-                        Math.max((el.clientWidth - 56) / b.width, 1e-4),
-                        Math.max((el.clientHeight - 56) / b.height, 1e-4)
-                    );
-                    vpRef.current.fittedScale = nextFitted;
-                    vpRef.current.scale = nextFitted * ratio;
+            const w = el.clientWidth;
+            const h = el.clientHeight;
+            if (w <= 0 || h <= 0) return;
+            if (w === lastRoW && h === lastRoH) return;
+            lastRoW = w;
+            lastRoH = h;
+            const b = boundsRef.current;
+            if (b) {
+                const prevFitted = vpRef.current.fittedScale;
+                const ratio = vpRef.current.scale / Math.max(prevFitted, 1e-6);
+                const nextFitted = Math.min(
+                    Math.max((w - 56) / b.width, 1e-4),
+                    Math.max((h - 56) / b.height, 1e-4)
+                );
+                vpRef.current.fittedScale = nextFitted;
+                vpRef.current.scale = nextFitted * ratio;
+            }
+            drawNow();
+            if (onSettledRef.current) {
+                if (settleTimerRef.current) {
+                    clearTimeout(settleTimerRef.current);
+                    settleTimerRef.current = null;
                 }
-                scheduleDraw(true);
+                settleTimerRef.current = setTimeout(() => {
+                    settleTimerRef.current = null;
+                    if (dragRef.current.active || animRafRef.current) return;
+                    const c = containerRef.current;
+                    if (!c || c.clientWidth <= 0 || c.clientHeight <= 0) return;
+                    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                    onSettledRef.current?.(c.clientWidth, c.clientHeight, vpRef.current, dpr);
+                }, 120);
             }
         });
         ro.observe(el);
@@ -636,7 +659,7 @@ export function useCanvasViewport(options: UseCanvasViewportOptions) {
             }
             movingRef.current = false;
         };
-    }, [panBy, scheduleDraw, zoomBy]);
+    }, [drawNow, panBy, scheduleDraw, zoomBy]);
 
     useEffect(() => {
         if (isLocked) {

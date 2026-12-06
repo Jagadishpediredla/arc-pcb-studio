@@ -412,7 +412,7 @@ export const Pcb3dPlacementToolbar: React.FC<Pcb3dPlacementToolbarProps> = ({
                 <div
                     onMouseDown={stopCanvasBubble}
                     onDoubleClick={stopCanvasBubble}
-                    className={`absolute ${isAutoLayoutRunning ? 'top-[68px]' : 'top-3'} right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none select-none max-w-[68%] transition-[top] duration-150`}
+                    className={`absolute ${isAutoLayoutRunning ? 'top-[54px]' : 'top-3'} right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none select-none max-w-[68%] transition-[top] duration-150`}
                 >
                     {showRightCard && (
                         <div

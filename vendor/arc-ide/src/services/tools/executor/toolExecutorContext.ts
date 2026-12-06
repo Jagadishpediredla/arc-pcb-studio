@@ -277,8 +277,32 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, any>): Pr
 
 export const getIDEConfig = (): any => {
   try {
-    const stored = localStorage.getItem('arc-ide-project-config');
-    return stored ? JSON.parse(stored) : {};
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('arc-ide-project-config') : null;
+    const raw = stored ? JSON.parse(stored) : {};
+    const parsed = raw && typeof raw === 'object' && !Array.isArray(raw.widgets) ? raw : {};
+    const w = typeof window !== 'undefined' ? (window as any) : {};
+    const selectedBoardFQBN =
+      parsed.selectedBoardFQBN ||
+      w.__arcSelectedBoardFQBN__ ||
+      (typeof localStorage !== 'undefined' ? (localStorage.getItem('arc-selected-board-fqbn') || localStorage.getItem('arc-last-fqbn') || localStorage.getItem('aura-selected-fqbn')) : '') ||
+      '';
+    const selectedBoard =
+      parsed.selectedBoardName ||
+      parsed.selectedBoard ||
+      w.__arcSelectedBoard__ ||
+      (typeof localStorage !== 'undefined' ? (localStorage.getItem('arc-selected-board') || localStorage.getItem('arc-last-board') || localStorage.getItem('aura-selected-board')) : '') ||
+      '';
+    const selectedPort =
+      parsed.selectedPort ||
+      w.__arcConnectedPort__ ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('arc-connected-port') : '') ||
+      '';
+    return {
+      ...parsed,
+      ...(selectedBoard ? { selectedBoard } : {}),
+      ...(selectedBoardFQBN ? { selectedBoardFQBN } : {}),
+      ...(selectedPort ? { selectedPort } : {}),
+    };
   } catch {
     return {};
   }
@@ -371,7 +395,7 @@ async function resolveBundledDocumentationPath(relDocPath: string, home: string)
   return null;
 }
 
-export async function resolveWorkspacePath(inputPath: string | null | undefined): Promise<string> {
+export async function resolveWorkspacePath(inputPath: string | null | undefined, options?: { checkVaultFallback?: boolean }): Promise<string> {
   if (!inputPath) return "";
 
   const home = await getSystemHomeDir();
@@ -387,6 +411,9 @@ export async function resolveWorkspacePath(inputPath: string | null | undefined)
   // 2. Already absolute path (drive letter or leading slash)
   if (/^[a-zA-Z]:[\\/]/.test(inputPath) || inputPath.startsWith("/")) {
     const norm = inputPath.replace(/\\/g, '/');
+    if (options?.checkVaultFallback === false) {
+      return norm;
+    }
     try {
       if (await localADK.fileExists(norm)) {
         return norm;
@@ -454,11 +481,11 @@ export async function resolveWorkspacePath(inputPath: string | null | undefined)
   }
   
   try {
-      let rootOffset = artifactManager.getProjectPath()?.trim() || '';
-
-      if (!rootOffset && typeof window !== 'undefined') {
-          rootOffset = ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '').trim();
+      let rootOffset = (typeof window !== 'undefined' ? ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '') : '').trim();
+      if (!rootOffset) {
+          rootOffset = artifactManager.getProjectPath()?.trim() || '';
       }
+
       if (!rootOffset && typeof window !== 'undefined') {
           rootOffset = ((window as any).__ARC_WORKSPACE__ || '').trim();
       }

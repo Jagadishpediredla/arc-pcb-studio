@@ -110,21 +110,25 @@ export function upsertToolStep(
         if (part.type !== 'tool_group') continue;
 
         const group = part as any;
-        const sIdx = group.steps.findIndex((s: any) => {
-            if (invocationId && s.id && (
+        let sIdx = group.steps.findIndex((s: any) => (
+            Boolean(invocationId && s.id && (
                 s.id === invocationId ||
                 s.details?.invocationId === invocationId ||
                 s.details?.invocation_id === invocationId
-            )) return true;
+            ))
+        ));
 
-            // Only fall back to matching by running tool name when completing a result without a matching invocationId,
-            // NEVER when starting a new parallel running tool_call.
-            if (toolStep.status !== 'running' && s.tool === toolName && s.status === 'running') {
-                return true;
-            }
+        if (sIdx === -1 && toolStep.status !== 'running' && hasMeaningfulToolArgs(toolStep.details?.args)) {
+            sIdx = group.steps.findIndex((s: any) => (
+                s.tool === toolName &&
+                s.status === 'running' &&
+                JSON.stringify(normalizeToolArgs(s.details?.args ?? null)) === argsSignature
+            ));
+        }
 
-            return false;
-        });
+        if (sIdx === -1 && toolStep.status !== 'running') {
+            sIdx = group.steps.findIndex((s: any) => s.tool === toolName && s.status === 'running');
+        }
 
         if (sIdx !== -1) {
             const existing = group.steps[sIdx];

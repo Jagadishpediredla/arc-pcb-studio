@@ -2,6 +2,31 @@ import { useEcadStore } from '../../../stores/ecadStore';
 import { getCanonicalActiveProject } from '../../../services/agents/specialists/pico/picoWorkspaceContext';
 import { deriveLinkedCircuitProjectRoot } from '../../../services/ecad/ecadBlankTemplates';
 import { buildPicoWorkspaceStatusBlock } from '../../../services/agents/specialists/pico/picoWorkspaceContext';
+import { resolveUserHomeDirSync } from '../../../utils/lifecycleDisposable';
+
+function buildPicoSessionStorageBlock(sessionId: string): string {
+    const home = resolveUserHomeDirSync();
+    const sessionRoot = home
+        ? `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.arc/sessions/${sessionId}`
+        : `~/.arc/sessions/${sessionId}`;
+    return (
+        `<session_storage>
+` +
+        `  session_id: ${sessionId}
+` +
+        `  session_root: ${sessionRoot}
+` +
+        `  images_dir: ${sessionRoot}/images (ecad_snip_view & snip_ui captures are auto-saved here and returned as image_path)
+` +
+        `  user_uploaded_dir: ${sessionRoot}/user_uploaded (user-uploaded images & files)
+` +
+        `  artifacts_dir: ${sessionRoot}/chat_artifacts
+` +
+        `  logs_dir: ${sessionRoot}/logs
+` +
+        `</session_storage>`
+    );
+}
 
 interface EcadRasterState {
     project: string;
@@ -75,9 +100,10 @@ export function computePicoSystemContextDelta(sessionId?: string, forceInitial =
             drcStatus,
         });
 
+        const sessionStorageBlock = buildPicoSessionStorageBlock(sessionKey);
         const picoStatusBlock = buildPicoWorkspaceStatusBlock();
         const ecadBlock = buildEcadContextBlock();
-        return [picoStatusBlock, ecadBlock].map((b) => b.trim()).filter(Boolean).join('\n\n');
+        return [sessionStorageBlock, picoStatusBlock, ecadBlock].map((b) => b.trim()).filter(Boolean).join('\n\n');
     } catch {
         return '';
     }

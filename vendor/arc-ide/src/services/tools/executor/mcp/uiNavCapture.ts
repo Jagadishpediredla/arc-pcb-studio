@@ -32,6 +32,49 @@ import {
   safeCssEscape,
 } from './uiNavRuntimeBridge';
 
+function resolveActiveCaptureSessionId(fallback = 'spec_pico_primary'): string {
+  if (typeof window === 'undefined') return fallback;
+  const globalId = (window as any).__arcActiveSessionId__;
+  if (typeof globalId === 'string' && globalId.trim()) return globalId.trim();
+  try {
+    const stored = localStorage.getItem('arc_active_session_id') || localStorage.getItem('arc-active-session-id');
+    if (stored && stored.trim()) return stored.trim();
+  } catch {}
+  return fallback;
+}
+
+export async function persistSessionCaptureImage(
+  dataUrl: string,
+  nameHint: string,
+  defaultSessionId = 'spec_pico_primary',
+): Promise<string | null> {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return null;
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;
+  try {
+    const mimeMatch = dataUrl.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,/);
+    const rawExt = (mimeMatch?.[1] || 'png').toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.replace(/[^a-z0-9]/g, '') || 'png';
+    const cleanHint = (nameHint || 'capture')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'capture';
+    const stamp = Date.now().toString(36);
+    const filename = `snip_${cleanHint}_${stamp}.${ext}`;
+    const sessionId = resolveActiveCaptureSessionId(defaultSessionId);
+    const saved = await invoke<string>('session_save_image', {
+      sessionId,
+      projectRoot: null,
+      filename,
+      dataBase64: dataUrl,
+    });
+    return saved ? saved.replace(/\\/g, '/') : null;
+  } catch (err) {
+    console.warn('[uiNavCapture] Failed persisting capture image to session folder:', err);
+    return null;
+  }
+}
+
 export type SnipQuadrant =
   | 'full'
   | 'top-left'
@@ -695,7 +738,7 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
         const camRes = await applyEcadCameraCommand(effectiveEcadTab, {
           ref: ecadPartRef || ecadPrep?.resolvedRef || undefined,
           net: args.net || undefined,
-          animate: false,
+          animate: !(staging.staged || tabStaging.staged),
           ...angleCmd,
         });
         const label = angleCmd.preset
@@ -714,6 +757,15 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
         });
       }
 
+      const savedPaths = await Promise.all(
+        capturedFrames.map((f, idx) =>
+          persistSessionCaptureImage(
+            f.image.dataUrl,
+            `${effectiveEcadTab}_${f.image.region || idx}`,
+            effectiveEcadTab ? 'spec_pico_primary' : 'default',
+          ),
+        ),
+      );
       const payload: Record<string, any> = {
         __arc_tool_images__: capturedFrames.map((f) => f.image),
         ok: true,
@@ -726,6 +778,7 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
           angle: f.image.region,
           size: f.size,
           camera: f.camera,
+          ...(savedPaths[idx] ? { image_path: savedPaths[idx] } : {}),
         })),
         background_capture: staging.staged || tabStaging.staged,
       };
@@ -741,12 +794,18 @@ async function captureUi(args: SnipUiArgs): Promise<string> {
       });
     }
 
+    const savedImagePath = await persistSessionCaptureImage(
+      single.image.dataUrl,
+      `${effectiveEcadTab || resolvedTargetLabel}_${ecadPrep?.resolvedRef || single.region || 'view'}`,
+      effectiveEcadTab ? 'spec_pico_primary' : 'default',
+    );
     const payload: Record<string, any> = {
       __arc_tool_image__: single.image,
       ok: true,
       target: resolvedTargetLabel,
       region: single.region,
       size: single.size,
+      ...(savedImagePath ? { image_path: savedImagePath } : {}),
       background_capture: staging.staged || tabStaging.staged,
       capture_backend: 'rasterized',
     };

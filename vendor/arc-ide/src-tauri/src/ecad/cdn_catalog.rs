@@ -32,7 +32,15 @@ pub const COMMON_FOOTPRINTS: &[&str] = &[
     "LED_SMD:LED_0603_1608Metric",
     "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
     "Package_TO_SOT_SMD:SOT-23-5",
+    "Package_TO_SOT_SMD:SOT-23",
+    "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
     "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+    "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+    "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical",
+    "Buzzer_Beeper:Buzzer_12x9.5RM7.6",
+    "Optocoupler:PC817",
+    "Package_DIP:DIP-4_W7.62mm",
+    "Relay_THT:Relay_SPDT_SANYOU_SRD_Series_Form_C",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +161,14 @@ pub fn infer_candidate_symbol_libs(query: &str, category: Option<&str>) -> Vec<S
         (&["sensor", "bme", "bmp", "imu", "mpu", "temp", "sht"], &["Sensor", "Sensor_Temperature", "Sensor_Motion", "Sensor_Pressure"]),
         (&["opamp", "lm358", "tl072", "ina"], &["Amplifier_Operational", "Amplifier_Current"]),
         (&["can", "tja", "mcp2551", "rs485", "max485"], &["Interface_CAN_LIN", "Interface_UART"]),
+        (&["oled", "ssd1306", "display", "lcd"], &["Display_Graphic", "Display_Character", "Connector_Generic"]),
+        (&["ws2812", "sk6812", "neopixel", "rgb"], &["LED", "Device"]),
+        (&["usblc6", "tvs", "esd", "prtr5v", "ptc", "polyfuse"], &["Power_Protection", "Device", "Diode"]),
+        (&["buzzer", "beeper", "piezo", "speaker"], &["Device"]),
+        (&["optocoupler", "isolator", "pc817", "tlp", "6n137", "adum"], &["Isolator"]),
+        (&["relay", "srd", "omron", "g5v", "contactor"], &["Relay"]),
+        (&["motor", "bldc", "drv", "fan", "pwm", "l298", "tmc", "a4988"], &["Driver_Motor", "Driver_FET", "Transistor_FET"]),
+        (&["uln2003", "uln2803", "darlington"], &["Transistor_Array"]),
         (&["switch", "button", "tact", "slide"], &["Switch"]),
         (&["555", "ne555", "timer"], &["Timer"]),
     ];

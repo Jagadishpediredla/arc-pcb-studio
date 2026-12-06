@@ -32,7 +32,7 @@ interface NormalizedTerminalRunArgs {
 }
 
 function normalizeTerminalRunArgs(args: any): NormalizedTerminalRunArgs | { error: string } {
-  const command = requireArg(args, 'command') || requireArg(args, 'cmd') || requireArg(args, 'args');
+  let command = requireArg(args, 'command') || requireArg(args, 'cmd') || requireArg(args, 'args');
   if (!command) {
     return { error: 'Error: run_terminal_command requires command.' };
   }
@@ -57,8 +57,17 @@ function normalizeTerminalRunArgs(args: any): NormalizedTerminalRunArgs | { erro
     else shell = s;
   } else if ((typeof navigator !== 'undefined' && navigator.platform?.startsWith('Win')) || (typeof process !== 'undefined' && process.platform === 'win32')) {
     // On Windows, default to cmd.exe (10-30ms) unless PowerShell-specific syntax is detected
-    const hasPowerShellSyntax = /^(?:powershell|pwsh)\b/i.test(command) || /\$(?:[a-zA-Z_]|\{[^}]+\})|\b(?:Get|Set|New|Remove|Test|Start|Stop|Select-Object|Where-Object|ForEach-Object)\b|-(?:eq|ne|gt|lt|ge|le|match|notmatch|like|notlike)\b/i.test(command);
+    const hasPowerShellSyntax = /^\s*(?:powershell|pwsh)\b|^\s*[&.]\s*["']|\$(?:[a-zA-Z_]|\{[^}]+\})|\b(?:Get|Set|New|Remove|Test|Start|Stop|Invoke|Select|Where|ForEach|Format|ConvertTo|ConvertFrom|Join|Resolve|Write|Out)-[A-Za-z]+\b|-(?:eq|ne|gt|lt|ge|le|match|notmatch|like|notlike|ErrorAction|NoProfile|LiteralPath)\b/i.test(command);
     shell = hasPowerShellSyntax ? 'powershell' : 'cmd';
+  }
+
+  // Unwrap redundant nested powershell -Command "..." when shell is already powershell
+  if (shell === 'powershell') {
+    const nestedPs = command.match(/^\s*(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:(?:-NoProfile|-NonInteractive|-NoLogo|-ExecutionPolicy\s+\S+)\s+)*-(?:Command|c)\s+("([\s\S]*)"|'([\s\S]*)')\s*$/i);
+    if (nestedPs) {
+      const inner = nestedPs[2] !== undefined ? nestedPs[2].replace(/\\"/g, '"') : nestedPs[3];
+      if (inner && inner.trim()) command = inner.trim();
+    }
   }
 
   const outputMode = (requireArg(args, 'output_mode') || requireArg(args, 'outputMode') || 'full').toLowerCase().trim();
@@ -337,8 +346,21 @@ export async function handleTerminalGitTool(toolName: string, args: any): Promis
       const rtJob = waitSecs && waitSecs > 0
         ? await waitForTerminalJob(rtJobId, waitSecs * 1000)
         : terminalService.getJob(rtJobId);
-      if (!rtJob) return `Error: Terminal job '${rtJobId}' not found.`;
-      return formatTerminalOutput(rtJob, args);
+      if (rtJob) return formatTerminalOutput(rtJob, args);
+
+      // Fallback: check BackgroundTaskManager for async arduino_cli / compile / serial task IDs (task_*)
+      let bgTask = backgroundTaskManager.getTask(rtJobId);
+      if (bgTask) {
+        if (bgTask.status === 'running' && waitSecs && waitSecs > 0) {
+          const deadline = Date.now() + Math.min(waitSecs, 120) * 1000;
+          while (bgTask && bgTask.status === 'running' && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 300));
+            bgTask = backgroundTaskManager.getTask(rtJobId);
+          }
+        }
+        return backgroundTaskManager.formatTaskStatus(bgTask || backgroundTaskManager.getTask(rtJobId)!);
+      }
+      return `Error: Terminal job '${rtJobId}' not found.`;
     }
 
     case 'send_terminal_input':

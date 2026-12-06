@@ -27,6 +27,9 @@ pub mod project_memory;
 #[path = "../../vendor/arc-ide/src-tauri/src/app_migrations.rs"]
 pub mod app_migrations;
 
+#[path = "../../vendor/arc-ide/src-tauri/src/cdp_bridge.rs"]
+pub mod cdp_bridge;
+
 use std::path::{Path, PathBuf};
 
 #[tauri::command]
@@ -297,6 +300,7 @@ pub fn run() {
             studio_browser::embedded_browser_close,
             studio_browser::embedded_browser_close_tab,
             studio_browser::fetch_cdp_targets,
+            cdp_bridge::cdp_send_command,
             studio_browser::probe_pdf_headers,
             studio_viewport_capture::capture_ide_viewport,
             studio_kicad_mcp::mcp_start_server,
@@ -359,6 +363,7 @@ pub fn run() {
             ecad::commands::ecad_verify_pcb_copper_drc,
             ecad::commands::ecad_nudge_overlapping_footprints,
             ecad::commands::ecad_auto_arrange_pcb_3d,
+            ecad::power_thermal::ecad_simulate_pcb_power_thermal,
             ecad::commands::ecad_lint_and_sync_pcb_json,
             ecad::commands::ecad_lamina_check,
             ecad::commands::ecad_git_history,

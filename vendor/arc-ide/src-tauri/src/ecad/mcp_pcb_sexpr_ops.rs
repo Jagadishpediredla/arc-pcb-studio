@@ -332,9 +332,14 @@ pub fn execute_edit_pcb_sexpr(pcb_path: &Path, params: &Value) -> Result<Value, 
                         }
                     }
                     for st in &board_cur.silk_texts {
-                        if st.layer.eq_ignore_ascii_case(&layer) && !st.hidden {
-                            let sw = (st.text.chars().count().max(1) as f64) * st.height * 0.72;
-                            let sh = st.height * 1.15;
+                        if canonical_kicad_layer(&st.layer).eq_ignore_ascii_case(&layer) && !st.hidden {
+                            let raw_sw = (st.text.chars().count().max(1) as f64) * st.height * 0.72;
+                            let raw_sh = st.height * 1.15;
+                            let s_rad = st.rotation.to_radians();
+                            let cos_s = s_rad.cos().abs();
+                            let sin_s = s_rad.sin().abs();
+                            let sw = raw_sw * cos_s + raw_sh * sin_s + 0.50;
+                            let sh = raw_sw * sin_s + raw_sh * cos_s + 0.50;
                             obstacles.push(crate::pcb::geometry::BoundingBox2D {
                                 min_x: st.x - sw * 0.5,
                                 max_x: st.x + sw * 0.5,

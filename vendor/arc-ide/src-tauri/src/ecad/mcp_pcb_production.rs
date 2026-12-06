@@ -18,6 +18,12 @@ use std::path::Path;
 use std::process::Command;
 
 fn try_python_ast_context(pcb_path: &Path) -> Option<Value> {
+    if std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ecad/kicad_pcb_ast.py");
     if !script.is_file() {
         return None;
@@ -162,8 +168,68 @@ pub fn execute_production_pcb_action(
                             return Err(format!("GND zone pour & fill failed: {}", msg));
                         }
                     }
-                    Err(worker_err) => {
-                        eprintln!("[ecad] standalone GND zone fallback (skipping Python fill): {worker_err}");
+                    Err(_worker_err) => {
+                        let zx1 = bb.min_x + inset;
+                        let zy1 = bb.min_y + inset;
+                        let zx2 = bb.max_x - inset;
+                        let zy2 = bb.max_y - inset;
+                        if zx2 > zx1 + 1.0 && zy2 > zy1 + 1.0 {
+                            let mut filled_rects: Vec<(f64, f64, f64, f64)> = vec![(zx1, zy1, zx2, zy2)];
+                            for via in &model.vias {
+                                if via.net_id == 0 || via.net_id == gnd_net_id {
+                                    continue;
+                                }
+                                let (vx, vy) = (via.pos.x, via.pos.y);
+                                let r = (via.size * 0.5 + 0.25).max(0.55);
+                                let (bx1, by1, bx2, by2) = (vx - r, vy - r, vx + r, vy + r);
+                                let mut next_rects = Vec::with_capacity(filled_rects.len() + 3);
+                                for (rx1, ry1, rx2, ry2) in filled_rects {
+                                    if vx >= rx1 && vx <= rx2 && vy >= ry1 && vy <= ry2 {
+                                        let (cx1, cx2) = (bx1.clamp(rx1, rx2), bx2.clamp(rx1, rx2));
+                                        let (cy1, cy2) = (by1.clamp(ry1, ry2), by2.clamp(ry1, ry2));
+                                        if cx1 > rx1 + 0.05 { next_rects.push((rx1, ry1, cx1, ry2)); }
+                                        if rx2 > cx2 + 0.05 { next_rects.push((cx2, ry1, rx2, ry2)); }
+                                        if cx2 > cx1 + 0.05 && cy1 > ry1 + 0.05 { next_rects.push((cx1, ry1, cx2, cy1)); }
+                                        if cx2 > cx1 + 0.05 && ry2 > cy2 + 0.05 { next_rects.push((cx1, cy2, cx2, ry2)); }
+                                    } else {
+                                        next_rects.push((rx1, ry1, rx2, ry2));
+                                    }
+                                }
+                                filled_rects = next_rects;
+                            }
+
+                            let mut append_sexpr = String::new();
+                            for v in model.vias.iter().skip(prev_vias).take(48) {
+                                append_sexpr.push_str(&format!(
+                                    "\n  (via (at {:.4} {:.4}) (size {:.4}) (drill {:.4}) (layers \"F.Cu\" \"B.Cu\") (net {}) (uuid \"{}\"))",
+                                    v.pos.x, v.pos.y, v.size, v.drill, gnd_net_id, uuid::Uuid::new_v4()
+                                ));
+                            }
+                            let gnd_escaped = gnd_net_name.replace('"', "\\\"");
+                            for zlayer in &target_zone_layers {
+                                let prio = if *zlayer == "B.Cu" || zlayer.starts_with("In") { 1 } else { 0 };
+                                let mut filled_str = String::new();
+                                for (rx1, ry1, rx2, ry2) in &filled_rects {
+                                    filled_str.push_str(&format!(
+                                        "\n    (filled_polygon\n      (layer \"{zlayer}\")\n      (pts (xy {rx1:.4} {ry1:.4}) (xy {rx2:.4} {ry1:.4}) (xy {rx2:.4} {ry2:.4}) (xy {rx1:.4} {ry2:.4}))\n    )"
+                                    ));
+                                }
+                                append_sexpr.push_str(&format!(
+                                    "\n  (zone\n    (net {gnd_net_id})\n    (net_name \"{gnd_escaped}\")\n    (layer \"{zlayer}\")\n    (uuid \"{}\")\n    (priority {prio})\n    (hatch edge 0.5)\n    (connect_pads (clearance 0.2))\n    (min_thickness 0.18)\n    (fill yes (thermal_gap 0.18) (thermal_bridge_width 0.2))\n    (polygon\n      (pts (xy {zx1:.4} {zy1:.4}) (xy {zx2:.4} {zy1:.4}) (xy {zx2:.4} {zy2:.4}) (xy {zx1:.4} {zy2:.4}))\n    ){filled_str}\n  )",
+                                    uuid::Uuid::new_v4()
+                                ));
+                            }
+                            let current_raw = std::fs::read_to_string(pcb_path)
+                                .map_err(|e| format!("Failed reading PCB for standalone zone pour: {e}"))?;
+                            if let Some(rpos) = current_raw.rfind(')') {
+                                let mut updated_pcb = String::with_capacity(current_raw.len() + append_sexpr.len() + 4);
+                                updated_pcb.push_str(&current_raw[..rpos]);
+                                updated_pcb.push_str(&append_sexpr);
+                                updated_pcb.push_str("\n)\n");
+                                std::fs::write(pcb_path, updated_pcb)
+                                    .map_err(|e| format!("Failed writing standalone GND zone pour: {e}"))?;
+                            }
+                        }
                     }
                 }
             }

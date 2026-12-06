@@ -498,7 +498,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
             let nu = canonical_net_upper(name);
             // Before Stage 6 copper flood on 4L+ boards, GND will be flooded by solid plane pours;
             // skip A*-routing 40+ GND pads pre-flood so rescue budget focuses on signal & power nets.
-            if !has_filled_zones && board_cu_count >= 4 && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {
+            if !has_filled_zones && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {
                 return false;
             }
             true

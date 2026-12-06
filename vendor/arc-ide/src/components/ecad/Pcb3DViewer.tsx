@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { LayoutGroup, motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -44,6 +44,7 @@ import {
     syncPcb3dSelectedNameMarkerVisibility,
     type Pcb3dSelectedNameMarker,
 } from './Pcb3dFloatingComponentBar';
+import { Pcb3dPowerThermalOverlay } from './pcb3dPowerThermalOverlay';
 import { usePcb3dPlacementController } from './usePcb3dPlacementController';
 import {
     createPcb3dBoardGridOverlay,
@@ -194,6 +195,14 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         setInspectorOpen,
         refreshActiveProject,
         renderPcb3d,
+        pcbSimMode,
+        pcbSimResult,
+        pcbSimLoading,
+        pcbSimRailNet,
+        pcbSimSignalFilter,
+        pcbSimSignalNet,
+        runPcbPowerThermalSim,
+        resetPcbSimState,
     } = useEcadStore(
         useShallow((state) => ({
         pcb3dGlbPath: state.pcb3dGlbPath,
@@ -242,6 +251,14 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         setInspectorOpen: state.setInspectorOpen,
         refreshActiveProject: state.refreshActiveProject,
         renderPcb3d: state.renderPcb3d,
+        pcbSimMode: state.pcbSimMode,
+        pcbSimResult: state.pcbSimResult,
+        pcbSimLoading: state.pcbSimLoading,
+        pcbSimRailNet: state.pcbSimRailNet,
+        pcbSimSignalFilter: state.pcbSimSignalFilter,
+        pcbSimSignalNet: state.pcbSimSignalNet,
+        runPcbPowerThermalSim: state.runPcbPowerThermalSim,
+        resetPcbSimState: state.resetPcbSimState,
         }))
     );
 
@@ -336,13 +353,21 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const pcbCopperIndexRef = useRef<Pcb3dNetCopperIndex | null>(null);
     const pcbBakedCopperIndexRef = useRef<Pcb3dNetCopperIndex | null>(null);
     const [copperIndexVersion, setCopperIndexVersion] = useState(0);
+    const powerThermalOverlayRef = useRef<Pcb3dPowerThermalOverlay | null>(null);
+    const simOpen = Boolean(isInspectorOpen && inspectorTab === 'sim');
     const visibleRefsForSelectedNetRef = useRef<ReadonlySet<string> | null>(null);
-
     const [loadError, setLoadError] = useState<string | null>(null);
     const [isLoadingModel, setIsLoadingModel] = useState<boolean>(false);
     const isLoadingModelRef = useRef<boolean>(false);
     isLoadingModelRef.current = isLoadingModel;
     const [modelReadyToken, setModelReadyToken] = useState(0);
+    useEffect(() => {
+        const overlay = powerThermalOverlayRef.current;
+        if (!overlay) return;
+        overlay.update({ result: pcbSimResult, mode: pcbSimMode, selectedRailNet: pcbSimRailNet, signalFilter: pcbSimSignalFilter, selectedSignalNet: pcbSimSignalNet, boardToWorld: boardToWorldRef.current, enabled: simOpen });
+        requestRenderRef.current?.(overlay.isAnimating());
+    }, [simOpen, pcbSimMode, pcbSimResult, pcbSimRailNet, pcbSimSignalFilter, pcbSimSignalNet, modelReadyToken]);
+    useEffect(() => { resetPcbSimState(); }, [project?.pcb_path, resetPcbSimState]);
     const [activePreset, setActivePreset] = useState<'iso' | 'top' | 'bottom' | null>('iso');
     const activePresetRef = useRef<'iso' | 'top' | 'bottom' | null>('iso');
     activePresetRef.current = activePreset;
@@ -375,6 +400,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const [isEditMode, setIsEditMode] = useState<boolean>(false);
     const isEditModeRef = useRef<boolean>(false);
     isEditModeRef.current = isEditMode;
+    const exitEditModeRef = useRef<(() => void) | null>(null);
     const [compare3dOpen, setCompare3dOpen] = useState<boolean>(false);
     const compare3dOpenRef = useRef<boolean>(false);
     compare3dOpenRef.current = compare3dOpen;
@@ -709,10 +735,24 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 }
             } else {
                 if (isIsolatingNet) {
-                    mat.transparent = true;
-                    mat.opacity = 0.16;
-                    mat.depthWrite = false;
-                    obj.renderOrder = 1;
+                    if (pcb3dXray) {
+                        mat.transparent = true;
+                        mat.opacity = 0.18;
+                        mat.depthWrite = false;
+                        obj.renderOrder = 1;
+                    } else {
+                        if (mat.color && typeof baseColorHex === 'number') {
+                            mat.color.setHex(baseColorHex).multiplyScalar(0.32);
+                        }
+                        if (mat.emissive) {
+                            mat.emissive.setHex(0x000000);
+                            mat.emissiveIntensity = 0;
+                        }
+                        mat.transparent = false;
+                        mat.opacity = 1.0;
+                        mat.depthWrite = true;
+                        obj.renderOrder = baseRenderOrder;
+                    }
                 } else if (dimThisMesh) {
                     mat.transparent = true;
                     mat.opacity = 0.45;
@@ -1140,7 +1180,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 dprConfigRef.current = { interactiveDpr: stableDpr, settledDpr: stableDpr };
             }
             renderer.setPixelRatio(dprConfigRef.current.settledDpr);
-            renderer.setSize(w, h);
+            renderer.setSize(w, h, false);
         } else {
             scene = new THREE.Scene();
             scene.background = new THREE.Color(0x12151d);
@@ -1161,7 +1201,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 stencil: false,
             });
             renderer.setPixelRatio(dprConfigRef.current.settledDpr);
-            renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1));
+            renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1), false);
             renderer.outputColorSpace = THREE.SRGBColorSpace;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
             renderer.toneMappingExposure = 1.08;
@@ -1188,10 +1228,16 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         const choreoSession = new Pcb3dChoreographySession();
         choreoSession.attachToScene(scene);
         choreoSessionRef.current = choreoSession;
+        const powerOverlay = new Pcb3dPowerThermalOverlay();
+        scene.add(powerOverlay.group);
+        powerThermalOverlayRef.current = powerOverlay;
         cameraRef.current = camera;
         rendererRef.current = renderer;
         controlsRef.current = controls;
 
+        renderer.domElement.style.width = '100%';
+        renderer.domElement.style.height = '100%';
+        renderer.domElement.style.display = 'block';
         host.innerHTML = '';
         host.appendChild(renderer.domElement);
 
@@ -1205,7 +1251,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         const handleWebGlContextRestored = () => {
             contextLost = false;
             console.info('[Pcb3DViewer] WebGL context restored — re-rendering scene');
-            renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1));
+            renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1), false);
             renderer.render(scene, camera);
         };
         renderer.domElement.addEventListener('webglcontextlost', handleWebGlContextLost, false);
@@ -1347,6 +1393,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         if (res.routingDone && choreoSt.pcbRouting) {
                             choreoSt.completeTimeline('routing', choreoSt.pcbRouting.id);
                         }
+                    }
+                }
+                if (powerThermalOverlayRef.current?.isAnimating()) {
+                    const pNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                    if (powerThermalOverlayRef.current.tick(isSnipLockedRef.current ? 0 : pNow)) {
+                        choreoAnimating = !isSnipLockedRef.current;
                     }
                 }
                 if (livePlacementAnimRef.current) {
@@ -2158,6 +2210,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 placementCtrlRef.current?.handleClearMultiSelection();
                 selectRefRef.current(null);
                 selectNetRef.current(null);
+            } else if (isEditModeRef.current) {
+                skipNextCameraFocusRef.current = true;
+                exitEditModeRef.current?.();
             }
         };
 
@@ -2174,18 +2229,19 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         domEl.addEventListener('pointerup', onPointerUp);
         domEl.addEventListener('pointerleave', onPointerLeave);
 
+        let lastObservedW = host.clientWidth;
+        let lastObservedH = host.clientHeight;
         const resizeObserver = new ResizeObserver(() => {
             if (!host || disposed) return;
-            const w = host.clientWidth;
-            const h = host.clientHeight;
+            const w = host.clientWidth, h = host.clientHeight;
             if (w <= 0 || h <= 0) return;
-            camera.aspect = w / h;
-            camera.updateProjectionMatrix();
-            renderer.setSize(w, h);
-            if (compare3dOpenRef.current) {
-                applySharedVpTo3dRef.current?.(false);
-            }
-            requestRender(false);
+            if (w === lastObservedW && h === lastObservedH) return;
+            lastObservedW = w; lastObservedH = h;
+            camera.aspect = w / h; camera.updateProjectionMatrix();
+            renderer.setSize(w, h, false);
+            if (boundsRef.current) syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
+            if (compare3dOpenRef.current) applySharedVpTo3dRef.current?.(false);
+            if (!contextLost && isActiveRef.current) { renderer.render(scene, camera); } else { requestRender(false); }
         });
         resizeObserver.observe(host);
 
@@ -2203,7 +2259,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             if (w > 0 && h > 0) {
                 camera.aspect = w / h;
                 camera.updateProjectionMatrix();
-                renderer.setSize(w, h);
+                renderer.setSize(w, h, false);
             }
             // Snap any active transition cleanly before pixel capture
             const tr = transitionRef.current;
@@ -2257,6 +2313,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             choreoSessionRef.current = null;
             livePlacementAnimRef.current?.dispose();
             livePlacementAnimRef.current = null;
+            powerThermalOverlayRef.current?.dispose();
+            powerThermalOverlayRef.current = null;
 
             if (lastLoadedPathRef.current) {
                 savePcb3dCameraState(lastLoadedPathRef.current, {
@@ -2444,7 +2502,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 if (host.clientWidth > 0 && host.clientHeight > 0) {
                     cam.aspect = host.clientWidth / host.clientHeight;
                     cam.updateProjectionMatrix();
-                    renderer.setSize(host.clientWidth, host.clientHeight);
+                    renderer.setSize(host.clientWidth, host.clientHeight, false);
                     if (gridRef.current && boundsRef.current) {
                         gridRef.current.visible = false; /* ARC Circuit: strictly PCB-bounded grid only */
                     }
@@ -2626,7 +2684,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         if (rendererRef.current && sceneRef.current) {
                             cam.aspect = pw / ph;
                             cam.updateProjectionMatrix();
-                            rendererRef.current.setSize(pw, ph);
+                            rendererRef.current.setSize(pw, ph, false);
                         }
                         applySharedVpTo3dRef.current?.(false);
                         if (rendererRef.current && sceneRef.current) {
@@ -2727,17 +2785,42 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 }
 
                 skipNextCameraFocusRef.current = true;
+                const animMs = cmd.animate === false ? 0 : 260;
                 animateCameraTo(
                     new THREE.Vector3(...pose.target),
                     new THREE.Vector3(...pose.position),
-                    cmd.animate === false ? 0 : 380
+                    animMs
                 );
 
-                if (cmd.animate === false && rendererRef.current && sceneRef.current && mountRef.current) {
-                    if (mountRef.current.clientWidth > 0 && mountRef.current.clientHeight > 0) {
-                        cam.aspect = mountRef.current.clientWidth / mountRef.current.clientHeight;
-                        cam.updateProjectionMatrix();
-                        rendererRef.current.setSize(mountRef.current.clientWidth, mountRef.current.clientHeight);
+                if (animMs > 0 && transitionRef.current) {
+                    const deadline = performance.now() + animMs + 60;
+                    await new Promise<void>((resolve) => {
+                        const waitStep = () => {
+                            if (!transitionRef.current || performance.now() >= deadline) {
+                                resolve();
+                                return;
+                            }
+                            requestAnimationFrame(waitStep);
+                        };
+                        requestAnimationFrame(waitStep);
+                    });
+                }
+
+                if (rendererRef.current && sceneRef.current && mountRef.current) {
+                    const cw = mountRef.current.clientWidth;
+                    const ch = mountRef.current.clientHeight;
+                    if (cw > 0 && ch > 0) {
+                        const nextAspect = cw / ch;
+                        if (Math.abs(cam.aspect - nextAspect) > 1e-4) {
+                            cam.aspect = nextAspect;
+                            cam.updateProjectionMatrix();
+                        }
+                        const dpr = rendererRef.current.getPixelRatio();
+                        const expW = Math.round(cw * dpr);
+                        const expH = Math.round(ch * dpr);
+                        if (rendererRef.current.domElement.width !== expW || rendererRef.current.domElement.height !== expH) {
+                            rendererRef.current.setSize(cw, ch, false);
+                        }
                         rendererRef.current.render(sceneRef.current, cam);
                     }
                 }
@@ -2854,6 +2937,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 knownRefs,
                 pcbFootprints,
                 dynamicRefs,
+                pcbBoardBounds: st.project?.pcb_board_bounds,
             });
 
             const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -3063,7 +3147,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         if (host && cam && renderer && host.clientWidth > 0 && host.clientHeight > 0) {
             cam.aspect = host.clientWidth / host.clientHeight;
             cam.updateProjectionMatrix();
-            renderer.setSize(host.clientWidth, host.clientHeight);
+            renderer.setSize(host.clientWidth, host.clientHeight, false);
         }
         requestRenderRef.current?.(false);
     }, [isActive]);
@@ -3429,7 +3513,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 if (host && cam && ren && host.clientWidth > 0 && host.clientHeight > 0) {
                     cam.aspect = host.clientWidth / host.clientHeight;
                     cam.updateProjectionMatrix();
-                    ren.setSize(host.clientWidth, host.clientHeight);
+                    ren.setSize(host.clientWidth, host.clientHeight, false);
                 }
                 if (compareLayersDataRef.current.viewBox) {
                     compareSharedVpRef.current.initialized = false;
@@ -3471,6 +3555,26 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         }
     }, [project?.pcb_path]);
 
+    const exitEditMode = useCallback(() => {
+        setIsEditMode(false);
+        setNavMode('rotate');
+        if (placementCtrlRef.current.lockSide !== 'free') {
+            placementCtrlRef.current.handleChangeLockSide('free');
+        }
+    }, []);
+    exitEditModeRef.current = exitEditMode;
+
+    useEffect(() => {
+        if (!isEditMode) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if ((placementCtrlRef.current?.effectiveSelectedRefsRef.current.length ?? 0) > 0) return;
+            exitEditMode();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isEditMode, exitEditMode]);
+
     useEffect(() => {
         if (!compare3dOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
@@ -3501,7 +3605,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     );
 
     return (
-        <div className="relative flex-1 h-full overflow-hidden bg-[#0E1117] select-none">
+        <div className="relative flex-1 min-w-0 h-full overflow-hidden bg-[#0E1117] select-none">
             <div
                 data-ecad-compare-root={compare3dOpen ? '3d_pcb' : undefined}
                 className={
@@ -3558,7 +3662,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         </div>
                     )}
                     <div
-                        className={compare3dOpen ? 'relative flex-1 min-h-0 bg-[#090B0E]' : 'relative w-full h-full'}
+                        className={compare3dOpen ? 'relative flex-1 min-w-0 min-h-0 bg-[#090B0E]' : 'relative w-full h-full min-w-0'}
                         onMouseMove={(e) => {
                             if (!compare3dOpenRef.current) return;
                             const host = mountRef.current;
@@ -3748,11 +3852,33 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 placementCtrl.effectiveSelectedRefs.length === 0 &&
                 Boolean(project?.pcb_path && pcb3dGlbPath && !loadError) && (
                     <div
-                        className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-20 h-8 rounded-[10px] bg-[#161B24] px-3 flex items-center gap-2 text-[11px] text-[#CBD5E1]"
+                        role="button"
+                        tabIndex={0}
+                        onClick={exitEditMode}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+                                e.preventDefault();
+                                exitEditMode();
+                            }
+                        }}
+                        title="Click to exit edit mode"
+                        className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-20 h-8 rounded-[10px] bg-[#161B24] hover:bg-[#222834] border-0 pl-3 pr-1.5 flex items-center gap-2 text-[11px] text-[#CBD5E1] cursor-pointer transition-colors"
                         style={{ boxShadow: '0 8px 20px rgba(0, 0, 0, 0.5)' }}
                     >
                         <span className="material-symbols-outlined text-[14px] text-[#38BDF8]">touch_app</span>
                         <span>Select component to move</span>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                exitEditMode();
+                            }}
+                            aria-label="Exit edit mode"
+                            title="Exit edit mode"
+                            className="w-5 h-5 rounded-md flex items-center justify-center text-[#94A3B8] hover:text-white hover:bg-white/10 transition-colors border-0 bg-transparent cursor-pointer"
+                        >
+                            <span className="material-symbols-outlined text-[14px]">close</span>
+                        </button>
                     </div>
                 )}
 
@@ -3937,6 +4063,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                 <>
                     {/* Bottom-Center Clean 3D Navigation Dock */}
                     <WorkspaceBottomDock>
+                        <LayoutGroup id="pcb3d-presets">
                         <div
                             className="h-9 rounded-xl bg-card px-1.5 flex items-center gap-1 text-[11px] text-text-primary shrink-0"
                             style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)' }}
@@ -4026,6 +4153,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 );
                             })}
                         </div>
+                        </LayoutGroup>
 
                         <GlidingDock
                             dockId="pcb3d-tools-dock"
@@ -4152,6 +4280,17 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 <span className="material-symbols-outlined text-[15px]">timeline</span>
                             </GlidingDockButton>
                             <div className="h-4 w-px bg-white/[0.08] mx-0.5" />
+                            <GlidingDockButton
+                                itemId="power-thermal-sim"
+                                tooltip={simOpen ? "Hide Power & Signals" : "Power & Signal Analysis"}
+                                active={simOpen}
+                                activeTone="amber"
+                                aria-label="Power and Thermal Simulation"
+                                onClick={() => { if (simOpen) { setInspectorOpen(false); } else { setInspectorTab('sim'); if (!pcbSimResult && !pcbSimLoading) void runPcbPowerThermalSim(); } }}
+                                className={`w-7 h-7 ${!simOpen ? 'bg-elevated' : ''}`}
+                            >
+                                <span className="material-symbols-outlined text-[15px]">bolt</span>
+                            </GlidingDockButton>
                             <GlidingDockButton
                                 itemId="compare-3d-pcb"
                                 tooltip={compare3dOpen ? "Exit 3D / PCB Compare" : "Compare 3D Top View & PCB Layer"}

@@ -160,8 +160,9 @@ export function computePicoWorkspaceSnapshot(): PicoWorkspaceSnapshot {
 
   // Strict Stage Verification Integrity Gate:
   // Cannot report completion while still in Stage 1 or 2!
-  const isSchematicStageComplete = !hasPopulatedPcb && componentCount >= 30 && ercStatus === "PASS" && ercErrors === 0;
-  const isPcbStageComplete = activeSubMode === "pcb" && hasPopulatedPcb && drcStatus === "PASS" && drcErrors === 0;
+  const isSchematicStageComplete = false;
+  const pcbUnroutedCount = !identityMismatch ? (ecad.pcbCopperDrcReport?.unrouted_count ?? ecad.liveBuildSnapshot?.router_stats?.incomplete ?? 0) : 0;
+  const isPcbStageComplete = hasPopulatedPcb && componentCount >= 30 && drcStatus === "PASS" && drcErrors === 0 && pcbUnroutedCount === 0;
 
   const allGoodCompleted =
     !identityMismatch &&
@@ -176,8 +177,9 @@ export function computePicoWorkspaceSnapshot(): PicoWorkspaceSnapshot {
   if (identityMismatch) {
     recommendedNextAction = `Identity Mismatch: Loaded document belongs to another project. Please load or create the schematic for '${projectName}' before proceeding.`;
   } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
-    recommendedNextAction =
-      `Empty schematic (0 parts). Call deep_web_search({ mode: "circuit_design", query }) ONCE -> write '${kicadJsonPath || "others/circuit/kicad.json"}' directly (system CDN auto-hydrates libs/footprints & validates in parallel).`;
+    recommendedNextAction = `Empty workspace/schematic (0 parts). Call ecad_create_schematic({ project_name: "<descriptive_snake_case_name>", overwrite: true }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements - request >= 35-50+ components across 4-8 blocks>" }) in parallel -> write '${kicadJsonPath || "kicad.json"}' with AT LEAST 30 components (>= 30).`;
+  } else if (componentCount > 0 && componentCount < 30) {
+    recommendedNextAction = `WARNING: Current schematic only has ${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand '${kicadJsonPath || "kicad.json"}' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.`;
   } else if (ercStatus === "NOT_RUN" && hasSch) {
     recommendedNextAction =
       `Run ecad_run_erc({ sch_path: "${rootSchPath || ""}", auto_repair: true }) and inspect schematic.`;
@@ -245,8 +247,13 @@ export function buildPicoWorkspaceStatusBlock(): string {
     completionStatusText = `IN_PROGRESS (${snap.activeStageId}: ${snap.activeStageName})`;
   }
 
+  const ecad = useEcadStore.getState();
+  const openEcadRoot = ecad.project?.project_root || null;
   const canonical = getCanonicalActiveProject();
   const linkedCircuitRoot = canonical ? deriveLinkedCircuitProjectRoot(canonical.projectRoot) : null;
+  const showLinkedArcInfo = Boolean(
+    canonical && (!openEcadRoot || isSameOrSubProjectPath(openEcadRoot, linkedCircuitRoot)),
+  );
   const circuitsRoot = linkedCircuitRoot && linkedCircuitRoot.includes('/circuits/')
     ? linkedCircuitRoot.slice(0, linkedCircuitRoot.lastIndexOf('/'))
     : '~/.arc/circuits';
@@ -255,8 +262,8 @@ export function buildPicoWorkspaceStatusBlock(): string {
     `<pico_workspace_status>\n` +
     `  workspace_state: ${snap.workspaceState} | active_tab: ${snap.activeTab} | components: ${snap.componentCount} (missing_fp: ${snap.missingFootprintsCount}) | nets: ${snap.netCount}\n` +
     `  active_subsystem: ${snap.activeSubMode} | active_stage: ${snap.activeStageId} ("${snap.activeStageName}") | tracked_by: ${meta.source}\n` +
-    `  project_name: "${snap.projectName || 'unbound'}" | project_root: "${useEcadStore.getState().project?.project_root || linkedCircuitRoot || 'none'}" | kicad_json: "${snap.kicadJsonPath || 'none'}" | root_sch: "${snap.rootSchPath || 'none'}" | pcb: "${snap.pcbPath || 'none'}"\n` +
-    `  circuits_root: "${circuitsRoot}"` + (canonical ? ` | arc_project_info_only: "${canonical.projectName}" | linked_circuit_root: "${linkedCircuitRoot || 'none'}"` : "") + `\n` +
+    `  project_name: "${snap.projectName || 'unbound'}" | project_root: "${openEcadRoot || linkedCircuitRoot || 'none'}" | kicad_json: "${snap.kicadJsonPath || 'none'}" | root_sch: "${snap.rootSchPath || 'none'}" | pcb: "${snap.pcbPath || 'none'}"\n` +
+    `  circuits_root: "${circuitsRoot}"` + (showLinkedArcInfo && canonical ? ` | arc_project_info_only: "${canonical.projectName}" | linked_circuit_root: "${linkedCircuitRoot || 'none'}"` : "") + `\n` +
     `  stage_tools: [${snap.stageTools.join(", ")}]\n` +
     `  stage_verification_gates: [${snap.stageVerificationGates.join(" | ")}]\n` +
     `  unified_erc_gate: ${snap.ercStatus} (${snap.ercErrors} errors, ${snap.ercWarnings} warnings)\n` +

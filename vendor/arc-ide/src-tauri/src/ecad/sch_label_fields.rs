@@ -226,3 +226,77 @@ pub(super) fn score_boxes(cands: &[RectBox], ax: f64, ay: f64, obs: &Obstacles, 
     }
     pen
 }
+
+pub(super) fn net_label_has_spin_mismatch(node: &Value, angle: f64) -> bool {
+    let norm = (angle.round() as i32).rem_euclid(360);
+    let expected_right = matches!(norm, 180 | 270);
+    let mut has_left = false;
+    let mut has_right = false;
+    if let Some(eff) = find_child(node, "effects") {
+        if let Some(j) = find_child(eff, "justify") {
+            for sym in j.list_iter().into_iter().flatten().skip(1).filter_map(Value::as_symbol) {
+                if sym == "left" {
+                    has_left = true;
+                } else if sym == "right" {
+                    has_right = true;
+                }
+            }
+        }
+    }
+    if expected_right {
+        !has_right || has_left
+    } else {
+        has_right
+    }
+}
+
+pub(super) fn update_net_label_pose(node: &Value, nx: f64, ny: f64, angle: f64) -> Value {
+    let kind = head_name(node).unwrap_or("global_label");
+    let norm = (angle.round() as i32).rem_euclid(360);
+    let justify_right = matches!(norm, 180 | 270);
+    let just_str = if kind == "label" {
+        if justify_right { "(justify right bottom)" } else { "(justify left bottom)" }
+    } else if justify_right {
+        "(justify right)"
+    } else {
+        "(justify left)"
+    };
+    let just_node = lexpr::from_str(just_str).unwrap_or(Value::Nil);
+
+    let items: Vec<Value> = node.list_iter().map(|it| it.cloned().collect()).unwrap_or_default();
+    let mut saw_effects = false;
+    let mut updated: Vec<Value> = items
+        .into_iter()
+        .map(|child| {
+            if head_name(&child) == Some("at") {
+                lexpr::from_str(&format!("(at {} {} {})", fmt_f(nx), fmt_f(ny), fmt_f(angle)))
+                    .unwrap_or(child)
+            } else if head_name(&child) == Some("effects") {
+                saw_effects = true;
+                let mut eff_items: Vec<Value> = child
+                    .list_iter()
+                    .map(|it| it.cloned().collect())
+                    .unwrap_or_default();
+                let mut replaced = false;
+                for sub in eff_items.iter_mut() {
+                    if head_name(sub) == Some("justify") {
+                        *sub = just_node.clone();
+                        replaced = true;
+                    }
+                }
+                if !replaced {
+                    eff_items.push(just_node.clone());
+                }
+                Value::list(eff_items)
+            } else {
+                child
+            }
+        })
+        .collect();
+    if !saw_effects {
+        if let Ok(eff) = lexpr::from_str(&format!("(effects (font (size 1.27 1.27)) {})", just_str)) {
+            updated.push(eff);
+        }
+    }
+    Value::list(updated)
+}

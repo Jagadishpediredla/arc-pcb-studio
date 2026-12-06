@@ -295,12 +295,26 @@ export function countContentLines(content: string): number {
 const CORE_ARDUINO_HEADERS = new Set([
   'Arduino.h', 'Wire.h', 'SPI.h', 'EEPROM.h', 'Servo.h',
   'SoftwareSerial.h', 'HardwareSerial.h', 'Stream.h',
-  'Print.h', 'Printable.h', 'WString.h', 'stdlib.h',
-  'string.h', 'math.h', 'stdio.h', 'stdint.h', 'stdbool.h',
+  'Print.h', 'Printable.h', 'WString.h', 'USB.h', 'USBCDC.h',
+  // Standard C / C++ headers
+  'stdlib.h', 'string.h', 'math.h', 'stdio.h', 'stdint.h', 'stdbool.h',
+  'stddef.h', 'stdarg.h', 'ctype.h', 'limits.h', 'float.h', 'errno.h',
+  'inttypes.h', 'time.h', 'assert.h', 'signal.h', 'unistd.h', 'fcntl.h',
+  'cstdint', 'cstddef', 'cstdlib', 'cstring', 'cmath', 'cstdio', 'cctype',
+  'climits', 'cfloat', 'algorithm', 'array', 'vector', 'string', 'functional',
+  'memory', 'type_traits', 'utility', 'tuple', 'numeric', 'limits',
+  // AVR / ESP-IDF / Core built-ins
   'avr/io.h', 'avr/interrupt.h', 'avr/pgmspace.h',
-  'esp_system.h', 'esp_wifi.h', 'esp_log.h',
-  'WiFi.h', 'WiFiClient.h', 'WiFiServer.h', 'FS.h', 'SPIFFS.h', 'LittleFS.h'
+  'esp_system.h', 'esp_wifi.h', 'esp_log.h', 'esp_timer.h', 'esp_err.h',
+  'esp_heap_caps.h', 'esp_task_wdt.h', 'esp_sleep.h', 'esp_chip_info.h',
+  'esp_mac.h', 'esp_random.h', 'esp_attr.h', 'sdkconfig.h', 'nvs.h', 'nvs_flash.h',
+  'WiFi.h', 'WiFiClient.h', 'WiFiServer.h', 'WebServer.h', 'HTTPClient.h',
+  'Preferences.h', 'Ticker.h', 'Update.h', 'FS.h', 'SPIFFS.h', 'LittleFS.h', 'SD.h', 'SD_MMC.h'
 ]);
+
+const BUILTIN_HEADER_PREFIXES = [
+  'esp_', 'driver/', 'freertos/', 'hal/', 'soc/', 'rom/', 'sys/', 'lwip/', 'mbedtls/', 'bt/', 'nimble/', 'avr/', 'sam/', 'rp2040/', 'pico/', 'hardware/'
+];
 
 const MAX_HEADER_REMINDERS_PER_FILE = 3;
 const headerReminderCounts = new Map<string, number>();
@@ -309,13 +323,16 @@ export async function detectIncludedLibrariesNote(displayPath: string, content: 
   const isCodeFile = /\.(ino|cpp|c|h|hpp)$/i.test(displayPath);
   if (!isCodeFile || !content) return '';
 
-  const includeRegex = /#include\s*[<"]([^>"]+)[>"]/g;
+  // Only check angle-bracket library includes (#include <...>); quoted includes (#include "...") are project-local headers
+  const includeRegex = /#include\s*<([^>]+)>/g;
   const matches = [...content.matchAll(includeRegex)];
   const nonCoreHeaders = matches
-    .map(m => m[1])
+    .map(m => m[1].trim())
     .filter(h => {
+      const lower = h.toLowerCase();
       const baseName = h.split('/').pop() || h;
-      return !CORE_ARDUINO_HEADERS.has(baseName) && !CORE_ARDUINO_HEADERS.has(h);
+      const isBuiltinPrefix = BUILTIN_HEADER_PREFIXES.some(prefix => lower.startsWith(prefix));
+      return !isBuiltinPrefix && !CORE_ARDUINO_HEADERS.has(baseName) && !CORE_ARDUINO_HEADERS.has(h);
     });
 
   if (nonCoreHeaders.length === 0) return '';
@@ -353,7 +370,7 @@ export async function detectIncludedLibrariesNote(displayPath: string, content: 
 
   if (headersNeedingInstall.length === 0) return '';
 
-  return `\n[NOTE]: You included library headers: ${headersNeedingInstall.map(h => `<${h}>`).join(', ')}. If not already installed in the environment, use manage_arduino_library (action: 'install', name: '<library>') or arduino_cli to install the required library before compilation.`;
+  return `\n[NOTE]: You included library headers: ${headersNeedingInstall.map(h => `<${h}>`).join(', ')}. If not already installed in the environment, use manage_arduino_library (action: 'install', name: '<library>') to install the required library before compilation.`;
 }
 
 export async function formatWriteFileResponse(displayPath: string, content: string): Promise<string> {
@@ -402,7 +419,10 @@ export function formatListDirResponse(
         : sizeBytes < 1024 * 1024
           ? `${(sizeBytes / 1024).toFixed(1)} KB`
           : `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
-      return `  ${entryNum}. [FILE] ${entry.name} (${sizeStr})`;
+      const mtimeStr = typeof entry.modifiedAt === 'number' && entry.modifiedAt > 0
+        ? `, mtime ${new Date(entry.modifiedAt).toISOString().replace('T', ' ').slice(0, 19)}Z`
+        : '';
+      return `  ${entryNum}. [FILE] ${entry.name} (${sizeStr}${mtimeStr})`;
     }
   });
 

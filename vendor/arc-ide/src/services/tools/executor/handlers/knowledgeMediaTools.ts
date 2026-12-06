@@ -213,10 +213,27 @@ export async function handleKnowledgeMediaTool(toolName: string, args: any): Pro
     }
 
     case 'update_control_panel': {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('arc-update-control-panel', { detail: args }));
+      const rawHtml = requireArg(args, 'html') || requireArg(args, 'code') || requireArg(args, 'content');
+      const rawCss = requireArg(args, 'css') || '';
+      const rawJs = requireArg(args, 'js') || '';
+      if (!rawHtml && !rawCss && !rawJs) {
+        return "Error: update_control_panel requires non-empty 'html' (or 'code'/'content') to write to others/control_panels/<name>.html.";
       }
-      return 'OK: Control panel updated successfully.';
+      const panelFile = (requireArg(args, 'path') || requireArg(args, 'file') || requireArg(args, 'name') || 'control_panel.html')
+        .replace(/^\/+/, '');
+      const relPath = panelFile.includes('control_panels/')
+        ? (panelFile.endsWith('.html') ? panelFile : `${panelFile}.html`)
+        : `others/control_panels/${panelFile.endsWith('.html') ? panelFile : `${panelFile}.html`}`;
+      const absPath = await resolveWorkspacePath(relPath);
+      const isFullDoc = /<!doctype html|<html[\s>]/i.test(rawHtml || '');
+      const finalHtml = isFullDoc
+        ? (rawHtml as string)
+        : `<!DOCTYPE html>\n<html lang="en" data-arc-theme-aware>\n<head><meta charset="UTF-8"><style>${rawCss}</style></head>\n<body>${rawHtml || ''}${rawJs ? `<script>${rawJs}</script>` : ''}</body>\n</html>`;
+      await localADK.writeFile(absPath, finalHtml);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ai-file-edit', { detail: { path: absPath, action: 'write' } }));
+      }
+      return `OK: Wrote real Control Panel to ${relPath} (${finalHtml.length} bytes) and triggered live reload.`;
     }
 
     case 'voice_output':

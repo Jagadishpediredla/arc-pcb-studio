@@ -190,11 +190,13 @@ export function extractToolImagePayload(rawContent: any): {
         }
     }
 
-    const toExtracted = (rawImg: any): ExtractedToolImage | null => {
-        if (!rawImg || !rawImg.dataUrl) return null;
+        const toExtracted = (rawImg: any): ExtractedToolImage | null => {
+        if (!rawImg || typeof rawImg !== 'object') return null;
+        const resolvedUrl = rawImg.dataUrl || rawImg.data_url;
+        if (!resolvedUrl || typeof resolvedUrl !== 'string') return null;
         return {
-            mimeType: rawImg.mimeType || 'image/jpeg',
-            dataUrl: String(rawImg.dataUrl),
+            mimeType: rawImg.mimeType || rawImg.mime_type || 'image/jpeg',
+            dataUrl: String(resolvedUrl),
             target: rawImg.target,
             region: rawImg.region,
         };
@@ -212,7 +214,7 @@ export function extractToolImagePayload(rawContent: any): {
                 if (ext) imgs.push(ext);
             }
         }
-        if (imgs.length > 0) {
+        if (imgs.length > 0 || parsed.__arc_tool_image__ !== undefined || parsed.__arc_tool_images__ !== undefined) {
             const { __arc_tool_image__, __arc_tool_images__, ...rest } = parsed;
             const cleanedObj = Object.keys(rest).length > 0 ? rest : { ok: true, image_attached: true };
             return {

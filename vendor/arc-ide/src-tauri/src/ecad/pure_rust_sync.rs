@@ -195,11 +195,25 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
             .cloned()
             .collect();
         if !missing_local.is_empty() {
+            let mut cdn_to_fetch = missing_local.clone();
+            for fp_id in &missing_local {
+                if let Some((lib, name)) = fp_id.split_once(':') {
+                    if let Some((base, _)) = name.split_once("_P") {
+                        cdn_to_fetch.push(format!("{lib}:{base}"));
+                        if let Some(s) = base.strip_suffix("mm") {
+                            cdn_to_fetch.push(format!("{lib}:{s}"));
+                        }
+                    }
+                    if let Some(s) = name.strip_suffix("mm") {
+                        cdn_to_fetch.push(format!("{lib}:{s}"));
+                    }
+                }
+            }
             let cdn_fp_dir = super::cdn_libs::cdn_footprints_dir();
             let _ = super::cdn_libs::ensure_cdn_cache_initialized();
             if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 let _ = rt.block_on(super::cdn_libs::fetch_footprints_parallel(
-                    &missing_local,
+                    &cdn_to_fetch,
                     &cdn_fp_dir,
                     10,
                     Duration::from_secs(20),
@@ -383,15 +397,38 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
                     let pin_num = sub.children().get(1).and_then(|n| n.as_str()).unwrap_or("").trim().to_string();
                     if let Some(pad_children) = sub.children_mut() {
                         pad_children.retain(|c| c.tag_name() != Some("net"));
-                        let key = (r.clone(), pin_num);
-                        if let Some((nid, nname)) = pad_binding.get(&key).cloned() {
+                        let key = (r.clone(), pin_num.clone());
+                        let resolved_binding = if let Some(b) = pad_binding.get(&key).cloned() {
+                            matched_keys.insert(key);
+                            Some(b)
+                        } else if matches!(
+                            pin_num.to_ascii_uppercase().as_str(),
+                            "SH" | "S1" | "S2" | "S3" | "S4" | "MP" | "MP1" | "MP2" | "SHIELD" | "EP" | "PAD"
+                        ) {
+                            const SHIELD_ALIASES: &[&str] = &[
+                                "S1", "SH", "S2", "S3", "S4", "MP", "MP1", "MP2", "SHIELD", "EP", "PAD",
+                            ];
+                            let mut found = None;
+                            for alias in SHIELD_ALIASES {
+                                let akey = (r.clone(), (*alias).to_string());
+                                if let Some(b) = pad_binding.get(&akey).cloned() {
+                                    matched_keys.insert(akey);
+                                    if found.is_none() {
+                                        found = Some(b);
+                                    }
+                                }
+                            }
+                            found
+                        } else {
+                            None
+                        };
+                        if let Some((nid, nname)) = resolved_binding {
                             pad_children.push(SExprNode::List(vec![
                                 SExprNode::Atom("net".into()),
                                 SExprNode::Atom(nid.to_string()),
                                 SExprNode::Quoted(nname),
                             ]));
                             pads_bound += 1;
-                            matched_keys.insert(key);
                         }
                     }
                 }
@@ -399,7 +436,16 @@ pub fn try_pure_rust_sync_from_schematic(pcb_path: &Path, params: &Value) -> Res
         }
     }
 
-    let missing_connected = required_connected_keys.iter().filter(|k| !matched_keys.contains(*k)).count();
+    let missing_connected = required_connected_keys
+        .iter()
+        .filter(|k| {
+            !matched_keys.contains(*k)
+                && !matches!(
+                    k.1.to_ascii_uppercase().as_str(),
+                    "SH" | "S1" | "S2" | "S3" | "S4" | "MP" | "MP1" | "MP2" | "SHIELD" | "EP" | "PAD"
+                )
+        })
+        .count();
     if missing_connected > 0 {
         return Err(format!("fallback: {missing_connected} connected schematic pins unmatched in pure-Rust sync"));
     }

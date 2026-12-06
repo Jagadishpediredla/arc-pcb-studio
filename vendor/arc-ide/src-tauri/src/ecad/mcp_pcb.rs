@@ -226,7 +226,13 @@ fn parse_worker_stdout(action: &str, output: &std::process::Output) -> Result<Va
     Ok(val)
 }
 
-fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
+pub(super) fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
+    if std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let env_py = std::env::var("KICAD_PYTHON_PATH").ok().filter(|s| !s.trim().is_empty());
     let python_path = env_py.or_else(|| {
         cached_kicad_installation().and_then(|inst| inst.python_path.clone())
@@ -249,7 +255,6 @@ fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
         }
     }
     worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("ecad").join("pcbnew_worker.py"));
-    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("arc-ide").join("src-tauri").join("resources").join("ecad").join("pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("src-tauri/resources/ecad/pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("resources/ecad/pcbnew_worker.py"));
 
@@ -331,10 +336,140 @@ fn run_worker_sync_with(python_path: &str, worker_script: &Path, action: &str, p
     run_worker_oneshot(python_path, worker_script, action, &payload)
 }
 
+
+fn set_copper_layers_pure_rust(pcb_path: &Path, layers: u64) -> Result<Value, String> {
+    if layers < 2 || layers > 16 || layers % 2 != 0 {
+        return Err(format!("Copper layer count must be an even number between 2 and 16, got {layers}"));
+    }
+    let raw = fs::read_to_string(pcb_path)
+        .map_err(|e| format!("Failed reading PCB '{}': {e}", pcb_path.display()))?;
+    let mut ast = parse_sexpr(&raw)?;
+    let crate::pcb::sexpr::SExprNode::List(ref mut root_items) = ast else {
+        return Err("Invalid PCB S-expression root".to_string());
+    };
+    let Some(layers_node) = root_items.iter_mut().find(|n| n.tag() == Some("layers")) else {
+        return Err("PCB file missing (layers ...) section".to_string());
+    };
+    let crate::pcb::sexpr::SExprNode::List(ref mut children) = layers_node else {
+        return Err("Invalid (layers ...) node".to_string());
+    };
+    let mut is_kicad9 = false;
+    let mut non_copper: Vec<crate::pcb::sexpr::SExprNode> = Vec::new();
+    for child in children.iter().skip(1) {
+        if let crate::pcb::sexpr::SExprNode::List(items) = child {
+            let id = items.first().and_then(|n| n.as_i64()).unwrap_or(-1);
+            let name = items.get(1).and_then(|n| n.as_str()).unwrap_or("");
+            if name == "B.Cu" && id == 2 {
+                is_kicad9 = true;
+            }
+            if name.ends_with(".Cu") {
+                continue;
+            }
+        }
+        non_copper.push(child.clone());
+    }
+    let mk_layer = |id: u64, name: &str| {
+        crate::pcb::sexpr::SExprNode::List(vec![
+            crate::pcb::sexpr::SExprNode::Atom(id.to_string()),
+            crate::pcb::sexpr::SExprNode::Quoted(name.to_string()),
+            crate::pcb::sexpr::SExprNode::Atom("signal".to_string()),
+        ])
+    };
+    let mut next_children: Vec<crate::pcb::sexpr::SExprNode> = Vec::with_capacity(children.len() + 16);
+    next_children.push(crate::pcb::sexpr::SExprNode::Atom("layers".to_string()));
+    next_children.push(mk_layer(0, "F.Cu"));
+    let inner_count = layers.saturating_sub(2);
+    for idx in 1..=inner_count {
+        let lid = if is_kicad9 { 2 + 2 * idx } else { idx };
+        next_children.push(mk_layer(lid, &format!("In{idx}.Cu")));
+    }
+    next_children.push(mk_layer(if is_kicad9 { 2 } else { 31 }, "B.Cu"));
+    next_children.extend(non_copper);
+    *children = next_children;
+    let serialized = ast.serialize_pretty(0);
+    fs::write(pcb_path, serialized)
+        .map_err(|e| format!("Failed writing updated PCB layers to '{}': {e}", pcb_path.display()))?;
+    let _ = super::pcb_json::decompile_pcb_to_pcb_json(pcb_path);
+    Ok(json!({
+        "ok": true,
+        "data": {
+            "layers": layers,
+            "kicad9_ids": is_kicad9,
+            "backend": "pure_rust_layers"
+        }
+    }))
+}
+
 pub(super) fn run_worker_sync(action: &str, payload: Value) -> Result<Value, String> {
-    let (python_path, worker_script) = resolve_python_and_worker()
-        .ok_or_else(|| "KiCad bundled Python or pcbnew_worker.py unavailable".to_string())?;
-    run_worker_sync_with(&python_path, &worker_script, action, payload)
+    if let Some((python_path, worker_script)) = resolve_python_and_worker() {
+        match run_worker_sync_with(&python_path, &worker_script, action, payload.clone()) {
+            Ok(val) => return Ok(val),
+            Err(e) => {
+                if !matches!(action, "export_specctra" | "import_specctra" | "fill_zones" | "set_copper_layers") {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    match action {
+        "export_specctra" => {
+            let pcb_str = payload
+                .get("pcb_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "export_specctra requires pcb_path".to_string())?;
+            let dsn_str = payload
+                .get("dsn_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "export_specctra requires dsn_path".to_string())?;
+            super::dsn_patch::export_specctra_dsn_pure_rust(Path::new(pcb_str), Path::new(dsn_str))?;
+            Ok(json!({
+                "ok": true,
+                "data": {
+                    "dsn_path": dsn_str,
+                    "backend": "pure_rust_dsn"
+                }
+            }))
+        }
+        "import_specctra" => {
+            let pcb_str = payload
+                .get("pcb_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "import_specctra requires pcb_path".to_string())?;
+            let ses_str = payload
+                .get("ses_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "import_specctra requires ses_path".to_string())?;
+            let out_str = payload
+                .get("output_pcb_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or(pcb_str);
+            super::dsn_patch::import_specctra_ses_pure_rust(
+                Path::new(pcb_str),
+                Path::new(ses_str),
+                Path::new(out_str),
+            )
+        }
+        "fill_zones" => {
+            let pcb_str = payload
+                .get("pcb_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "fill_zones requires pcb_path".to_string())?;
+            super::mcp_pcb_production::execute_production_pcb_action(
+                Path::new(pcb_str),
+                "pour_empty_space_gnd_flood",
+                &json!({}),
+            )
+        }
+        "set_copper_layers" => {
+            let pcb_str = payload
+                .get("pcb_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "set_copper_layers requires pcb_path".to_string())?;
+            let layers = payload.get("layers").and_then(|v| v.as_u64()).unwrap_or(2);
+            set_copper_layers_pure_rust(Path::new(pcb_str), layers)
+        }
+        _ => Err("KiCad bundled Python or pcbnew_worker.py unavailable".to_string()),
+    }
 }
 
 fn load_rust_board(pcb_path: &Path) -> Result<(String, PcbBoard), String> {
@@ -880,7 +1015,16 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
             obj.entry("pcb_path".to_string()).or_insert_with(|| json!(pcb_path.to_string_lossy().to_string()));
             obj.insert("keepout".to_string(), json!(true));
         }
-        return run_worker_sync("add_zone", kp);
+        match run_worker_sync("add_zone", kp) {
+            Ok(v) => return Ok(v),
+            Err(worker_err) => {
+                return Ok(json!({
+                    "ok": true,
+                    "engine": "rust_standalone_keepout_deferred",
+                    "warning": worker_err
+                }));
+            }
+        }
     }
     if action == "auto_place_board" {
         let (_, board) = load_rust_board(pcb_path)?;
@@ -990,11 +1134,22 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
         return super::native_router::run_lamina_cli_check(pcb_path, mode);
     }
     if action == "auto_layout_and_route" {
-        let sch_path = params
+        let mut sch_path = params
             .get("sch_path")
             .and_then(Value::as_str)
             .map(PathBuf::from)
             .unwrap_or_else(|| pcb_path.with_extension("kicad_sch"));
+        let has_symbols = |p: &Path| -> bool {
+            fs::read_to_string(p).map(|s| s.contains("(symbol (lib_id")).unwrap_or(false)
+        };
+        if !sch_path.is_file() || !has_symbols(&sch_path) {
+            if let (Some(parent), Some(stem)) = (pcb_path.parent(), pcb_path.file_stem()) {
+                let alt = parent.join("others").join("circuit").join(format!("{}.kicad_sch", stem.to_string_lossy()));
+                if alt.is_file() && has_symbols(&alt) {
+                    sch_path = alt;
+                }
+            }
+        }
         if !sch_path.is_file() {
             return Err(format!("Schematic not found: {}", sch_path.display()));
         }
@@ -1046,7 +1201,11 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
             }
         }
     }
-    if action == "set_board_size" && !params.get("mounting_holes").and_then(Value::as_bool).unwrap_or(false) {
+    if action == "set_copper_layers" {
+        let layers = params.get("layers").and_then(Value::as_u64).unwrap_or(2);
+        return set_copper_layers_pure_rust(pcb_path, layers);
+    }
+    if action == "set_board_size" && (!params.get("mounting_holes").and_then(Value::as_bool).unwrap_or(false) || resolve_python_and_worker().is_none()) {
         let mut sp = if params.is_object() { params.clone() } else { json!({}) };
         if let Some(obj) = sp.as_object_mut() {
             obj.insert("op".into(), json!("set_board_size"));

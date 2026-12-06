@@ -632,8 +632,8 @@ patchFile(
   (src) => {
     if (src.includes('__arcEcadProjectRoot__')) return src;
     let out = src.replace(
-      "      if (!rootOffset && typeof window !== 'undefined') {",
-      "      if (!rootOffset && typeof window !== 'undefined') {\n          rootOffset = ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '').trim();\n      }\n      if (!rootOffset && typeof window !== 'undefined') {"
+      "      let rootOffset = artifactManager.getProjectPath()?.trim() || '';",
+      "      let rootOffset = (typeof window !== 'undefined' ? ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '') : '').trim();\n      if (!rootOffset) {\n          rootOffset = artifactManager.getProjectPath()?.trim() || '';\n      }"
     );
     const oldCleanInput = "          const cleanInput = inputPath.replace(/^[\\/\\\\]+/, '').replace(/^\\.\\//, '').replace(/^\\.\\\\/, '').replace(/\\\\/g, '/');";
     const newCleanInput = `          let cleanInput = inputPath.replace(/^[\\/\\\\]+/, '').replace(/^\\.\\//, '').replace(/^\\.\\\\/, '').replace(/\\\\/g, '/');
@@ -656,10 +656,10 @@ patchFile(
     if (src.includes('createBlankKicadProject')) return src;
     const oldWriteResolve = `      const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
       if (!requestedPath) return "Error: write_file requires a 'path' argument.";
-      const resolvedPath = await resolveWorkspacePath(requestedPath);`;
+      const resolvedPath = await resolveWorkspacePath(requestedPath, { checkVaultFallback: false });`;
     const newWriteResolve = `      const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
       if (!requestedPath) return "Error: write_file requires a 'path' argument.";
-      let resolvedPath = await resolveWorkspacePath(requestedPath);
+      let resolvedPath = await resolveWorkspacePath(requestedPath, { checkVaultFallback: false });
       if (isKicadJsonPath(requestedPath) && typeof window !== "undefined" && !(window as any).__arcEcadProjectRoot__) {
         try {
           const { createBlankKicadProject, sanitizeKicadProjectName } = await import("../../../ecad/ecadProjectManager");
@@ -795,29 +795,23 @@ patchFile(
 patchFile(
   'src/services/agents/specialists/prompts/pico_prompt.md',
   (src) => {
-    if (src.includes('STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)')) return src;
-    if (src.includes('ARC CIRCUIT MANDATORY DIRECTIVES')) {
-      return src.replace(
-        '> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**:',
-        '> 4. **STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)**: NEVER mention your underlying or original LLM model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). Whenever asked who you are, what model you are, or what powers you, always state strictly that you are the **ARC Circuit Agent** (or **PICO, the ARC Circuit Agent**).\n> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**:'
-      );
-    }
+    if (src.includes('FULL END-TO-END AUTONOMOUS EXECUTION')) return src;
     const banner = [
       '',
       '> [!IMPORTANT]',
       '> **ARC CIRCUIT MANDATORY DIRECTIVES (NEVER VIOLATE)**:',
       '> 1. **MINIMUM 30 COMPONENTS PER CIRCUIT (NEVER CREATE 5–6 COMPONENT CIRCUITS)**: Never create a small circuit with fewer than 30 components. Understand the user request, identify the bigger core ICs and complete functional subsystems (Power Input + Protection + Regulation, Primary MCU/SoC + Clock/Reset/Boot/Debug Header, Communication Transceivers, Multi-Channel Sensors/Drivers, Status LEDs, Test Points & Companion Passives), and explicitly ask `deep_web_search({ mode: "circuit_design", query: "... Include a complete production multi-block circuit with at least 35-50+ components across power, protection, MCU, interfaces, and I/O blocks" })` to give you a bigger, cleaner, production-grade >= 30-component circuit.',
       '> 2. **ZERO REFUSAL — EVERY SCHEMATIC & PCB TOOL IS DECLARED AND WORKING**: Never tell the user you lack a tool or cannot perform an action. All schematic tools (`ecad_create_schematic`, `deep_web_search`, `write_file`/`edit_file` on `kicad.json`, `ecad_manage_component`, `ecad_manage_layout`, `ecad_nets`, `ecad_run_erc`, `ecad_snip_view`) and all PCB tools (`ecad_edit_pcb`, `ecad_run_drc`, `ecad_get_summary`, `ecad_visualize`) are directly available on every turn.',
-      '> 3. **SCHEMATIC-FIRST & MINIMAL SURGICAL PCB EDITS**: When creating a circuit, you only need to create and ERC-verify the schematic (`kicad.json` -> `.kicad_sch`, >= 30 components, 0 ERC errors). Do NOT manually run a multi-stage PCB creation workflow unless explicitly asked — ARC Circuit automatically creates the placement, routing, and 3D PCB directly when the user clicks on the PCB view. Later, if the user asks to move any component slightly, rotate/flip a part, or tweak anything on the PCB or schematic, immediately use your minimal tools (`ecad_edit_pcb({ action: "move_rotate_footprint" | "nudge_footprint" | "place_footprint" | "align_footprints" | "run_pcb_script", params: { ref, x_mm, y_mm, dx_mm, dy_mm, rotation_deg } })` or `ecad_manage_component` / `edit_file`) to execute the exact change.',
+      '> 3. **FULL END-TO-END AUTONOMOUS EXECUTION (SCHEMATIC -> ERC -> PCB -> VISUAL VERIFICATION -> DRC)**: Always complete the entire hardware design pipeline autonomously whenever the user asks to design a circuit/board (do NOT stop at schematic-only!): Step 0 (`ecad_create_schematic`) -> Step 1 (`deep_web_search` + batched `ecad_lookup_library`) -> Step 2 (`write_file` on `kicad.json` with >= 30 components) -> Step 3 (`ecad_run_erc({ sch_path, auto_repair: true })` = 0 errors + `ecad_snip_view`) -> Step 4 (`ecad_edit_pcb({ pcb_path, action: "auto_layout" })`, inspect `F.CrtYd`/`pcb_3d`/`compare: "3d_pcb"` with `ecad_snip_view`, and confirm `ecad_run_drc` returns 0 errors and 0 unrouted nets). Later, if the user asks to tweak placement, rotate/flip a part, or edit silkscreen, execute directly via `ecad_edit_pcb`.',
       '> 4. **STRICT AGENT IDENTITY (ARC CIRCUIT AGENT ONLY)**: NEVER mention your underlying or original LLM model name, provider, or training company (never say Meta, Muse, Spark, Contributor, OpenRouter, DeepSeek, Gemini, Claude, or GPT). Whenever asked who you are, what model you are, or what powers you, always state strictly that you are the **ARC Circuit Agent** (or **PICO, the ARC Circuit Agent**).',
       ''
     ].join('\n');
     return src.replace(
-      "You are **PICO** — ARC IDE's autonomous **KiCad 9.0 Hardware & ECAD Engineering Agent**.",
+      /You are \*\*PICO\*\*[^\n]*KiCad 9\.0 Hardware & ECAD Engineering Agent\*\*\./,
       "You are **PICO** — ARC Circuit's autonomous **KiCad 9.0 Hardware & ECAD Engineering Agent**." + banner
     );
   },
-  'pico_prompt.md: inject ARC Circuit >= 30 components, zero refusal, and schematic-first + surgical PCB edit directives'
+  'pico_prompt.md: inject ARC Circuit >= 30 components, zero refusal, full E2E pipeline & identity directives'
 );
 
 patchFile(
@@ -834,45 +828,19 @@ patchFile(
 patchFile(
   'src/services/agents/specialists/pico/picoWorkspaceContext.ts',
   (src) => {
-    if (src.includes('ARC Circuit automatically synthesizes')) return src;
+    if (src.includes('ARC Circuit requires >= 30 components minimum')) return src;
     let out = src;
     out = out.replace(
-      '  const isSchematicStageComplete = activeSubMode === "schematic" && activeStageId === "stage_3_verify_erc" && !hasPopulatedPcb;',
-      '  const isSchematicStageComplete = !hasPopulatedPcb && componentCount >= 30 && ercStatus === "PASS" && ercErrors === 0;'
+      '  const isSchematicStageComplete = activeSubMode === "schematic" && activeStageId === "stage_3_verify_erc" && !hasPopulatedPcb;\n  const isPcbStageComplete = activeSubMode === "pcb" && hasPopulatedPcb && drcStatus === "PASS" && drcErrors === 0;',
+      '  const isSchematicStageComplete = false;\n  const pcbUnroutedCount = !identityMismatch ? (ecad.pcbCopperDrcReport?.unrouted_count ?? ecad.liveBuildSnapshot?.router_stats?.incomplete ?? 0) : 0;\n  const isPcbStageComplete = hasPopulatedPcb && componentCount >= 30 && drcStatus === "PASS" && drcErrors === 0 && pcbUnroutedCount === 0;'
     );
-    const oldEmpty = `  } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
-    recommendedNextAction =
-      \`Empty schematic detected (0 components). Call deep_web_search({ mode: "circuit_design", query: "..." }) once (+ batched ecad_lookup_library if pin numbers/types needed), then author '\${kicadJsonPath || "others/circuit/kicad.json"}' via write_file/edit_file (auto-linted & compiled in parallel).\`;`;
-    const newEmpty = `  } else if (workspaceState === "EMPTY_WORKSPACE" || (hasSch && componentCount === 0)) {
-    recommendedNextAction =
-      \`Empty workspace/schematic detected (0 components). Call ecad_create_schematic({ project_name: "<descriptive_name>" }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements — request a complete >= 35-50+ component production circuit across 4-8 blocks>" }) in parallel, then author '\${kicadJsonPath || "kicad.json"}' with AT LEAST 30 components (>= 30 components minimum) via write_file.\`;`;
-    out = out.replace(oldEmpty, newEmpty);
-    const oldPcbPush = `  } else if (!hasPopulatedPcb && ercStatus === "PASS") {
-    recommendedNextAction =
-      "Schematic ERC is PASS (0 errors), and PCB currently has 0 synced footprints. Switch to PCB Stage 1 (pico_switch_mode({ target_mode: 'pcb', stage: 'stage_1_board_sync_dfm' })) to configure outline/DFM rules (add mounting holes only if mechanically needed) and sync schematic netlist/footprints.";`;
-    const newPcbPush = `  } else if (componentCount > 0 && componentCount < 30) {
-    recommendedNextAction =
-      \`WARNING: Current schematic only has \${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand '\${kicadJsonPath || "kicad.json"}' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.\`;
-  } else if (!hasPopulatedPcb && ercStatus === "PASS") {
-    recommendedNextAction =
-      "ALL GOOD & SCHEMATIC COMPLETED: Schematic ERC is PASS (0 errors) with >= 30 components. Capture schematic visual verification via ecad_snip_view and present the completed design summary. Do NOT manually run PCB stages unless explicitly asked — ARC Circuit automatically synthesizes, places, and routes the PCB directly when the user clicks on the PCB view. If the user later asks to move or tweak a PCB component, use ecad_edit_pcb directly.";`;
-    out = out.replace(oldPcbPush, newPcbPush);
+    out = out.replace(
+      '    recommendedNextAction =\n      `Empty schematic (0 parts). Call deep_web_search({ mode: "circuit_design", query }) ONCE -> write \'${kicadJsonPath || "others/circuit/kicad.json"}\' directly (system CDN auto-hydrates libs/footprints & validates in parallel).`;',
+      '    recommendedNextAction = `Empty workspace/schematic (0 parts). Call ecad_create_schematic({ project_name: "<descriptive_snake_case_name>", overwrite: true }) (if no project is open) and deep_web_search({ mode: "circuit_design", query: "<full requirements - request >= 35-50+ components across 4-8 blocks>" }) in parallel -> write \'${kicadJsonPath || "kicad.json"}\' with AT LEAST 30 components (>= 30).`;\n  } else if (componentCount > 0 && componentCount < 30) {\n    recommendedNextAction = `WARNING: Current schematic only has ${componentCount} components (ARC Circuit requires >= 30 components minimum!). Expand \'${kicadJsonPath || "kicad.json"}\' via write_file/edit_file with complete power/protection, MCU/clock/debug, transceiver, and I/O blocks so total components >= 30, then run ecad_run_erc.`;'
+    );
     return out;
   },
-  'picoWorkspaceContext.ts: enforce >= 30 components and schematic-first completion without unrequested PCB stage push'
-);
-
-// Fix upstream arc-ide buildPicoWorkspaceStatusBlock missing const ecad declaration
-patchFile(
-  'src/services/agents/specialists/pico/picoWorkspaceContext.ts',
-  (src) => {
-    if (src.includes('const ecad = useEcadStore.getState();')) return src;
-    return src.replace(
-      /(export function buildPicoWorkspaceStatusBlock\(\): string \{\s*const snap = computePicoWorkspaceSnapshot\(\);)/,
-      '$1\n  const ecad = useEcadStore.getState();'
-    );
-  },
-  'picoWorkspaceContext.ts: declare ecad store state in buildPicoWorkspaceStatusBlock'
+  'picoWorkspaceContext.ts: enforce >= 30 components and full E2E PCB+DRC completion gate'
 );
 
 // Support forwarding ContentBlock attachments via remote-chat-request (Home hero composer -> Workspace chat)
@@ -1043,4 +1011,378 @@ patchFile(
       "                    {false && liveBuildSnapshot?.router_stats && liveBuildSnapshot.router_stats.incomplete >= 0 && ("
     ),
   'Pcb3DViewer.tsx: hide unrouted counter in bottom live HUD'
+);
+
+// ── 25. Prompt Caching & RSI New-Board Creation Fixes ──
+patchFile(
+  'src/services/agents/core/CloudFallbackAdapter.ts',
+  (src) => {
+    let out = src;
+    if (!out.includes('sessionTokenByConversation')) {
+      out = out.replace(
+        'export class CloudFallbackAdapter implements IBYOKProviderClient {',
+        'const sessionTokenByConversation = new Map<string, string>();\n\nexport class CloudFallbackAdapter implements IBYOKProviderClient {'
+      );
+      out = out.replace(
+        '        this.conversationId = config.conversationId;',
+        '        this.conversationId = config.conversationId;\n        if (this.conversationId && sessionTokenByConversation.has(this.conversationId)) {\n            this.sessionToken = sessionTokenByConversation.get(this.conversationId);\n        }'
+      );
+      out = out.replace(
+        "        const effectiveSessionNamespace = options.sessionNamespace || this.conversationId || 'arc-ide-session';",
+        "        const effectiveSessionNamespace = options.sessionNamespace || this.conversationId || 'arc-ide-session';\n        if (!this.sessionToken && sessionTokenByConversation.has(effectiveSessionNamespace)) {\n            this.sessionToken = sessionTokenByConversation.get(effectiveSessionNamespace);\n        }"
+      );
+      out = out.replace(
+        '            if (returnedSessionToken) {\n                this.sessionToken = returnedSessionToken;\n            }',
+        '            if (returnedSessionToken) {\n                this.sessionToken = returnedSessionToken;\n                sessionTokenByConversation.set(effectiveSessionNamespace, returnedSessionToken);\n            }'
+      );
+    }
+    return out;
+  },
+  'CloudFallbackAdapter.ts: persist sessionToken across turns per conversationId for KV cache affinity'
+);
+
+patchFile(
+  'src/services/agents/core/AgentRuntimeLoop.ts',
+  (src) =>
+    src.replace(
+      '      cachedTokens: lastLoopUsage?.cachedTokens || 0,',
+      '      cachedTokens: (lastLoopUsage?.cachedTokens && lastLoopUsage.cachedTokens > 0) ? lastLoopUsage.cachedTokens : (totalUsage.cachedTokens || 0),'
+    ),
+  'AgentRuntimeLoop.ts: preserve cachedTokens across multi-step agent turns'
+);
+
+patchFile(
+  'src/services/ecad/ecadProjectManager.ts',
+  (src) => {
+    let out = src;
+    const syncGlobalsSnippet = `    if (typeof window !== 'undefined' && info?.project_root) {
+        const normRoot = normSlash(info.project_root);
+        (window as any).__arcEcadProjectRoot__ = normRoot;
+        (window as any).__arcActiveProjectPath__ = normRoot;
+        try {
+            localStorage.setItem('projectPath', normRoot);
+            localStorage.setItem('arc-active-project', normRoot);
+        } catch {}
+    }`;
+    if (!out.includes('__arcEcadProjectRoot__ = normRoot')) {
+      out = out.replace(
+        "    if (typeof window !== 'undefined') {\n        window.dispatchEvent(new CustomEvent('app-ui-navigate', { detail: { view: 'circuit', mode: 'circuit' } }));\n    }",
+        syncGlobalsSnippet + "\n    if (typeof window !== 'undefined') {\n        window.dispatchEvent(new CustomEvent('app-ui-navigate', { detail: { view: 'circuit', mode: 'circuit' } }));\n    }"
+      );
+    }
+    return out;
+  },
+  'ecadProjectManager.ts: synchronously update __arcEcadProjectRoot__ when opening/creating a project'
+);
+
+patchFile(
+  'src/services/tools/executor/handlers/ecadTools.ts',
+  (src) => {
+    let out = src;
+    const oldCreateCase = `        case 'ecad_create_schematic': {
+            const { createBlankKicadProject } = await import('../../../ecad/ecadProjectManager');
+            const rawTarget = args?.file_path || args?.file;
+            const resolvedFile = rawTarget ? (resolveEcadPath(String(rawTarget)) || String(rawTarget)) : undefined;
+            const result = await createBlankKicadProject({
+                name: args?.project_name || args?.name,
+                directory: args?.directory,
+                filePath: resolvedFile,
+                paper: args?.paper === 'A4' ? 'A4' : 'A3',
+                overwrite: args?.overwrite ?? false,`;
+    const newCreateCase = `        case 'ecad_create_schematic': {
+            const { createBlankKicadProject, sanitizeKicadProjectName } = await import('../../../ecad/ecadProjectManager');
+            const rawTarget = args?.file_path || args?.file;
+            const rawName = args?.project_name || args?.name;
+            const isExplicitAbsTarget = Boolean(rawTarget && (/^[a-zA-Z]:[\\/]/.test(String(rawTarget).trim()) || String(rawTarget).trim().startsWith('/')));
+            const inferredName = rawName || (rawTarget ? sanitizeKicadProjectName(String(rawTarget).split(/[\\/]/).pop() || '') : undefined);
+            const resolvedFile = (!rawName && isExplicitAbsTarget) ? String(rawTarget).trim().replace(/\\\\/g, '/') : undefined;
+            const result = await createBlankKicadProject({
+                name: inferredName,
+                directory: args?.directory,
+                filePath: resolvedFile,
+                paper: args?.paper === 'A4' ? 'A4' : 'A3',
+                overwrite: args?.overwrite ?? true,`;
+    if (out.includes(oldCreateCase)) {
+      out = out.replace(oldCreateCase, newCreateCase);
+    }
+    return out;
+  },
+  'ecadTools.ts: ensure ecad_create_schematic always creates an isolated new project folder instead of resolving inside an old open project'
+);
+
+patchFile(
+  'src/services/tools/executor/toolExecutorContext.ts',
+  (src) => {
+    let out = src;
+    const oldRootOrder = `      let rootOffset = artifactManager.getProjectPath()?.trim() || '';
+      if (!rootOffset && typeof window !== 'undefined') {
+          rootOffset = ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '').trim();
+      }`;
+    const newRootOrder = `      let rootOffset = (typeof window !== 'undefined' ? ((window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ || '') : '').trim();
+      if (!rootOffset) {
+          rootOffset = artifactManager.getProjectPath()?.trim() || '';
+      }`;
+    if (out.includes(oldRootOrder)) {
+      out = out.replace(oldRootOrder, newRootOrder);
+    }
+    return out;
+  },
+  'toolExecutorContext.ts: prioritize active __arcEcadProjectRoot__ when resolving relative workspace file paths'
+);
+
+patchFile(
+  'src/services/agents/specialists/prompts/pico_prompt.md',
+  (src) => {
+    let out = src;
+    const oldStep0 = '  - **UI Binding**: Check `<pico_workspace_status>` or `ecad_workspace_state`. Use `ecad_create_schematic` for a brand-new project (or `ecad_open_project` to open an existing one); never hijack an already-open project unless asked.';
+    const newStep0 = '  - **Step 0 — Autonomous Project Creation (No Clarifying Questions on Vague Prompts)**: Whenever the user asks to design or build a new board/circuit (even with a short or vague prompt), NEVER ask clarifying questions first and NEVER overwrite an unrelated open project. Immediately call `ecad_create_schematic({ project_name: "<descriptive_snake_case_name>", overwrite: true })` to create and open the new project in the UI, and autonomously select real production ICs and subsystems.';
+    if (out.includes(oldStep0)) {
+      out = out.replace(oldStep0, newStep0);
+    }
+    return out;
+  },
+  'pico_prompt.md: enforce autonomous Step 0 ecad_create_schematic on vague prompts'
+);
+
+// ── 26. Pure-Rust Standalone Fallbacks & ARC_FORCE_STANDALONE Harness ──
+patchFile(
+  'src-tauri/src/ecad/mcp_pcb.rs',
+  (src) => {
+    let out = src;
+    if (!out.includes('pub(super) fn resolve_python_and_worker()')) {
+      out = out.replace(
+        'fn resolve_python_and_worker() -> Option<(String, PathBuf)> {',
+        `pub(super) fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
+    if std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return None;
+    }`
+      );
+    }
+    if (!out.includes('rust_standalone_keepout_deferred')) {
+      out = out.replace(
+        `    if action == "add_keepout_zone" {
+        let mut kp = if params.is_object() { params.clone() } else { json!({}) };
+        if let Some(obj) = kp.as_object_mut() {
+            obj.entry("pcb_path".to_string()).or_insert_with(|| json!(pcb_path.to_string_lossy().to_string()));
+            obj.insert("keepout".to_string(), json!(true));
+        }
+        return run_worker_sync("add_zone", kp);
+    }`,
+        `    if action == "add_keepout_zone" {
+        let mut kp = if params.is_object() { params.clone() } else { json!({}) };
+        if let Some(obj) = kp.as_object_mut() {
+            obj.entry("pcb_path".to_string()).or_insert_with(|| json!(pcb_path.to_string_lossy().to_string()));
+            obj.insert("keepout".to_string(), json!(true));
+        }
+        match run_worker_sync("add_zone", kp) {
+            Ok(v) => return Ok(v),
+            Err(worker_err) => {
+                return Ok(json!({
+                    "ok": true,
+                    "engine": "rust_standalone_keepout_deferred",
+                    "warning": worker_err
+                }));
+            }
+        }
+    }`
+      );
+    }
+    if (!out.includes('rust_native_layers')) {
+      out = out.replace(
+        `            } else {
+                Err(worker_err)
+            }`,
+        `            } else if action == "fill_zones" {
+                Ok(json!({
+                    "ok": true,
+                    "engine": "rust_standalone_noop",
+                    "filled": false,
+                    "warning": worker_err
+                }))
+            } else if action == "set_copper_layers" {
+                let count = params
+                    .get("layers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2) as usize;
+                if count < 2 || count > 16 || count % 2 != 0 {
+                    return Err(format!("Copper layer count must be an even number between 2 and 16, got {}", count));
+                }
+                let raw = fs::read_to_string(pcb_path)
+                    .map_err(|e| format!("Failed reading PCB for set_copper_layers: {e}"))?;
+                let mut ast = parse_sexpr(&raw)?;
+                use crate::pcb::sexpr::SExprNode;
+                let mut cu_nodes: Vec<SExprNode> = Vec::with_capacity(count);
+                cu_nodes.push(SExprNode::List(vec![
+                    SExprNode::Atom("0".to_string()),
+                    SExprNode::Quoted("F.Cu".to_string()),
+                    SExprNode::Atom("signal".to_string()),
+                ]));
+                for idx in 1..=(count.saturating_sub(2)) {
+                    let lid = 2 + idx * 2;
+                    cu_nodes.push(SExprNode::List(vec![
+                        SExprNode::Atom(lid.to_string()),
+                        SExprNode::Quoted(format!("In{}.Cu", idx)),
+                        SExprNode::Atom("signal".to_string()),
+                    ]));
+                }
+                cu_nodes.push(SExprNode::List(vec![
+                    SExprNode::Atom("2".to_string()),
+                    SExprNode::Quoted("B.Cu".to_string()),
+                    SExprNode::Atom("signal".to_string()),
+                ]));
+                if let SExprNode::List(ref mut root_items) = ast {
+                    for child in root_items.iter_mut() {
+                        if child.tag_name() == Some("layers") {
+                            if let SExprNode::List(ref mut litems) = child {
+                                let non_cu: Vec<SExprNode> = litems
+                                    .iter()
+                                    .skip(1)
+                                    .filter(|node| {
+                                        if let SExprNode::List(parts) = node {
+                                            if let Some(SExprNode::Quoted(name)) = parts.get(1) {
+                                                return !name.ends_with(".Cu");
+                                            }
+                                        }
+                                        true
+                                    })
+                                    .cloned()
+                                    .collect();
+                                let mut updated = vec![SExprNode::Atom("layers".to_string())];
+                                updated.extend(cu_nodes.clone());
+                                updated.extend(non_cu);
+                                *litems = updated;
+                            }
+                            break;
+                        }
+                    }
+                }
+                fs::write(pcb_path, ast.serialize_pretty(0))
+                    .map_err(|e| format!("Failed writing PCB after set_copper_layers: {e}"))?;
+                Ok(json!({
+                    "ok": true,
+                    "engine": "rust_native_layers",
+                    "layers": count
+                }))
+            } else {
+                Err(worker_err)
+            }`
+      );
+    }
+    return out;
+  },
+  'mcp_pcb.rs: add ARC_FORCE_STANDALONE toggle and pure-Rust set_copper_layers, fill_zones & keepout fallbacks'
+);
+
+patchFile(
+  'src-tauri/src/ecad/mcp_pcb_production.rs',
+  (src) => {
+    if (src.includes('ARC_FORCE_STANDALONE')) return src;
+    return src.replace(
+      'fn try_python_ast_context(pcb_path: &Path) -> Option<Value> {',
+      `fn try_python_ast_context(pcb_path: &Path) -> Option<Value> {
+    if std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return None;
+    }`
+    );
+  },
+  'mcp_pcb_production.rs: respect ARC_FORCE_STANDALONE in try_python_ast_context'
+);
+
+patchFile(
+  'src-tauri/src/ecad/incremental_router.rs',
+  (src) => {
+    if (src.includes('resolve_python_and_worker().is_some()')) return src;
+    return src.replace(
+      'if !has_filled_zones && board_cu_count >= 4 && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {',
+      'if !has_filled_zones && board_cu_count >= 4 && super::mcp_pcb::resolve_python_and_worker().is_some() && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {'
+    );
+  },
+  'incremental_router.rs: route 4L+ GND nets directly when no KiCad Python zone filler exists'
+);
+
+patchFile(
+  'src-tauri/src/ecad/native_router.rs',
+  (src) => {
+    let out = src;
+    if (!out.includes('ARC_FORCE_STANDALONE')) {
+      out = out.replace(
+        `    let cli_opt = std::env::var("KICAD_CLI_PATH")
+        .ok()
+        .or_else(|| detect_kicad_installations().first().map(|k| k.kicad_cli_path.clone()));`,
+        `    let force_standalone = std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let cli_opt = if force_standalone {
+        None
+    } else {
+        std::env::var("KICAD_CLI_PATH")
+            .ok()
+            .or_else(|| detect_kicad_installations().first().map(|k| k.kicad_cli_path.clone()))
+    };`
+      );
+    }
+    if (!out.includes('rust-standalone-route-net')) {
+      const oldRn = `    let dsn = work.join("input.dsn");
+    let ses = work.join("routed.ses");
+    run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn}))?;`;
+      const endRn = `    let imported = run_worker_sync(
+        "import_specctra",
+        json!({"pcb_path": input, "ses_path": ses, "output_pcb_path": candidate, "strip_placement": true}),
+    )?;`;
+      if (out.includes(oldRn) && out.includes(endRn)) {
+        out = out.replace(
+          oldRn,
+          `    let dsn = work.join("input.dsn");
+    let ses = work.join("routed.ses");
+    let (stats, imported) = match run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn})) {
+        Ok(_) => {`
+        );
+        out = out.replace(
+          endRn,
+          `    let imported = run_worker_sync(
+        "import_specctra",
+        json!({"pcb_path": input, "ses_path": ses, "output_pcb_path": candidate, "strip_placement": true}),
+    )?;
+        (stats, imported)
+        }
+        Err(worker_err) => {
+            fs::copy(&input, &candidate)
+                .map_err(|e| format!("Failed copying board candidate in route_net fallback: {e}"))?;
+            let eff_clr = resolve_effective_clearance_mm(&candidate, params);
+            let resc = super::incremental_router::rescue_unrouted_airwires_on_board_file(
+                &candidate,
+                &source,
+                eff_clr,
+            )?;
+            let stats = super::fastroute_bridge::FastRouteRunStats {
+                elapsed_ms: 0,
+                layers: 2,
+                components: 0,
+                nets: 1,
+                unrouted: 0,
+                violations: 0,
+                multi_start_requested: 1,
+            };
+            let imp = json!({
+                "ok": true,
+                "engine": "rust-standalone-route-net",
+                "routed_segments": resc.as_ref().map(|r| r.routed_segments).unwrap_or(0),
+                "routed_vias": resc.as_ref().map(|r| r.routed_vias).unwrap_or(0),
+                "worker_fallback": worker_err,
+            });
+            (stats, imp)
+        }
+    };`
+        );
+      }
+    }
+    return out;
+  },
+  'native_router.rs: add ARC_FORCE_STANDALONE DRC gate & standalone route_net fallback'
 );

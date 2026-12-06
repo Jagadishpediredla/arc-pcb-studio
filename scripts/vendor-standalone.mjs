@@ -52,6 +52,7 @@ const RUST_COPY_ITEMS = [
   'src-tauri/src/artifact_commands.rs',
   'src-tauri/src/project_memory',
   'src-tauri/src/app_migrations.rs',
+  'src-tauri/src/cdp_bridge.rs',
   'src-tauri/resources/ecad/pcbnew_worker.py',
   'src-tauri/resources/ecad/pcbnew_interop.py',
   'src-tauri/resources/ecad/pcbnew_layout_helpers.py',
@@ -64,6 +65,9 @@ const RUST_COPY_ITEMS = [
   'src-tauri/crates/fr-io',
   'src-tauri/crates/fr-jcompat',
   'src-tauri/crates/fr-settings',
+  'src-tauri/crates/kisi-board',
+  'src-tauri/crates/kisi-sparse',
+  'src-tauri/crates/kisi-pi',
 ];
 
 function walkFiles(dir, out = []) {

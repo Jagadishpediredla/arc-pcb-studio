@@ -131,6 +131,25 @@ async function resolveSourcePath(rawSource: string): Promise<string> {
     return normalized;
 }
 
+
+/**
+ * Deduplicate JSON keys in a .memx capsule file (repairs legacy duplicate flattened fields like `source_path`).
+ */
+export async function sanitizeMemxCapsuleJsonFile(capsulePath: string): Promise<boolean> {
+    if (!capsulePath || !capsulePath.endsWith(".memx")) return false;
+    try {
+        const raw = await invoke<string>("read_file", { path: capsulePath });
+        if (!raw || !raw.includes("source_path")) return false;
+        const parsed = JSON.parse(raw);
+        const deduped = JSON.stringify(parsed, null, 2);
+        if (deduped !== raw) {
+            await invoke("write_file", { path: capsulePath, content: deduped });
+            return true;
+        }
+    } catch {}
+    return false;
+}
+
 export class MemxTool implements ICopilotTool<MemxToolInput> {
     readonly toolName = ToolName.MemxTool;
 
@@ -193,13 +212,28 @@ export class MemxTool implements ICopilotTool<MemxToolInput> {
             const resolvedCapsulePath = await resolveCapsulePath(input.capsule_path);
 
             try {
-                const res = await invoke<any>('memx_query_capsule', {
-                    source: resolvedCapsulePath,
-                    queryText: input.query,
-                    queryVector: null,
-                    topK: input.limit || 5,
-                    minScore: input.min_score || 0.20,
-                });
+                let res: any;
+                try {
+                    res = await invoke<any>('memx_query_capsule', {
+                        source: resolvedCapsulePath,
+                        queryText: input.query,
+                        queryVector: null,
+                        topK: input.limit || 5,
+                        minScore: input.min_score || 0.20,
+                    });
+                } catch (firstErr: any) {
+                    if (/duplicate field/i.test(String(firstErr)) && await sanitizeMemxCapsuleJsonFile(resolvedCapsulePath)) {
+                        res = await invoke<any>('memx_query_capsule', {
+                            source: resolvedCapsulePath,
+                            queryText: input.query,
+                            queryVector: null,
+                            topK: input.limit || 5,
+                            minScore: input.min_score || 0.20,
+                        });
+                    } else {
+                        throw firstErr;
+                    }
+                }
 
                 if (!res.results || res.results.length === 0) {
                     return {
@@ -242,6 +276,9 @@ export class MemxTool implements ICopilotTool<MemxToolInput> {
                     source: resolvedSource,
                     outputPath: undefined,
                 });
+                if (res?.capsule_path) {
+                    await sanitizeMemxCapsuleJsonFile(res.capsule_path);
+                }
 
                 return {
                     content: `Successfully ingested source into MEMX Capsule:

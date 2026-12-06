@@ -735,7 +735,52 @@ fn render_single_schematic_svg(
                         }
                     }
                 }
-
+                let visual_angle = if kind == "text" {
+                    angle
+                } else {
+                    super::super::sch_ast::net_label_visual_angle(node, angle)
+                };
+                let norm_vis = (visual_angle.round() as i32).rem_euclid(360);
+                let is_vert = matches!(norm_vis, 90 | 270);
+                let rot_open = if is_vert {
+                    format!(r#"<g transform="rotate(-90 {x:.3} {y:.3})">"#)
+                } else {
+                    String::new()
+                };
+                let rot_close = if is_vert { "</g>" } else { "" };
+                let right_just = matches!(norm_vis, 180 | 270);
+                if kind == "global_label" || kind == "hierarchical_label" {
+                    let fs = 1.27_f64;
+                    let char_cnt = text.chars().count().max(1) as f64;
+                    let text_w = char_cnt * fs * 0.94;
+                    let bw = (fs * 2.4).max(text_w + fs * 0.78);
+                    let bh = fs * 2.0;
+                    let rx = if right_just { x - bw } else { x };
+                    let ry = y - bh * 0.5;
+                    let cx = rx + bw * 0.5;
+                    let esc = xml_escape(text);
+                    let _ = writeln!(
+                        g_labels,
+                        r#"<g>{rot_open}<rect x="{rx:.3}" y="{ry:.3}" width="{bw:.3}" height="{bh:.3}" fill="none" stroke="{body_stroke}" stroke-width="0.18"/><g class="stroked-text"><desc>{esc}</desc></g><text x="{cx:.3}" y="{y:.3}" text-anchor="middle" dominant-baseline="central" fill="{body_stroke}" font-family="monospace" font-size="1.38" font-weight="500">{esc}</text>{rot_close}</g>"#
+                    );
+                } else {
+                    let fs = 1.27_f64;
+                    let char_cnt = text.chars().count().max(1) as f64;
+                    let bw = (fs * 1.4).max(char_cnt * fs * 0.94 + fs * 0.25);
+                    let bh = fs * 1.25;
+                    let rx = if right_just { x - bw } else { x };
+                    let ry = y - bh;
+                    let anchor = if right_just { "end" } else { "start" };
+                    let tx = if right_just { x - 0.2 } else { x + 0.2 };
+                    let esc = xml_escape(text);
+                    let _ = writeln!(
+                        g_labels,
+                        r#"<g>{rot_open}<g class="stroked-text"><desc>{esc}</desc><path d="M {rx:.3} {ry:.3} L {:.3} {:.3}" fill="none" stroke="none"/></g><text x="{tx:.3}" y="{:.3}" text-anchor="{anchor}" fill="{label_color}" font-family="monospace" font-size="1.38" font-weight="500">{esc}</text>{rot_close}</g>"#,
+                        rx + bw,
+                        ry + bh,
+                        y - 0.35
+                    );
+                }
             }
             Some("symbol") => {
                 let mut lib_id = String::new();
@@ -1207,20 +1252,35 @@ fn render_single_pcb_layer_svg(
         }
     }
 
-    // 3. Copper track segments
+    // 3. Copper track segments (chained into continuous mitered paths with zero overlapping caps)
     if is_cu {
-        for seg in &board.segments {
-            if seg.layer != layer {
+        let layer_segs: Vec<crate::ecad::render_pcb_glb_traces::TraceSegInput> = board
+            .segments
+            .iter()
+            .filter(|seg| seg.layer == layer)
+            .map(|seg| crate::ecad::render_pcb_glb_traces::TraceSegInput {
+                x1: seg.start.x,
+                y1: seg.start.y,
+                x2: seg.end.x,
+                y2: seg.end.y,
+                width: seg.width.max(0.1),
+            })
+            .collect();
+        for chain in crate::ecad::render_pcb_glb_traces::chain_copper_segments(&layer_segs) {
+            if chain.points_mm.len() < 2 {
                 continue;
+            }
+            let mut d = format!("M{:.4},{:.4}", chain.points_mm[0].0, chain.points_mm[0].1);
+            for pt in &chain.points_mm[1..] {
+                let _ = write!(d, " L{:.4},{:.4}", pt.0, pt.1);
+            }
+            if chain.closed {
+                d.push_str(" Z");
             }
             let _ = writeln!(
                 svg,
-                r#"<line x1="{:.4}" y1="{:.4}" x2="{:.4}" y2="{:.4}" stroke="{color}" stroke-width="{:.4}" stroke-linecap="round"/>"#,
-                seg.start.x,
-                seg.start.y,
-                seg.end.x,
-                seg.end.y,
-                seg.width.max(0.1)
+                r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="{:.4}" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="2"/>"#,
+                chain.width_mm.max(0.1)
             );
         }
     }

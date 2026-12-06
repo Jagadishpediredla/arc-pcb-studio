@@ -1,17 +1,16 @@
 /**
- * CircuitEngine.tsx — Standardized Industry Schematic Visualizer
+ * CircuitEngine.tsx — Unified Interactive Circuit Diagram Renderer
  *
- * Implements the Circuit Drafter philosophy natively in React & SVG:
- * - High-speed native SVG schematic rendering from compact JSON specifications (CIR v1)
- * - Manhattan orthogonal wire routing with automatic junction dots
- * - Interactive Pan, Zoom, Component Selection, and Net Highlighting
- * - 1-Click Simulation Launch (CircuitJS1) & Professional KiCad (.kicad_sch) export
- * - 1-Click synchronization to `others/connections/connections_manager.json`
- * - 100% Solid Opaque Dark Theme (#12151D, #161B24) matching Universal UI Standards
+ * Uses the same ReactFlow + Dagre LR block-diagram renderer as the
+ * `others/connections/connections_manager.json` workspace preview so inline
+ * chat diagrams and fullscreen views share identical horizontal alignment,
+ * component icons, power/GND rails, and bus routing — with zero duplicate headers.
  */
 
-import React, { useState, useCallback } from 'react';
-import { SchematicCanvas } from '../../CircuitRenderer/schematic/SchematicCanvas';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { ReactFlowProvider } from '@xyflow/react';
+import { FlowCanvas, normalizeCircuitSpec } from '../../CircuitRenderer/CircuitWorkspace';
+import { CircuitState } from '../../CircuitRenderer/types';
 import { toast } from 'sonner';
 
 export interface CircuitEngineProps {
@@ -22,8 +21,9 @@ export interface CircuitEngineProps {
     n?: any[];
     components?: any[];
     cmps?: any[];
-    nets?: string[][];
+    nets?: any;
     connections?: Array<{ from: string; to: string }>;
+    blocks?: any[];
     _legend?: string;
     viewport?: { x: number; y: number; zoom: number };
   };
@@ -31,9 +31,16 @@ export interface CircuitEngineProps {
   onTag?: () => void;
 }
 
-export const CircuitEngine: React.FC<CircuitEngineProps> = ({ spec, isFullscreen = false, onTag }) => {
+export const CircuitEngine: React.FC<CircuitEngineProps> = ({ spec, isFullscreen = false }) => {
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const normalizedInitial = useMemo<CircuitState>(() => normalizeCircuitSpec(spec), [spec]);
+  const [circuit, setCircuit] = useState<CircuitState>(normalizedInitial);
+
+  useEffect(() => {
+    setCircuit(normalizedInitial);
+  }, [normalizedInitial]);
 
   // Sync to others/connections/connections_manager.json on demand
   const handleSaveToProject = useCallback(async (e: React.MouseEvent) => {
@@ -82,8 +89,11 @@ export const CircuitEngine: React.FC<CircuitEngineProps> = ({ spec, isFullscreen
   }, [spec]);
 
   return (
-    <div className={`group/circuit w-full flex flex-col relative bg-card select-none ${isFullscreen ? 'h-full flex-1 min-h-0' : ''}`}>
-      {/* Save to Project Button — Visible by default in fullscreen, on hover in normal view */}
+    <div
+      className={`group/circuit w-full flex flex-col relative bg-[#0D0B14] select-none overflow-hidden ${isFullscreen ? 'h-full flex-1 min-h-0' : ''}`}
+      style={isFullscreen ? { height: '100%' } : { height: 420 }}
+    >
+      {/* Save to Project Button — Visible on hover inline, always visible in fullscreen */}
       <div className={`absolute top-2.5 left-2.5 z-30 flex items-center gap-2 transition-opacity duration-200 ${isFullscreen ? 'opacity-100' : 'opacity-0 group-hover/circuit:opacity-100'}`}>
         <button
           type="button"
@@ -103,12 +113,17 @@ export const CircuitEngine: React.FC<CircuitEngineProps> = ({ spec, isFullscreen
         </button>
       </div>
 
-      <SchematicCanvas
-        spec={spec}
-        height={isFullscreen ? '100%' : 420}
-        interactive={true}
-        onTag={onTag}
-      />
+      <div className="flex-1 w-full h-full min-h-0 relative">
+        <ReactFlowProvider>
+          <FlowCanvas
+            circuit={circuit}
+            setCircuit={setCircuit}
+            activeCircuitPath={null}
+            embedded={true}
+            allowWheelZoom={isFullscreen}
+          />
+        </ReactFlowProvider>
+      </div>
     </div>
   );
 };

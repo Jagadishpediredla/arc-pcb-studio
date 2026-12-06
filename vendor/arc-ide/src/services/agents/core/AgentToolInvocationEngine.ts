@@ -18,6 +18,7 @@ import { truncateToolOutputIfNeeded, normalizeToolExecutionOutcome } from './Age
 import { syncPlanToTaskArtifact } from '../../taskPlanSync';
 import { localADK } from '../../local_adk';
 import { getReadState } from '../../tools/executor/fileToolHelpers';
+import { resolveWorkspacePath } from '../../tools/executor/toolExecutorContext';
 
 export interface ToolExecutionContext {
   toolExecutor: IToolExecutor;
@@ -146,14 +147,17 @@ export async function executeSingleToolCall(
       } else {
         parsedArgs = schemaValidation.data;
         const isMutatingFileOp = ['write_file', 'edit_file', 'patch_file', 'apply_patch', 'delete_file'].includes(call.function.name);
-      const targetFilePath = isMutatingFileOp
+      const rawTargetFilePath = isMutatingFileOp
         ? String(parsedArgs?.path || parsedArgs?.file_path || '').trim()
+        : '';
+      const targetFilePath = rawTargetFilePath
+        ? ((await resolveWorkspacePath(rawTargetFilePath, { checkVaultFallback: false }).catch(() => rawTargetFilePath)) || rawTargetFilePath)
         : '';
 
       if (isMutatingFileOp && targetFilePath) {
         let preContent: string | null = null;
         try {
-          const state = getReadState(targetFilePath);
+          const state = getReadState(targetFilePath) || getReadState(rawTargetFilePath);
           if (state?.content !== undefined) {
             preContent = state.content;
           } else {

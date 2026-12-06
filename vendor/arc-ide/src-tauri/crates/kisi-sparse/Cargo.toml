@@ -1,0 +1,12 @@
+[package]
+name = "kisi-sparse"
+description = "Sparse direct Cholesky/LU solver for power integrity & thermal grids"
+version = "0.3.4"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+faer = { version = "0.23", default-features = false, features = ["std", "linalg", "sparse", "sparse-linalg"] }

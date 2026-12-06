@@ -53,7 +53,7 @@ export class ManageArduinoSketchTool implements ICopilotTool<{}> {
 // =============================================================================
 export class ManageArduinoBoardTool implements ICopilotTool<{}> {
     readonly toolName = ToolName.ManageArduinoBoard;
-    readonly description = 'List, search, inspect, or install Arduino & 3rd-party boards/cores (accepts shorthands like esp32, stm32, rp2040).';
+    readonly description = 'List, search, inspect, install Arduino boards/cores, or get/set Arduino Tools board configuration options (e.g. CDCOnBoot=cdc, USBMode, UploadMode, PartitionScheme) with live UI sync.';
 
     readonly inputSchema: JSONSchema = {
         type: 'object',
@@ -64,6 +64,10 @@ export class ManageArduinoBoardTool implements ICopilotTool<{}> {
                 enum: [
                     'list',
                     'board_info',
+                    'get_config',
+                    'set_config',
+                    'reset_config',
+                    'select_board',
                     'search',
                     'list_catalog',
                     'install_core',
@@ -76,11 +80,15 @@ export class ManageArduinoBoardTool implements ICopilotTool<{}> {
                     'upgrade_cores',
                     'details'
                 ],
-                description: 'Board or core management action.'
+                description: 'Board, core, or Arduino Tools config action.'
             },
             query: { type: 'string', description: 'Core ID, alias (e.g. "stm32", "esp32", "rp2040", "teensy"), or search query.' },
             core: { type: 'string', description: 'Target core ID (e.g. "STMicroelectronics:stm32" or "esp32:esp32").' },
-            fqbn: { type: 'string', description: 'Board FQBN for details (e.g. "esp32:esp32:esp32s3").' },
+            fqbn: { type: 'string', description: 'Board FQBN (e.g. "esp32:esp32:esp32s3"). Defaults to active selected board for get_config/set_config/reset_config/details.' },
+            options: { type: 'object', description: '[set_config] Key-value map of Arduino Tools board options (e.g. {"CDCOnBoot":"cdc","UploadMode":"cdc"}).' },
+            option: { type: 'string', description: '[set_config] Single option key (alternative to options map, e.g. "CDCOnBoot").' },
+            value: { type: 'string', description: '[set_config] Single option value (used with option, e.g. "cdc").' },
+            programmer: { type: 'string', description: '[set_config] Optional programmer ID.' },
             version: { type: 'string', description: 'Optional specific core version for install_core.' },
             index_url: { type: 'string', description: 'Optional custom package_*_index.json URL for install_core / add_url / remove_url.' },
             url: { type: 'string', description: 'Board Manager JSON URL for add_url / remove_url.' },

@@ -10,6 +10,7 @@ import { distanceToSegment, netNamesMatch, normalizeNetName } from './ecadSchTyp
 import type { PcbBoardToWorldTransform } from './pcb3dChoreography';
 import { boardMmToWorld, worldToBoardMm } from './pcb3dPlacementEngine';
 import { resolveLivePadBoardMm } from './pcb3dRatsnestMath';
+import { buildContinuousTraceRibbonPrismGeometry, chainCopperSegmentsToPolylines } from './pcb3dTraceRibbonBuilder';
 
 export interface Pcb3dNetCopperIndex {
     primitives: PcbCopperPrimitives;
@@ -212,8 +213,8 @@ export function refineBoardToWorldForCopper(
     if (Math.abs(Math.abs(scaleZ) - 0.001) < 0.00004) {
         scaleZ = Math.sign(scaleZ || 1) * 0.001;
     }
-    if (Math.abs(offsetX) < 0.00025) offsetX = 0;
-    if (Math.abs(offsetZ) < 0.00025) offsetZ = 0;
+    if (Math.abs(offsetX) < 0.00002) offsetX = 0;
+    if (Math.abs(offsetZ) < 0.00002) offsetZ = 0;
     return {
         ...boardToWorld,
         scaleX,
@@ -246,9 +247,6 @@ export function resolveCopperLayerElevationY(
     return topCopperY;
 }
 
-function vertexRoundKey(layer: string, xMm: number, yMm: number): string {
-    return `${layer}|${Math.round(xMm * 200)}|${Math.round(yMm * 200)}`;
-}
 
 /**
  * Builds the 3D geometry group highlighting a net's actual routed copper traces (`F.Cu`, `In*.Cu`, `B.Cu`),
@@ -283,8 +281,8 @@ export function buildPcb3dNetCopperHighlightGroup(params: {
         metalness: 0.25,
         roughness: 0.35,
         toneMapped: false,
-        transparent: isHover,
-        opacity: isHover ? 0.92 : 1.0,
+        transparent: false,
+        opacity: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -2.2,
         polygonOffsetUnits: -2.2,
@@ -297,8 +295,8 @@ export function buildPcb3dNetCopperHighlightGroup(params: {
         metalness: 0.25,
         roughness: 0.35,
         toneMapped: false,
-        transparent: isHover,
-        opacity: isHover ? 0.92 : 1.0,
+        transparent: false,
+        opacity: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -2.2,
         polygonOffsetUnits: -2.2,
@@ -311,8 +309,8 @@ export function buildPcb3dNetCopperHighlightGroup(params: {
         metalness: 0.25,
         roughness: 0.35,
         toneMapped: false,
-        transparent: isHover,
-        opacity: isHover ? 0.92 : 1.0,
+        transparent: false,
+        opacity: 1.0,
     });
 
     const viaBarrelMat = new THREE.MeshStandardMaterial({
@@ -355,50 +353,40 @@ export function buildPcb3dNetCopperHighlightGroup(params: {
     }
 
     const accumBounds = new THREE.Box3();
-    const placedVertices = new Set<string>();
-
     const layerMatFor = (layer: string) =>
         layer === 'B.Cu' ? bottomTraceMat : layer.startsWith('In') ? innerTraceMat : topTraceMat;
 
-    const addVertexJointCap = (layer: string, xMm: number, yMm: number, widthMm: number, yPos: number) => {
-        const vk = vertexRoundKey(layer, xMm, yMm);
-        if (placedVertices.has(vk)) return;
-        placedVertices.add(vk);
-        const pt = boardMmToWorld(xMm, yMm, btw);
-        const radiusWorld = Math.max(widthMm * absScale * 0.54, 0.075 * absScale);
-        const capGeo = new THREE.CylinderGeometry(radiusWorld, radiusWorld, traceHeight, 14);
-        const capMesh = new THREE.Mesh(capGeo, layerMatFor(layer));
-        capMesh.position.set(pt.worldX, yPos, pt.worldZ);
-        capMesh.userData = { ownsGeometry: true };
-        capMesh.renderOrder = renderOrderBase;
-        group.add(capMesh);
-        accumBounds.expandByPoint(capMesh.position);
-    };
-
-    // 1. Build 3D routed copper trace ribbons + cylindrical vertex joints
-    for (const seg of matchedSegments) {
-        const p1 = boardMmToWorld(seg.x1, seg.y1, btw);
-        const p2 = boardMmToWorld(seg.x2, seg.y2, btw);
-        const dx = p2.worldX - p1.worldX;
-        const dz = p2.worldZ - p1.worldZ;
-        const len = Math.hypot(dx, dz);
-        if (len <= 1e-7) continue;
-
-        const baseLayerY = resolveCopperLayerElevationY(seg.layer, btw, innerOrder);
-        const reliefSign = seg.layer === 'B.Cu' ? -1 : seg.layer === 'F.Cu' ? 1 : 0;
+    // 1. Build continuous, non-overlapping mitered 3D trace ribbons per copper layer
+    const polylines = chainCopperSegmentsToPolylines(matchedSegments);
+    const polylinesByLayer = new Map<string, typeof polylines>();
+    for (const poly of polylines) {
+        let arr = polylinesByLayer.get(poly.layer);
+        if (!arr) {
+            arr = [];
+            polylinesByLayer.set(poly.layer, arr);
+        }
+        arr.push(poly);
+    }
+    for (const [layer, layerPolys] of polylinesByLayer) {
+        const baseLayerY = resolveCopperLayerElevationY(layer, btw, innerOrder);
+        const reliefSign = layer === 'B.Cu' ? -1 : layer === 'F.Cu' ? 1 : 0;
         const yPos = baseLayerY + reliefSign * traceHeight * 0.25;
-        const widthWorld = Math.max(seg.width * absScale * 1.08, 0.15 * absScale);
-
-        const segGeo = new THREE.BoxGeometry(len, traceHeight, widthWorld);
-        const segMesh = new THREE.Mesh(segGeo, layerMatFor(seg.layer));
-        segMesh.position.set((p1.worldX + p2.worldX) * 0.5, yPos, (p1.worldZ + p2.worldZ) * 0.5);
-        segMesh.rotation.y = -Math.atan2(dz, dx);
-        segMesh.userData = { ownsGeometry: true };
-        segMesh.renderOrder = renderOrderBase;
-        group.add(segMesh);
-
-        addVertexJointCap(seg.layer, seg.x1, seg.y1, seg.width, yPos);
-        addVertexJointCap(seg.layer, seg.x2, seg.y2, seg.width, yPos);
+        const traceGeo = buildContinuousTraceRibbonPrismGeometry({
+            polylines: layerPolys,
+            boardToWorld: btw,
+            yCenter: yPos,
+            height: traceHeight,
+            widthScaleFactor: 1.08,
+            minWidthMm: 0.15,
+        });
+        if (!traceGeo) continue;
+        const traceMesh = new THREE.Mesh(traceGeo, layerMatFor(layer));
+        traceMesh.userData = { ownsGeometry: true };
+        traceMesh.renderOrder = renderOrderBase;
+        group.add(traceMesh);
+        if (traceGeo.boundingBox) {
+            accumBounds.union(traceGeo.boundingBox);
+        }
     }
 
     // 2. Build multi-level 3D vias (vertical barrel + top/bottom annular rings + center drill hole)

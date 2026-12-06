@@ -209,6 +209,16 @@ export function drawLabelHalo(
                 ctx.stroke(path2d);
                 ctx.restore();
             }
+        } else if (prims.rects.length > 0) {
+            const r = prims.rects[0];
+            ctx.save();
+            applyVectorTransform(ctx, r.transform);
+            ctx.fillStyle = color;
+            ctx.font = '500 1.38px monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(lb.name, r.x + r.w * 0.5, r.y + r.h * 0.5);
+            ctx.restore();
         }
         ctx.restore();
         return;

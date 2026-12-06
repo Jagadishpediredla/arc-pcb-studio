@@ -1608,6 +1608,465 @@ pub fn preprocess_specctra_dsn(
     Ok(out)
 }
 
+fn dsn_quote_token(s: &str) -> String {
+    if s.is_empty()
+        || s.chars().any(|c| {
+            c.is_ascii_whitespace()
+                || matches!(c, '(' | ')' | '"' | '/' | '+' | '-' | ';' | '~' | '{' | '}' | ':' | '[' | ']')
+        })
+    {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn dsn_sanitize_pin_name(raw: &str, pad_idx: usize) -> String {
+    let mut s: String = raw
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    if s.is_empty() {
+        s = format!("P{}", pad_idx + 1);
+    }
+    s
+}
+
+fn dsn_pin_ref_token(fp_ref: &str, pin_name: &str) -> String {
+    let needs_quote = fp_ref.is_empty()
+        || fp_ref.chars().any(|c| {
+            c.is_ascii_whitespace()
+                || matches!(c, '-' | '(' | ')' | '"' | '/' | '+' | ';')
+        });
+    if needs_quote {
+        format!("\"{}\"-{}", fp_ref.replace('"', "\"\""), pin_name)
+    } else {
+        format!("{}-{}", fp_ref, pin_name)
+    }
+}
+
+/// Pure-Rust Specctra DSN exporter for standalone mode (zero KiCad/Python dependency).
+pub fn export_specctra_dsn_pure_rust(
+    pcb_path: &std::path::Path,
+    dsn_path: &std::path::Path,
+) -> Result<(), String> {
+    let raw = std::fs::read_to_string(pcb_path)
+        .map_err(|e| format!("Failed reading PCB {}: {e}", pcb_path.display()))?;
+    let ast = crate::pcb::sexpr::parse_sexpr(&raw).map_err(|e| e.to_string())?;
+    let board = PcbBoard::from_ast(&ast).map_err(|e| e.to_string())?;
+
+    let mut copper_layers: Vec<(i32, String)> = board
+        .layers
+        .iter()
+        .filter(|l| l.canonical_name.ends_with(".Cu"))
+        .map(|l| (l.ordinal, l.canonical_name.clone()))
+        .collect();
+    copper_layers.sort_by_key(|(ord, _)| *ord);
+    let copper_names: Vec<String> = if copper_layers.is_empty() {
+        vec!["F.Cu".to_string(), "B.Cu".to_string()]
+    } else {
+        copper_layers.into_iter().map(|(_, n)| n).collect()
+    };
+    let last_cu_idx = copper_names.len().saturating_sub(1);
+    let via_ps = format!("Via[0-{last_cu_idx}]_600:300_um");
+
+    let outline_audit = crate::pcb::geometry::BoardGeometryEngine::audit_board_outline(&board);
+    let bb = outline_audit.bounding_box;
+    let (min_x, min_y, max_x, max_y) = if bb.max_x.is_finite() && bb.min_x.is_finite() && bb.max_x > bb.min_x + 1.0 && bb.max_y > bb.min_y + 1.0 {
+        (bb.min_x, bb.min_y, bb.max_x, bb.max_y)
+    } else {
+        let mut x0 = f64::INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        for fp in &board.footprints {
+            x0 = x0.min(fp.x - 5.0);
+            y0 = y0.min(fp.y - 5.0);
+            x1 = x1.max(fp.x + 5.0);
+            y1 = y1.max(fp.y + 5.0);
+        }
+        if x0.is_finite() && x1 > x0 + 1.0 && y1 > y0 + 1.0 {
+            (x0, y0, x1, y1)
+        } else {
+            (0.0, 0.0, 60.0, 45.0)
+        }
+    };
+
+    let mut dsn = String::with_capacity(64 * 1024);
+    dsn.push_str("(pcb \"board.dsn\"\n");
+    dsn.push_str("  (parser\n    (string_quote \")\n    (space_in_quoted_tokens on)\n    (host_cad \"KiCad's Pcbnew\")\n    (host_version \"8.0\")\n  )\n");
+    dsn.push_str("  (resolution um 10)\n  (unit um)\n");
+
+    dsn.push_str("  (structure\n");
+    for (idx, lname) in copper_names.iter().enumerate() {
+        dsn.push_str(&format!(
+            "    (layer {lname}\n      (type signal)\n      (property\n        (index {idx})\n      )\n    )\n"
+        ));
+    }
+    let (bx1, by1, bx2, by2) = (min_x * 1000.0, -min_y * 1000.0, max_x * 1000.0, -max_y * 1000.0);
+    dsn.push_str(&format!(
+        "    (boundary\n      (path pcb 0 {bx1:.1} {by1:.1} {bx2:.1} {by1:.1} {bx2:.1} {by2:.1} {bx1:.1} {by2:.1} {bx1:.1} {by1:.1})\n    )\n"
+    ));
+
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            if pad.pad_type == "np_thru_hole" {
+                let wc = fp.world_pad_center(pad);
+                let diam_mm = pad.drill_diameter.unwrap_or_else(|| pad.width.max(pad.height)).max(0.5);
+                let diam_um = (diam_mm + 0.40) * 1000.0;
+                dsn.push_str(&format!(
+                    "    (keepout \"\" (circle signal {diam_um:.1} {:.1} {:.1}))\n",
+                    wc.x * 1000.0, -wc.y * 1000.0
+                ));
+            }
+        }
+    }
+
+    for z in board.zones.iter().filter(|z| {
+        z.is_keepout && z.outline_pts.len() >= 3 && z.uuid.starts_with("fp_keepout_")
+    }) {
+        let kind = if z.keepout_no_tracks && !z.keepout_no_vias {
+            "wire_keepout"
+        } else if z.keepout_no_vias && !z.keepout_no_tracks {
+            "via_keepout"
+        } else {
+            "keepout"
+        };
+        let coords: String = z
+            .outline_pts
+            .iter()
+            .map(|p| format!("{:.0} {:.0}", p.x * 1000.0, -p.y * 1000.0))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let target_layers: Vec<String> = match z.layer.trim() {
+            "" | "*.Cu" | "signal" => copper_names.clone(),
+            "F&B.Cu" => vec!["F.Cu".to_string(), "B.Cu".to_string()],
+            other => vec![other.to_string()],
+        };
+        for layer_name in target_layers {
+            dsn.push_str(&format!(
+                "    ({kind} \"\" (polygon {layer_name} 0 {coords}))\n"
+            ));
+        }
+    }
+
+    dsn.push_str(&format!("    (via \"{via_ps}\")\n    (control\n      (via_at_smd on)\n    )\n"));
+    dsn.push_str("    (rule\n      (width 200)\n      (clearance 200)\n      (clearance 100 (type smd_smd))\n      (clearance 50 (type smd_to_turn_gap))\n    )\n  )\n");
+
+    let mut fp_entries: Vec<(usize, String, &crate::pcb::model::FootprintSemantic)> = Vec::new();
+    let mut used_refs: HashSet<String> = HashSet::new();
+    for (idx, fp) in board.footprints.iter().enumerate() {
+        let base_ref = fp.reference.trim();
+        let ref_name = if base_ref.is_empty() {
+            format!("REF_{idx}")
+        } else if used_refs.contains(base_ref) {
+            format!("{base_ref}__{idx}")
+        } else {
+            base_ref.to_string()
+        };
+        used_refs.insert(ref_name.clone());
+        fp_entries.push((idx, ref_name, fp));
+    }
+
+    dsn.push_str("  (placement\n");
+    for (idx, ref_name, _) in &fp_entries {
+        dsn.push_str(&format!(
+            "    (component \"IMG_{idx}\"\n      (place {} 0 0 front 0)\n    )\n",
+            dsn_quote_token(ref_name)
+        ));
+    }
+    dsn.push_str("  )\n");
+
+    let mut net_pins: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut padstacks_buf = String::with_capacity(32 * 1024);
+
+    dsn.push_str("  (library\n");
+    for (fp_idx, ref_name, fp) in &fp_entries {
+        dsn.push_str(&format!("    (image \"IMG_{fp_idx}\"\n"));
+        let mut seen_pins: HashSet<String> = HashSet::new();
+        for (pad_idx, pad) in fp.pads.iter().enumerate() {
+            if pad.pad_type == "np_thru_hole" { continue; }
+            let base_pin = dsn_sanitize_pin_name(&pad.number, pad_idx);
+            let pin_name = if seen_pins.contains(&base_pin) {
+                format!("{base_pin}__{pad_idx}")
+            } else {
+                base_pin
+            };
+            seen_pins.insert(pin_name.clone());
+
+            let wc = fp.world_pad_center(pad);
+            let ps_name = format!("PS_{fp_idx}_{pad_idx}");
+            dsn.push_str(&format!(
+                "      (pin \"{ps_name}\" {pin_name} {:.1} {:.1})\n",
+                wc.x * 1000.0, -wc.y * 1000.0
+            ));
+            if pad.net_id > 0 {
+                net_pins.entry(pad.net_id).or_default().push(dsn_pin_ref_token(ref_name, &pin_name));
+            }
+
+            let pad_cu_layers: Vec<&str> = if pad.pad_type == "thru_hole" || pad.layers.iter().any(|l| l == "*.Cu") {
+                copper_names.iter().map(|s| s.as_str()).collect()
+            } else if pad.layers.iter().any(|l| l == "F&B.Cu") {
+                vec!["F.Cu", "B.Cu"]
+            } else {
+                let matched: Vec<&str> = pad.layers.iter().filter(|l| copper_names.iter().any(|cn| cn == *l)).map(|s| s.as_str()).collect();
+                if matched.is_empty() {
+                    if fp.layer == "B.Cu" { vec!["B.Cu"] } else { vec!["F.Cu"] }
+                } else {
+                    matched
+                }
+            };
+
+            let rad = (-pad.rotation).to_radians();
+            let (c, s) = (rad.cos().abs(), rad.sin().abs());
+            let rot_w = (pad.width * c + pad.height * s).max(0.10);
+            let rot_h = (pad.width * s + pad.height * c).max(0.10);
+            let is_circle = pad.shape == "circle" && (rot_w - rot_h).abs() < 0.05;
+
+            padstacks_buf.push_str(&format!("    (padstack \"{ps_name}\"\n"));
+            for &layer in &pad_cu_layers {
+                if is_circle {
+                    let diam_um = (rot_w.max(rot_h) * 1000.0).max(100.0);
+                    padstacks_buf.push_str(&format!("      (shape (circle {layer} {diam_um:.1}))\n"));
+                } else {
+                    let (hw, hh) = ((rot_w * 500.0).max(50.0), (rot_h * 500.0).max(50.0));
+                    padstacks_buf.push_str(&format!("      (shape (rect {layer} {:.1} {:.1} {:.1} {:.1}))\n", -hw, -hh, hw, hh));
+                }
+            }
+            padstacks_buf.push_str("      (attach off)\n    )\n");
+        }
+        dsn.push_str("    )\n");
+    }
+
+    dsn.push_str(&padstacks_buf);
+    dsn.push_str(&format!("    (padstack \"{via_ps}\"\n"));
+    for lname in &copper_names {
+        dsn.push_str(&format!("      (shape (circle {lname} 600))\n"));
+    }
+    dsn.push_str("      (attach off)\n    )\n  )\n");
+
+    dsn.push_str("  (network\n");
+    let profile = crate::pcb::netclass_rules::build_default_profile();
+    let empty_diff: HashSet<String> = HashSet::new();
+    let net_rules = crate::pcb::netclass_rules::resolve_board_net_rules(&board, &profile, None, &empty_diff);
+
+    let mut net_ids: Vec<u32> = board.nets.keys().copied().filter(|&id| id > 0).collect();
+    net_ids.sort_unstable();
+
+    let mut class_map: HashMap<String, (f64, f64, Vec<String>)> = HashMap::new();
+    for nid in net_ids {
+        let Some(ndef) = board.nets.get(&nid) else { continue };
+        let nname = ndef.name.trim();
+        if nname.is_empty() { continue; }
+        let Some(pins) = net_pins.get(&nid) else { continue };
+        if pins.len() < 2 { continue; }
+        let net_tok = dsn_quote_token(nname);
+        dsn.push_str(&format!("    (net {net_tok}\n      (pins {})\n    )\n", pins.join(" ")));
+
+        let (cls_name, w_um, clr_um) = if let Some(rule) = net_rules.get(&nid) {
+            let cname = if rule.class_name.eq_ignore_ascii_case("Default") {
+                "kicad_default".to_string()
+            } else {
+                rule.class_name.clone()
+            };
+            ((cname), (rule.track_width_mm * 1000.0).clamp(180.0, 500.0), (rule.clearance_mm * 1000.0).clamp(150.0, 200.0))
+        } else {
+            ("kicad_default".to_string(), 200.0, 200.0)
+        };
+        class_map.entry(cls_name).or_insert_with(|| (w_um, clr_um, Vec::new())).2.push(net_tok);
+    }
+
+    dsn.push_str(&format!("    (via \"{via_ps}\" \"{via_ps}\" default)\n"));
+    let mut class_keys: Vec<String> = class_map.keys().cloned().collect();
+    class_keys.sort();
+    for cls_name in class_keys {
+        if let Some((w_um, clr_um, ntoks)) = class_map.get(&cls_name) {
+            if ntoks.is_empty() { continue; }
+            dsn.push_str(&format!(
+                "    (class {} {}\n      (circuit\n        (use_via \"{via_ps}\")\n      )\n      (rule\n        (width {:.0})\n        (clearance {:.0})\n      )\n    )\n",
+                dsn_quote_token(&cls_name), ntoks.join(" "), w_um.round(), clr_um.round()
+            ));
+        }
+    }
+    dsn.push_str("  )\n  (wiring\n");
+    for seg in &board.segments {
+        if seg.net_id == 0 { continue; }
+        let Some(ndef) = board.nets.get(&seg.net_id) else { continue };
+        let nname = ndef.name.trim();
+        if nname.is_empty() { continue; }
+        let w_um = (seg.width * 1000.0).clamp(150.0, 2500.0);
+        dsn.push_str(&format!(
+            "    (wire\n      (path {} {:.0} {:.1} {:.1} {:.1} {:.1})\n      (net {})\n      (type route)\n    )\n",
+            seg.layer, w_um, seg.start.x * 1000.0, -seg.start.y * 1000.0, seg.end.x * 1000.0, -seg.end.y * 1000.0, dsn_quote_token(nname)
+        ));
+    }
+    for via in &board.vias {
+        if via.net_id == 0 { continue; }
+        let Some(ndef) = board.nets.get(&via.net_id) else { continue };
+        let nname = ndef.name.trim();
+        if nname.is_empty() { continue; }
+        dsn.push_str(&format!(
+            "    (via \"{via_ps}\" {:.1} {:.1}\n      (net {})\n      (type route)\n    )\n",
+            via.pos.x * 1000.0, -via.pos.y * 1000.0, dsn_quote_token(nname)
+        ));
+    }
+    dsn.push_str("  )\n)\n");
+
+    if let Some(parent) = dsn_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(dsn_path, dsn).map_err(|e| format!("Failed writing DSN {}: {e}", dsn_path.display()))
+}
+
+/// Pure-Rust Specctra SES importer for standalone mode (zero KiCad/Python dependency).
+pub fn import_specctra_ses_pure_rust(
+    pcb_path: &std::path::Path,
+    ses_path: &std::path::Path,
+    output_pcb_path: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    use crate::pcb::model::{Point2D, TrackSegmentSemantic, ViaSemantic};
+    use fr_dsn::sexpr::Sexpr;
+
+    let raw_pcb = std::fs::read_to_string(pcb_path)
+        .map_err(|e| format!("Failed reading PCB {}: {e}", pcb_path.display()))?;
+    let ast = crate::pcb::sexpr::parse_sexpr(&raw_pcb).map_err(|e| e.to_string())?;
+    let board = PcbBoard::from_ast(&ast).map_err(|e| e.to_string())?;
+
+    let mut copper_layers: Vec<(i32, String)> = board
+        .layers
+        .iter()
+        .filter(|l| l.canonical_name.ends_with(".Cu"))
+        .map(|l| (l.ordinal, l.canonical_name.clone()))
+        .collect();
+    copper_layers.sort_by_key(|(ord, _)| *ord);
+    let first_cu = copper_layers.first().map(|(_, n)| n.clone()).unwrap_or_else(|| "F.Cu".to_string());
+    let last_cu = copper_layers.last().map(|(_, n)| n.clone()).unwrap_or_else(|| "B.Cu".to_string());
+
+    let mut net_exact: HashMap<String, u32> = HashMap::new();
+    let mut net_upper: HashMap<String, u32> = HashMap::new();
+    let mut net_bare: HashMap<String, u32> = HashMap::new();
+    for (&nid, ndef) in &board.nets {
+        if nid == 0 { continue; }
+        let nm = ndef.name.trim();
+        if nm.is_empty() { continue; }
+        net_exact.insert(nm.to_string(), nid);
+        let up = nm.to_ascii_uppercase();
+        net_upper.insert(up.clone(), nid);
+        net_bare.entry(up.trim_start_matches('/').to_string()).or_insert(nid);
+    }
+
+    let ses_bytes = std::fs::read(ses_path).map_err(|e| format!("Failed reading SES {}: {e}", ses_path.display()))?;
+    let top = fr_dsn::sexpr::parse(&ses_bytes).map_err(|e| format!("Failed parsing SES {}: {e}", ses_path.display()))?;
+    let session = top.first().and_then(Sexpr::as_list).filter(|l| l.is("session"))
+        .ok_or_else(|| "SES file missing (session ...) root".to_string())?;
+    let routes = session.find("routes").ok_or_else(|| "SES file missing (routes ...) section".to_string())?;
+
+    let mut units_per_mm = 10_000.0_f64;
+    if let Some(res_list) = routes.find("resolution") {
+        let atoms: Vec<_> = res_list.args().iter().filter_map(Sexpr::as_atom).collect();
+        if let (Some(u_atom), Some(r_atom)) = (atoms.first(), atoms.get(1)) {
+            if let Some(res_val) = r_atom.as_num() {
+                let unit_mult = match u_atom.text.to_ascii_lowercase().as_str() {
+                    "um" => 1000.0,
+                    "mm" => 1.0,
+                    "mil" => 1000.0 / 25.4,
+                    "inch" => 1.0 / 25.4,
+                    _ => 1000.0,
+                };
+                if res_val > 0.0 { units_per_mm = unit_mult * res_val; }
+            }
+        }
+    }
+
+    let mut segments: Vec<TrackSegmentSemantic> = Vec::new();
+    let mut vias: Vec<ViaSemantic> = Vec::new();
+    let mut seen_vias: HashSet<(i64, i64, u32)> = HashSet::new();
+    let mut seen_segs: HashSet<((i64, i64), (i64, i64), String, u32)> = HashSet::new();
+
+    if let Some(net_out) = routes.find("network_out") {
+        for net_list in net_out.sublists() {
+            if !net_list.is("net") { continue; }
+            let Some(net_name_atom) = net_list.args().first().and_then(Sexpr::as_atom) else { continue };
+            let raw_name = net_name_atom.text.trim();
+            let up = raw_name.to_ascii_uppercase();
+            let bare = up.trim_start_matches('/');
+            let Some(&net_id) = net_exact.get(raw_name).or_else(|| net_upper.get(&up)).or_else(|| net_bare.get(bare)) else {
+                continue;
+            };
+
+            for item in net_list.sublists() {
+                if item.is("wire") {
+                    for sub in item.sublists() {
+                        if !sub.is("path") { continue; }
+                        let atoms: Vec<_> = sub.args().iter().filter_map(Sexpr::as_atom).collect();
+                        if atoms.len() < 6 { continue; }
+                        let layer = atoms[0].text.clone();
+                        let width_mm = atoms[1].as_num().map(|w| (w / units_per_mm).clamp(0.15, 2.5)).unwrap_or(0.20);
+                        let coords: Vec<f64> = atoms[2..].iter().filter_map(|a| a.as_num()).collect();
+                        let pts: Vec<Point2D> = coords.chunks_exact(2).map(|c| Point2D { x: c[0] / units_per_mm, y: -c[1] / units_per_mm }).collect();
+                        for pair in pts.windows(2) {
+                            let (p1, p2) = (pair[0], pair[1]);
+                            if p1.dist(p2) < 0.002 { continue; }
+                            let k1 = ((p1.x * 1000.0).round() as i64, (p1.y * 1000.0).round() as i64);
+                            let k2 = ((p2.x * 1000.0).round() as i64, (p2.y * 1000.0).round() as i64);
+                            let skey = if k1 <= k2 { (k1, k2, layer.clone(), net_id) } else { (k2, k1, layer.clone(), net_id) };
+                            if seen_segs.insert(skey) {
+                                segments.push(TrackSegmentSemantic {
+                                    uuid: uuid::Uuid::new_v4().to_string(),
+                                    start: p1, end: p2, width: width_mm, layer: layer.clone(), net_id,
+                                });
+                            }
+                        }
+                    }
+                } else if item.is("via") {
+                    let atoms: Vec<_> = item.args().iter().filter_map(Sexpr::as_atom).collect();
+                    if atoms.len() < 3 { continue; }
+                    let ps_name = &atoms[0].text;
+                    let (Some(vx), Some(vy)) = (atoms[1].as_num(), atoms[2].as_num()) else { continue };
+                    let (mx, my) = (vx / units_per_mm, -vy / units_per_mm);
+                    let vkey = ((mx * 1000.0).round() as i64, (my * 1000.0).round() as i64, net_id);
+                    if !seen_vias.insert(vkey) { continue; }
+                    let (mut size_mm, mut drill_mm) = (0.60_f64, 0.30_f64);
+                    if let Some(spec) = ps_name.split('_').find(|part| part.contains(':')) {
+                        if let Some((d_str, h_str)) = spec.split_once(':') {
+                            if let (Ok(d_um), Ok(h_um)) = (d_str.parse::<f64>(), h_str.parse::<f64>()) {
+                                if (300.0..=3000.0).contains(&d_um) { size_mm = (d_um / 1000.0).max(0.45); }
+                                if (150.0..=2000.0).contains(&h_um) { drill_mm = (h_um / 1000.0).max(0.20).min(size_mm - 0.15); }
+                            }
+                        }
+                    }
+                    vias.push(ViaSemantic {
+                        uuid: uuid::Uuid::new_v4().to_string(),
+                        pos: Point2D { x: mx, y: my },
+                        size: size_mm, drill: drill_mm,
+                        layers: (first_cu.clone(), last_cu.clone()),
+                        net_id, is_tented: false,
+                    });
+                }
+            }
+        }
+    }
+
+    if pcb_path != output_pcb_path {
+        if let Some(parent) = output_pcb_path.parent() { let _ = std::fs::create_dir_all(parent); }
+        std::fs::copy(pcb_path, output_pcb_path).map_err(|e| format!("Failed copying PCB: {e}"))?;
+    }
+    let _ = super::native_router::write_segments_and_vias_to_sexpr(output_pcb_path, &segments, &vias, true, None)?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "data": {
+            "pcb_path": output_pcb_path.to_string_lossy(),
+            "imported": true,
+            "track_count": segments.len() + vias.len(),
+            "segments_imported": segments.len(),
+            "vias_imported": vias.len(),
+            "backend": "pure_rust_ses",
+            "requires_independent_drc": true
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

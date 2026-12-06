@@ -60,6 +60,11 @@ fr-engine = { path = "../vendor/arc-ide/src-tauri/crates/fr-engine" }
 fr-io = { path = "../vendor/arc-ide/src-tauri/crates/fr-io" }
 fr-settings = { path = "../vendor/arc-ide/src-tauri/crates/fr-settings" }
 
+# Embedded in-process Power Integrity, IR-Drop & 3D Thermal solver (riehlies/kisi)
+kisi-board = { path = "../vendor/arc-ide/src-tauri/crates/kisi-board" }
+kisi-sparse = { path = "../vendor/arc-ide/src-tauri/crates/kisi-sparse" }
+kisi-pi = { path = "../vendor/arc-ide/src-tauri/crates/kisi-pi" }
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 
@@ -94,6 +99,21 @@ overflow-checks = false
 debug-assertions = false
 
 [profile.dev.package.fr-io]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-board]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-sparse]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-pi]
 opt-level = 3
 overflow-checks = false
 debug-assertions = false

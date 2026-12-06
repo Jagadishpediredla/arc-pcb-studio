@@ -1,9 +1,14 @@
 import { AgentStep, ChatMessage } from '../types';
 
 export interface UpcomingSuggestionItem {
-    title: string;
-    benefit: string;
+    /** Concise 1-2 line plain-text label displayed on the compact suggestion card */
+    text: string;
+    /** Full prompt dispatched when the user clicks the suggestion */
     prompt: string;
+    /** Legacy optional title preserved for backwards compatibility with earlier saved sessions */
+    title?: string;
+    /** Legacy optional benefit preserved for backwards compatibility with earlier saved sessions */
+    benefit?: string;
 }
 
 export const UPCOMING_SUGGESTIONS_STORAGE_KEY = 'arc-enable_intent_suggestions';
@@ -91,38 +96,38 @@ function collectCandidateText(message: ChatMessage): string {
     return chunks.join('\n');
 }
 
-function normalizeWordCountTitle(rawTitle: string): string {
-    const cleaned = (rawTitle || '').replace(/\s+/g, ' ').trim();
+function normalizeCompactText(rawText: string): string {
+    const cleaned = (rawText || '').replace(/\s+/g, ' ').trim();
     if (!cleaned) return '';
-    const words = cleaned.split(' ').filter(Boolean);
-    if (words.length <= 7) return cleaned;
-    return words.slice(0, 6).join(' ');
+    if (cleaned.length <= 120) return cleaned;
+    return cleaned.slice(0, 117).trimEnd() + '...';
 }
 
 function coerceSuggestionObject(entry: any): UpcomingSuggestionItem | null {
     if (!entry) return null;
     if (typeof entry === 'string') {
-        const text = entry.trim();
+        const text = normalizeCompactText(entry);
         if (!text) return null;
         return {
-            title: normalizeWordCountTitle(text),
-            benefit: 'Strengthens system reliability and engineering margin',
-            prompt: text,
+            text,
+            prompt: entry.trim(),
         };
     }
     if (typeof entry !== 'object') return null;
 
+    const rawText = String(entry.text || entry.summary || entry.suggestion || '').trim();
     const rawTitle = String(entry.title || entry.label || entry.action || entry.name || entry.step || '').trim();
     const rawBenefit = String(entry.benefit || entry.reason || entry.why || entry.gain || entry.description || '').trim();
-    const rawPrompt = String(entry.prompt || entry.message || entry.query || entry.command || rawTitle).trim();
+    const rawPrompt = String(entry.prompt || entry.message || entry.query || entry.command || rawText || rawTitle).trim();
 
-    const title = normalizeWordCountTitle(rawTitle || rawPrompt);
-    if (!title || !rawPrompt) return null;
+    const text = normalizeCompactText(rawText || rawTitle || rawPrompt);
+    if (!text || !rawPrompt) return null;
 
     return {
-        title,
-        benefit: rawBenefit || 'Improves electrical stability and build velocity',
+        text,
         prompt: rawPrompt,
+        ...(rawTitle ? { title: rawTitle } : {}),
+        ...(rawBenefit ? { benefit: rawBenefit } : {}),
     };
 }
 
@@ -160,15 +165,17 @@ export function parseUpcomingBlock(rawInner: string): UpcomingSuggestionItem[] {
         if (fallbackItems.length >= 3) break;
         const parts = line.split('|').map((s) => s.trim()).filter(Boolean);
         if (parts.length >= 2) {
+            const text = normalizeCompactText(parts[0]);
             fallbackItems.push({
-                title: normalizeWordCountTitle(parts[0]),
-                benefit: parts[1],
-                prompt: parts[2] || parts[0],
+                text,
+                prompt: parts[2] || parts[1] || parts[0],
+                title: text,
+                ...(parts[2] ? { benefit: parts[1] } : {}),
             });
         } else {
+            const text = normalizeCompactText(line);
             fallbackItems.push({
-                title: normalizeWordCountTitle(line),
-                benefit: 'Advances hardware validation and circuit reliability',
+                text,
                 prompt: line,
             });
         }

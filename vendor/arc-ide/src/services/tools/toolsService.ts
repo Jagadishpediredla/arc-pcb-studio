@@ -3,7 +3,6 @@
  * Based on: microsoft/vscode-copilot-chat/src/extension/tools/common/toolsService.ts
  */
 
-import Ajv, { ValidateFunction } from 'ajv';
 import { ToolName } from './toolNames';
 import { ICopilotTool, ToolRegistry, ToolResult } from './toolRegistry';
 import { transientMemory } from '../agent/TransientMemory';
@@ -17,16 +16,117 @@ export type ToolValidationResult =
     | { valid: false; error: string };
 
 /**
- * Tool definition in OpenAI format (for LLM tool calling)
+ * CSP-safe, zero-eval recursive JSON Schema validator with type coercion.
+ * Avoids AJV's `new Function(...)` code generation which triggers WebView2/Tauri
+ * Content-Security-Policy `EvalError` and dumps inline script sha256 hashes.
  */
+function validateSchemaCspSafe(
+    schema: any,
+    data: any,
+    path = '',
+    errors: string[] = []
+): boolean {
+    if (!schema || typeof schema !== 'object') return true;
+
+    if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+        const ok = schema.anyOf.some((sub: any) => validateSchemaCspSafe(sub, data, path, []));
+        if (!ok) errors.push(`${path || 'input'} does not match any allowed schema`);
+        return ok;
+    }
+    if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+        const ok = schema.oneOf.some((sub: any) => validateSchemaCspSafe(sub, data, path, []));
+        if (!ok) errors.push(`${path || 'input'} does not match expected schema`);
+        return ok;
+    }
+
+    const expectedType = schema.type;
+    if (expectedType === 'object' || (!expectedType && (schema.properties || schema.required))) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            errors.push(`${path || 'input'} must be an object`);
+            return false;
+        }
+        if (Array.isArray(schema.required)) {
+            for (const reqKey of schema.required) {
+                if (data[reqKey] === undefined) {
+                    errors.push(`must have required property '${reqKey}'`);
+                }
+            }
+        }
+        if (schema.properties && typeof schema.properties === 'object') {
+            for (const [propKey, propSchema] of Object.entries<any>(schema.properties)) {
+                if (data[propKey] === undefined) continue;
+                // Coerce primitive types when safe (matching AJV coerceTypes: true)
+                const propType = propSchema?.type;
+                const val = data[propKey];
+                if (propType === 'string' && (typeof val === 'number' || typeof val === 'boolean')) {
+                    data[propKey] = String(val);
+                } else if ((propType === 'number' || propType === 'integer') && typeof val === 'string' && val.trim() !== '') {
+                    const num = Number(val);
+                    if (!Number.isNaN(num)) data[propKey] = num;
+                } else if (propType === 'boolean' && typeof val === 'string') {
+                    if (val === 'true') data[propKey] = true;
+                    else if (val === 'false') data[propKey] = false;
+                }
+                const subPath = path ? `${path}.${propKey}` : propKey;
+                validateSchemaCspSafe(propSchema, data[propKey], subPath, errors);
+            }
+        }
+        return errors.length === 0;
+    }
+
+    if (expectedType === 'array') {
+        if (!Array.isArray(data)) {
+            errors.push(`${path || 'input'} must be an array`);
+            return false;
+        }
+        if (schema.items && typeof schema.items === 'object') {
+            for (let i = 0; i < data.length; i++) {
+                validateSchemaCspSafe(schema.items, data[i], `${path}[${i}]`, errors);
+            }
+        }
+        return errors.length === 0;
+    }
+
+    if (expectedType === 'string' && typeof data !== 'string') {
+        errors.push(`${path || 'input'} must be string`);
+        return false;
+    }
+    if (expectedType === 'number' && (typeof data !== 'number' || Number.isNaN(data))) {
+        errors.push(`${path || 'input'} must be number`);
+        return false;
+    }
+    if (expectedType === 'integer' && (typeof data !== 'number' || !Number.isInteger(data))) {
+        errors.push(`${path || 'input'} must be integer`);
+        return false;
+    }
+    if (expectedType === 'boolean' && typeof data !== 'boolean') {
+        errors.push(`${path || 'input'} must be boolean`);
+        return false;
+    }
+
+    if (Array.isArray(schema.enum) && !schema.enum.includes(data)) {
+        errors.push(`${path || 'input'} must be one of: ${schema.enum.join(', ')}`);
+        return false;
+    }
+    if (typeof data === 'number') {
+        if (typeof schema.minimum === 'number' && data < schema.minimum) {
+            errors.push(`${path || 'input'} must be >= ${schema.minimum}`);
+            return false;
+        }
+        if (typeof schema.maximum === 'number' && data > schema.maximum) {
+            errors.push(`${path || 'input'} must be <= ${schema.maximum}`);
+            return false;
+        }
+    }
+
+    return errors.length === 0;
+}
+
 /**
  * ToolsService - Handles tool invocation and validation
- * Following Copilot pattern: validation with AJV, central invocation
+ * Following Copilot pattern: CSP-safe schema validation, central invocation
  */
 export class ToolsService {
-    private ajv = new Ajv({ coerceTypes: true, allErrors: true });
-    private schemaCache = new Map<string, ValidateFunction>();
-
     /**
      * Validate tool input against its schema
      */
@@ -36,10 +136,10 @@ export class ToolsService {
             return { valid: false, error: `Tool "${toolName}" not found` };
         }
 
-        // Clean input: remove null values to prevent AJV type errors on optional fields
+        // Clean input: remove null values to prevent type errors on optional fields
         let cleanInput = input;
-        if (input && typeof input === 'object') {
-            const obj = { ...input as any };
+        if (input && typeof input === 'object' && !Array.isArray(input)) {
+            const obj = { ...(input as Record<string, unknown>) };
             for (const key of Object.keys(obj)) {
                 if (obj[key] === null) {
                     delete obj[key];
@@ -48,27 +148,12 @@ export class ToolsService {
             cleanInput = obj;
         }
 
-        // Get or compile schema validator
-        let validate = this.schemaCache.get(toolName);
-        if (!validate) {
-            try {
-                validate = this.ajv.compile(tool.inputSchema);
-                this.schemaCache.set(toolName, validate);
-            } catch (e) {
-                console.warn(`[ToolsService] Error compiling schema for ${toolName}:`, e);
-                // If schema compilation fails, allow the input through
-                return { valid: true, input: cleanInput };
-            }
-        }
-
-        // Validate
-        if (validate(cleanInput ?? {})) {
+        const errors: string[] = [];
+        if (validateSchemaCspSafe(tool.inputSchema, cleanInput ?? {}, '', errors)) {
             return { valid: true, input: cleanInput };
         }
 
-        // Format validation errors
-        const errors = validate.errors?.map(e => e.message || `${e.instancePath} is invalid`).join(', ');
-        return { valid: false, error: `Invalid input: ${errors}` };
+        return { valid: false, error: `Invalid input: ${errors.join(', ')}` };
     }
 
     /**

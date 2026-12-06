@@ -36,6 +36,7 @@ export interface BatchPcbOptions {
     knownRefs?: Iterable<string>;
     pcbFootprints?: PcbFootprintMeta[];
     dynamicRefs?: ReadonlySet<string>;
+    pcbBoardBounds?: { min_x: number; max_x: number; min_y: number; max_y: number } | null;
 }
 
 const IGNORED_NODE_NAMES = new Set([
@@ -158,7 +159,28 @@ const NON_COMPONENT_PREFIXES = new Set([
     'POLYGON',
     'TEXT',
     'CHAR',
+    'ESP',
+    'STM',
+    'NRF',
+    'RP',
+    'MCU',
+    'BRD',
+    'DEV',
+    'REV',
+    'HUB',
+    'KIT',
 ]);
+
+/**
+ * KiCad GLB board-level layer suffixes (FR4 substrate, copper pours/traces, pads, vias,
+ * soldermask, solderpaste, board outline). These meshes belong to the PCB substrate/copper
+ * stackup and must NEVER be classified as hoverable/hideable 3D components.
+ */
+function isBoardLayerNodeName(rawName: string): boolean {
+    const base = rawName.trim().replace(/_\d+$/, '');
+    if (!base) return false;
+    return /_(pcb|board|substrate|fr4|copper|cu|f_cu|b_cu|in\d+_cu|pad|pads|via|vias|soldermask|mask|f_mask|b_mask|paste|f_paste|b_paste|edge_cuts|zone|pour|silkscreen)$/i.test(base);
+}
 
 /**
  * Extracts a clean schematic/PCB reference designator (e.g. "U1", "R12", "C4", "J1", "SW1")
@@ -170,6 +192,7 @@ function extractCandidateRefFromNodeName(
 ): { ref: string; isKnown: boolean } | null {
     const trimmed = rawName.trim();
     if (!trimmed || IGNORED_NODE_NAMES.has(trimmed.toUpperCase())) return null;
+    if (isBoardLayerNodeName(trimmed)) return null;
 
     // 1. Direct match against known netlist / PCB footprint references
     if (knownRefsUpper.size > 0) {
@@ -184,9 +207,12 @@ function extractCandidateRefFromNodeName(
                 return { ref: tok, isKnown: true };
             }
         }
+        // When authoritative PCB footprint references are loaded, never invent fake component
+        // refs from unrelated board/project wrapper names (e.g. "ESP32_S3_Motor_RS485_Hub").
+        return null;
     }
 
-    // 2. Heuristic match for standard ECAD reference designators at the start of the node name
+    // 2. Heuristic match for standard ECAD reference designators (fallback only when no PCB metadata exists)
     // e.g. "U1", "U1_1", "U1_ESP32", "R14", "C22_0402", "J3:PinHeader"
     const match = trimmed.match(/^([A-Za-z]{1,4}\d+)(?:$|[_:\-\s./(])/);
     if (!match) return null;
@@ -212,6 +238,12 @@ function findComponentRefName(
     root: THREE.Object3D,
     knownRefsUpper: Set<string>
 ): string | null {
+    // KiCad board-level layer meshes (FR4 substrate, copper pours/traces, pads, vias, soldermask)
+    // are NEVER 3D component bodies even if the project filename starts with an alphanumeric token.
+    if (isBoardLayerNodeName(mesh.name || '')) {
+        return null;
+    }
+
     const chain: THREE.Object3D[] = [];
     let curr: THREE.Object3D | null = mesh;
     while (curr && curr !== root) {
@@ -220,10 +252,23 @@ function findComponentRefName(
     }
 
     let firstHeuristicRef: string | null = null;
-    // Traverse top-down (from highest ancestor under `root` down to `mesh`)
+    // Traverse top-down (from highest ancestor under `root` down to `mesh`),
+    // skipping the single top-level GLB project wrapper group (e.g. `ESP32_S3_Motor_RS485_Hub`).
     for (let i = chain.length - 1; i >= 0; i--) {
-        const nodeName = chain[i]!.name;
+        const node = chain[i]!;
+        if (
+            node.parent === root &&
+            root.children.length === 1 &&
+            !(node instanceof THREE.Mesh) &&
+            node.children.length > 1
+        ) {
+            continue;
+        }
+        const nodeName = node.name;
         if (!nodeName) continue;
+        if (isBoardLayerNodeName(nodeName)) {
+            return null;
+        }
         const parsed = extractCandidateRefFromNodeName(nodeName, knownRefsUpper);
         if (parsed) {
             if (parsed.isKnown) {
@@ -417,6 +462,8 @@ export function batchStaticPcbMeshes(
     const globalBoardBox = new THREE.Box3();
     const substrateBox = new THREE.Box3();
     const fr4SubstrateBox = new THREE.Box3();
+    const boardCoreBox = new THREE.Box3();
+    const refNodeOrigins = new Map<string, THREE.Vector3>();
     const allEntries: MeshEntry[] = [];
 
     let originalDrawCalls = 0;
@@ -444,13 +491,8 @@ export function batchStaticPcbMeshes(
         globalBoardBox.union(worldBox);
 
         const meshName = obj.name || obj.parent?.name || '';
-        const baseMeshName = meshName.replace(/_\d+$/, '');
+        const baseMeshName = meshName.trim().replace(/_\d+$/, '');
         const isCompSilk = /_silk(screen)?$/i.test(baseMeshName);
-        const isFr4BoardMesh =
-            /^board_pcb$/i.test(baseMeshName) ||
-            /_pcb$/i.test(baseMeshName) ||
-            /_soldermask$/i.test(baseMeshName) ||
-            /^soldermask_(top|bot|bottom)$/i.test(baseMeshName);
         const refName = findComponentRefName(obj, root, knownRefsUpper);
         if (refName && !isCompSilk) {
             const existing = componentBoxes.get(refName);
@@ -459,12 +501,16 @@ export function batchStaticPcbMeshes(
             } else {
                 componentBoxes.set(refName, worldBox.clone());
             }
-        } else {
-            if (isFr4BoardMesh) {
-                fr4SubstrateBox.union(worldBox);
+            if (!refNodeOrigins.has(refName)) {
+                const nodePos = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+                if (Math.hypot(nodePos.x, nodePos.z) > 1e-6) {
+                    refNodeOrigins.set(refName, nodePos);
+                }
             }
-            if (!isCompSilk && !/(TOP|BOT|BOTTOM)_SILK/i.test(baseMeshName)) {
-                substrateBox.union(worldBox);
+        } else {
+            substrateBox.union(worldBox);
+            if (!refName && !isCompSilk && /(?:^|_)(pcb|board|substrate|fr4|soldermask|mask|f_mask|b_mask)$/i.test(baseMeshName)) {
+                boardCoreBox.union(worldBox);
             }
         }
 
@@ -513,10 +559,51 @@ export function batchStaticPcbMeshes(
 
     let resolvedScaleX = 0.001;
     let resolvedScaleZ = 0.001;
-    const rawOffX = (substrateBox.min.x + substrateBox.max.x) * 0.5;
-    const rawOffZ = (substrateBox.min.z + substrateBox.max.z) * 0.5;
-    let resolvedOffsetX = Number.isFinite(rawOffX) ? rawOffX : 0;
-    let resolvedOffsetZ = Number.isFinite(rawOffZ) ? rawOffZ : 0;
+    let resolvedOffsetX = 0;
+    let resolvedOffsetZ = 0;
+    let hasExactBoardTransform = false;
+
+    const outlineBox = !boardCoreBox.isEmpty() ? boardCoreBox : substrateBox;
+    const bb = options.pcbBoardBounds;
+    if (
+        bb &&
+        Number.isFinite(bb.min_x) &&
+        Number.isFinite(bb.max_x) &&
+        Number.isFinite(bb.min_y) &&
+        Number.isFinite(bb.max_y) &&
+        bb.max_x - bb.min_x > 0.5 &&
+        bb.max_y - bb.min_y > 0.5 &&
+        !outlineBox.isEmpty()
+    ) {
+        const spanMmX = bb.max_x - bb.min_x;
+        const spanMmY = bb.max_y - bb.min_y;
+        const span3dX = Math.max(outlineBox.max.x - outlineBox.min.x, 1e-6);
+        const span3dZ = Math.max(outlineBox.max.z - outlineBox.min.z, 1e-6);
+        const rawSx = span3dX / spanMmX;
+        const rawSz = span3dZ / spanMmY;
+        let isoScale = (rawSx + rawSz) * 0.5;
+        if (Math.abs(rawSx - 0.001) < 0.00008 && Math.abs(rawSz - 0.001) < 0.00008) {
+            isoScale = 0.001;
+        } else if (Math.abs(rawSx - 1.0) < 0.08 && Math.abs(rawSz - 1.0) < 0.08) {
+            isoScale = 1.0;
+        }
+        resolvedScaleX = isoScale;
+        resolvedScaleZ = isoScale;
+        const outlineCx = (outlineBox.min.x + outlineBox.max.x) * 0.5;
+        const outlineCz = (outlineBox.min.z + outlineBox.max.z) * 0.5;
+        const mmCx = (bb.min_x + bb.max_x) * 0.5;
+        const mmCy = (bb.min_y + bb.max_y) * 0.5;
+        resolvedOffsetX = outlineCx - mmCx * resolvedScaleX;
+        resolvedOffsetZ = outlineCz - mmCy * resolvedScaleZ;
+        if (Math.abs(resolvedOffsetX) < 0.00002) resolvedOffsetX = 0;
+        if (Math.abs(resolvedOffsetZ) < 0.00002) resolvedOffsetZ = 0;
+        hasExactBoardTransform = true;
+    } else {
+        const rawOffX = (outlineBox.min.x + outlineBox.max.x) * 0.5;
+        const rawOffZ = (outlineBox.min.z + outlineBox.max.z) * 0.5;
+        resolvedOffsetX = Number.isFinite(rawOffX) ? rawOffX : 0;
+        resolvedOffsetZ = Number.isFinite(rawOffZ) ? rawOffZ : 0;
+    }
 
     // Fallback spatial matching for footprints in `.kicad_pcb` whose 3D GLTF nodes lacked reference names
     if (pcbFootprints.length > 0 && !globalBoardBox.isEmpty()) {
@@ -529,68 +616,79 @@ export function batchStaticPcbMeshes(
             fpMaxY = Math.max(fpMaxY, fp.y + fp.height * 0.5);
         }
 
-        // Determine scale (meters vs mm) and origin mapping using already-matched components if >= 2 exist
-        let scaleX = 0.001;
-        let scaleZ = 0.001;
-        let offsetX = 0;
-        let offsetZ = 0;
+        let scaleX = resolvedScaleX;
+        let scaleZ = resolvedScaleZ;
+        let offsetX = resolvedOffsetX;
+        let offsetZ = resolvedOffsetZ;
 
-        const matchedPairs: Array<{ fp: PcbFootprintMeta; center3d: THREE.Vector3 }> = [];
-        for (const [ref, box3d] of componentBoxes) {
-            const fp = footprintMap.get(ref);
-            if (fp) {
-                matchedPairs.push({ fp, center3d: box3d.getCenter(new THREE.Vector3()) });
-            }
-        }
-
-        if (matchedPairs.length >= 2) {
-            // Find pair with largest X and Y separation for robust linear mapping
-            let bestDx = 0, bestDy = 0;
-            for (let i = 0; i < matchedPairs.length; i++) {
-                for (let j = i + 1; j < matchedPairs.length; j++) {
-                    const p1 = matchedPairs[i]!;
-                    const p2 = matchedPairs[j]!;
-                    const dx = Math.abs(p2.fp.x - p1.fp.x);
-                    const dy = Math.abs(p2.fp.y - p1.fp.y);
-                    if (dx > bestDx && dx > 2.0) {
-                        bestDx = dx;
-                        scaleX = (p2.center3d.x - p1.center3d.x) / (p2.fp.x - p1.fp.x);
-                    }
-                    if (dy > bestDy && dy > 2.0) {
-                        bestDy = dy;
-                        scaleZ = (p2.center3d.z - p1.center3d.z) / (p2.fp.y - p1.fp.y);
-                    }
+        if (!hasExactBoardTransform) {
+            const matchedPairs: Array<{ fp: PcbFootprintMeta; center3d: THREE.Vector3 }> = [];
+            for (const [ref, box3d] of componentBoxes) {
+                const fp = footprintMap.get(ref);
+                if (fp) {
+                    const nodeOrigin = refNodeOrigins.get(ref);
+                    matchedPairs.push({ fp, center3d: nodeOrigin ? nodeOrigin.clone() : box3d.getCenter(new THREE.Vector3()) });
                 }
             }
-            if (Math.abs(scaleX) < 1e-5) scaleX = Math.abs(scaleZ) > 1e-5 ? Math.abs(scaleZ) : 0.001;
-            if (Math.abs(scaleZ) < 1e-5) scaleZ = Math.abs(scaleX);
-            if (Math.abs(Math.abs(scaleX) - 0.001) < 0.00004) scaleX = Math.sign(scaleX) * 0.001;
-            if (Math.abs(Math.abs(scaleZ) - 0.001) < 0.00004) scaleZ = Math.sign(scaleZ) * 0.001;
-            const oxList = matchedPairs.map((p) => p.center3d.x - p.fp.x * scaleX).sort((a, b) => a - b);
-            const ozList = matchedPairs.map((p) => p.center3d.z - p.fp.y * scaleZ).sort((a, b) => a - b);
-            const midIdx = Math.floor(matchedPairs.length * 0.5);
-            offsetX = oxList[midIdx] ?? 0;
-            offsetZ = ozList[midIdx] ?? 0;
-            if (Math.abs(offsetX) < 0.00025) offsetX = 0;
-            if (Math.abs(offsetZ) < 0.00025) offsetZ = 0;
-        } else {
-            const span3dX = Math.max(substrateBox.max.x - substrateBox.min.x, 1e-4);
-            const spanFpX = Math.max(fpMaxX - fpMinX, 1);
-            const approxScale = span3dX / spanFpX > 0.05 ? 1.0 : 0.001;
-            scaleX = approxScale;
-            scaleZ = approxScale;
-            const center3dX = (substrateBox.min.x + substrateBox.max.x) * 0.5;
-            const center3dZ = (substrateBox.min.z + substrateBox.max.z) * 0.5;
-            const centerFpX = (fpMinX + fpMaxX) * 0.5;
-            const centerFpY = (fpMinY + fpMaxY) * 0.5;
-            offsetX = center3dX - centerFpX * scaleX;
-            offsetZ = center3dZ - centerFpY * scaleZ;
-        }
 
-        resolvedScaleX = scaleX;
-        resolvedScaleZ = scaleZ;
-        resolvedOffsetX = offsetX;
-        resolvedOffsetZ = offsetZ;
+            if (matchedPairs.length >= 2) {
+                // Use median pairwise slopes so one asymmetric connector 3D body cannot skew board scale
+                const sxSamples: number[] = [];
+                const szSamples: number[] = [];
+                for (let i = 0; i < matchedPairs.length; i++) {
+                    for (let j = i + 1; j < matchedPairs.length; j++) {
+                        const p1 = matchedPairs[i]!;
+                        const p2 = matchedPairs[j]!;
+                        const dx = p2.fp.x - p1.fp.x;
+                        const dy = p2.fp.y - p1.fp.y;
+                        if (Math.abs(dx) > 3.0) {
+                            sxSamples.push((p2.center3d.x - p1.center3d.x) / dx);
+                        }
+                        if (Math.abs(dy) > 3.0) {
+                            szSamples.push((p2.center3d.z - p1.center3d.z) / dy);
+                        }
+                    }
+                }
+                sxSamples.sort((a, b) => a - b);
+                szSamples.sort((a, b) => a - b);
+                scaleX = sxSamples.length > 0 ? sxSamples[Math.floor(sxSamples.length * 0.5)]! : 0.001;
+                scaleZ = szSamples.length > 0 ? szSamples[Math.floor(szSamples.length * 0.5)]! : 0.001;
+                if (Math.abs(scaleX) < 1e-5) scaleX = Math.abs(scaleZ) > 1e-5 ? Math.abs(scaleZ) : 0.001;
+                if (Math.abs(scaleZ) < 1e-5) scaleZ = Math.abs(scaleX);
+                const isoMag = (Math.abs(scaleX) + Math.abs(scaleZ)) * 0.5;
+                if (Math.abs(isoMag - 0.001) < 0.0001) {
+                    scaleX = Math.sign(scaleX || 1) * 0.001;
+                    scaleZ = Math.sign(scaleZ || 1) * 0.001;
+                } else if (Math.abs(isoMag - 1.0) < 0.08) {
+                    scaleX = Math.sign(scaleX || 1) * 1.0;
+                    scaleZ = Math.sign(scaleZ || 1) * 1.0;
+                }
+                const oxList = matchedPairs.map((p) => p.center3d.x - p.fp.x * scaleX).sort((a, b) => a - b);
+                const ozList = matchedPairs.map((p) => p.center3d.z - p.fp.y * scaleZ).sort((a, b) => a - b);
+                const midIdx = Math.floor(matchedPairs.length * 0.5);
+                offsetX = oxList[midIdx] ?? 0;
+                offsetZ = ozList[midIdx] ?? 0;
+                if (Math.abs(offsetX) < 0.00002) offsetX = 0;
+                if (Math.abs(offsetZ) < 0.00002) offsetZ = 0;
+            } else {
+                const span3dX = Math.max(outlineBox.max.x - outlineBox.min.x, 1e-4);
+                const spanFpX = Math.max(fpMaxX - fpMinX, 1);
+                const approxScale = span3dX / spanFpX > 0.05 ? 1.0 : 0.001;
+                scaleX = approxScale;
+                scaleZ = approxScale;
+                const center3dX = (outlineBox.min.x + outlineBox.max.x) * 0.5;
+                const center3dZ = (outlineBox.min.z + outlineBox.max.z) * 0.5;
+                const centerFpX = (fpMinX + fpMaxX) * 0.5;
+                const centerFpY = (fpMinY + fpMaxY) * 0.5;
+                offsetX = center3dX - centerFpX * scaleX;
+                offsetZ = center3dZ - centerFpY * scaleZ;
+            }
+
+            resolvedScaleX = scaleX;
+            resolvedScaleZ = scaleZ;
+            resolvedOffsetX = offsetX;
+            resolvedOffsetZ = offsetZ;
+        }
         const absScale = Math.max(Math.abs(scaleX), Math.abs(scaleZ), 1e-4);
 
         for (const fp of pcbFootprints) {

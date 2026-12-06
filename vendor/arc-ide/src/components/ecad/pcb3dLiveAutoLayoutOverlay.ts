@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { EcadLiveBuildSnapshot, PcbFootprintMeta } from '../../stores/ecad/ecadTypes';
 import type { DynamicPartGroupEntry, PcbBoardToWorldTransform } from './pcb3dChoreography';
 import { boardMmToWorld, type InitialAndCurrentPose } from './pcb3dPlacementEngine';
+import { buildContinuousFlatTraceGeometry, type CopperTracePolyline } from './pcb3dTraceRibbonBuilder';
 import { applyLiveFootprintPosesTo3dScene, type Pcb3dFootprintMove } from './pcb3dPlacementOverlays';
 import type { Pcb3dLivePlacementAnimator } from './pcb3dLivePlacementAnimator';
 
@@ -38,53 +39,32 @@ function buildTraceBufferGeometry(
     surfaceY: number,
     layerMatcher: (layer: string) => boolean
 ): THREE.BufferGeometry | null {
-    const safeSurfaceY = Number.isFinite(surfaceY) ? surfaceY : 0;
-    const positions: number[] = [];
-    const absScale = Math.max(Math.abs(boardToWorld.scaleX) || 0, Math.abs(boardToWorld.scaleZ) || 0, 1e-4);
-
+    const polylines: CopperTracePolyline[] = [];
     for (const tr of traces) {
         if (!layerMatcher(tr.layer) || !tr.pts || tr.pts.length < 2) continue;
-        const hw = Math.max(0.12, tr.width) * 0.5 * absScale;
-        for (let i = 0; i < tr.pts.length - 1; i++) {
-            const x0Mm = tr.pts[i]?.[0];
-            const y0Mm = tr.pts[i]?.[1];
-            const x1Mm = tr.pts[i + 1]?.[0];
-            const y1Mm = tr.pts[i + 1]?.[1];
-            if (!Number.isFinite(x0Mm) || !Number.isFinite(y0Mm) || !Number.isFinite(x1Mm) || !Number.isFinite(y1Mm)) {
-                continue;
+        const pointsMm: Array<{ x: number; y: number }> = [];
+        for (const pt of tr.pts) {
+            const x = pt?.[0];
+            const y = pt?.[1];
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+                pointsMm.push({ x, y });
             }
-            const p0 = boardMmToWorld(x0Mm, y0Mm, boardToWorld);
-            const p1 = boardMmToWorld(x1Mm, y1Mm, boardToWorld);
-            const dx = p1.worldX - p0.worldX;
-            const dz = p1.worldZ - p0.worldZ;
-            const len = Math.hypot(dx, dz);
-            if (!Number.isFinite(len) || len < 1e-6) continue;
-            const nx = (-dz / len) * hw;
-            const nz = (dx / len) * hw;
-            const ax = p0.worldX + nx;
-            const az = p0.worldZ + nz;
-            const bx = p0.worldX - nx;
-            const bz = p0.worldZ - nz;
-            const cx = p1.worldX - nx;
-            const cz = p1.worldZ - nz;
-            const dx2 = p1.worldX + nx;
-            const dz2 = p1.worldZ + nz;
-            positions.push(
-                ax, safeSurfaceY, az,
-                bx, safeSurfaceY, bz,
-                cx, safeSurfaceY, cz,
-                ax, safeSurfaceY, az,
-                cx, safeSurfaceY, cz,
-                dx2, safeSurfaceY, dz2
-            );
+        }
+        if (pointsMm.length >= 2) {
+            polylines.push({
+                layer: tr.layer,
+                widthMm: Math.max(0.12, tr.width),
+                closed: false,
+                pointsMm,
+            });
         }
     }
-
-    if (positions.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.computeVertexNormals();
-    return geo;
+    return buildContinuousFlatTraceGeometry({
+        polylines,
+        boardToWorld,
+        surfaceY,
+        minWidthMm: 0.12,
+    });
 }
 
 function resolveSnapshotBoardRect(

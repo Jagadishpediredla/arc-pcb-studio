@@ -31,11 +31,33 @@ export function resolveLocalSrc(src: string): string {
         path = decodeURIComponent(path.slice(7));
     }
 
+    // Expand ~/ or ~\ home-relative paths (e.g. ~/.arc/sessions/<id>/images/snip_*.jpg)
+    if (path.startsWith('~/') || path.startsWith('~\\')) {
+        const homeDir = resolveUserHomeDirSync();
+        if (homeDir) {
+            path = `${homeDir}/${path.slice(2)}`;
+        }
+    }
+
     // Handle relative paths (e.g. ./assets/img.png, images/photo.jpg, media_..., brain/...)
     if (!path.startsWith('/') && !path.match(/^[a-zA-Z]:[/\\]/)) {
         const homeDir = resolveUserHomeDirSync();
-        if (path.includes('media_') || path.includes('user_uploaded')) {
-            const activeSession = typeof window !== 'undefined' ? ((window as any).__arcActiveSessionId__ || localStorage.getItem('arc_active_session_id')) : '';
+        const activeSession = typeof window !== 'undefined'
+            ? ((window as any).__arcActiveSessionId__ || localStorage.getItem('arc_active_session_id') || localStorage.getItem('arc-active-session-id') || '')
+            : '';
+        const cleanRel = path.replace(/^(\.\/|\/)/, '');
+        if (cleanRel.startsWith('images/') || cleanRel.startsWith('snip_')) {
+            const fname = cleanRel.split(/[/\\]/).pop() || cleanRel;
+            if (homeDir && activeSession) {
+                path = `${homeDir}/.arc/sessions/${activeSession}/images/${fname}`;
+            } else if (homeDir) {
+                path = `${homeDir}/.arc/sessions/spec_pico_primary/images/${fname}`;
+            }
+        } else if (cleanRel.startsWith('chat_artifacts/') || cleanRel.startsWith('logs/')) {
+            if (homeDir && activeSession) {
+                path = `${homeDir}/.arc/sessions/${activeSession}/${cleanRel}`;
+            }
+        } else if (path.includes('media_') || path.includes('user_uploaded')) {
             const clean = path.split(/[/\\]/).pop() || path;
             if (homeDir && activeSession) {
                 path = `${homeDir}/.arc/sessions/${activeSession}/user_uploaded/${clean}`;

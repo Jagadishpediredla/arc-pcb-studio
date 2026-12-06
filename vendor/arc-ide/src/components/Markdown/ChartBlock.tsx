@@ -91,36 +91,90 @@ interface NormalizedSpec {
     xKey: string;
     series: NormalizedSeries[];
     data: any[];
+    stacked?: boolean;
+    height?: number;
     // for pie charts
     nameKey?: string;
     valueKey?: string;
 }
 
-function normalize(raw: any): NormalizedSpec {
-    const type = (raw.type || 'line').toLowerCase();
-    const title = raw.title || 'Chart';
+function pickColor(candidate: any, fallbackIndex: number): string {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    if (Array.isArray(candidate)) {
+        const first = candidate.find((c: any) => typeof c === 'string' && c.trim());
+        if (first) return first.trim();
+    }
+    return ARC_COLORS[fallbackIndex % ARC_COLORS.length];
+}
 
-    // ── Option A: Chart.js-style (labels + datasets) ──────────────────────
-    if (Array.isArray(raw.labels) && Array.isArray(raw.datasets)) {
-        const labels: string[] = raw.labels.map(String);
+function normalize(raw: any): NormalizedSpec {
+    const type = String(raw?.type || raw?.chartType || 'line').toLowerCase();
+    const opts = raw?.options && typeof raw.options === 'object' ? raw.options : {};
+    const title = String(
+        raw?.title ||
+        opts?.plugins?.title?.text ||
+        opts?.title?.text ||
+        'Chart'
+    );
+    const description = raw?.description || raw?.subtitle || opts?.plugins?.subtitle?.text;
+    const xLabel = raw?.xLabel || raw?.xAxisLabel || opts?.scales?.x?.title?.text;
+    const yLabel = raw?.yLabel || raw?.yAxisLabel || opts?.scales?.y?.title?.text;
+    const stacked = Boolean(raw?.stacked || opts?.scales?.x?.stacked || opts?.scales?.y?.stacked);
+    const height = typeof raw?.height === 'number' ? raw.height : undefined;
+
+    // ── Option A: Chart.js-style (both flat { labels, datasets } AND standard nested { data: { labels, datasets } }) ──
+    const chartJsRoot = (raw?.data && !Array.isArray(raw.data) && typeof raw.data === 'object' && (Array.isArray(raw.data.labels) || Array.isArray(raw.data.datasets)))
+        ? raw.data
+        : (Array.isArray(raw?.labels) && Array.isArray(raw?.datasets) ? raw : null);
+
+    if (chartJsRoot && Array.isArray(chartJsRoot.datasets)) {
+        const maxLen = chartJsRoot.datasets.reduce((m: number, ds: any) => Math.max(m, Array.isArray(ds?.data) ? ds.data.length : 0), 0);
+        const labels: string[] = Array.isArray(chartJsRoot.labels)
+            ? chartJsRoot.labels.map(String)
+            : Array.from({ length: maxLen }, (_, i) => String(i + 1));
         const data = labels.map((label, i) => {
             const row: any = { _x: label };
-            raw.datasets.forEach((ds: any, di: number) => {
-                const key = ds.label || `series_${di}`;
-                row[key] = Array.isArray(ds.data) ? ds.data[i] ?? null : null;
+            chartJsRoot.datasets.forEach((ds: any, di: number) => {
+                const key = ds?.label || `series_${di}`;
+                const pt = Array.isArray(ds?.data) ? ds.data[i] : null;
+                row[key] = (pt && typeof pt === 'object' && 'y' in pt) ? pt.y : (pt ?? null);
             });
             return row;
         });
-        const series: NormalizedSeries[] = raw.datasets.map((ds: any, di: number) => ({
-            key: ds.label || `series_${di}`,
-            label: ds.label || `Series ${di + 1}`,
-            color: ds.color || ds.borderColor || ds.backgroundColor || ARC_COLORS[di % ARC_COLORS.length],
+        const series: NormalizedSeries[] = chartJsRoot.datasets.map((ds: any, di: number) => ({
+            key: ds?.label || `series_${di}`,
+            label: ds?.label || `Series ${di + 1}`,
+            color: pickColor(ds?.color || ds?.borderColor || ds?.backgroundColor, di),
         }));
         return {
-            type, title,
-            description: raw.description,
-            xLabel: raw.xLabel,
-            yLabel: raw.yLabel,
+            type, title, description, xLabel, yLabel, stacked, height,
+            xKey: '_x',
+            series,
+            data,
+            nameKey: '_x',
+            valueKey: series[0]?.key,
+        };
+    }
+
+    // ── Option A2: Categories/Labels + series[{ name, data: [...] }] (Highcharts/ApexCharts style) ──
+    const catLabels = Array.isArray(raw?.categories) ? raw.categories : (Array.isArray(raw?.labels) ? raw.labels : null);
+    if (catLabels && Array.isArray(raw?.series) && raw.series.some((sr: any) => Array.isArray(sr?.data))) {
+        const labels: string[] = catLabels.map(String);
+        const data = labels.map((label, i) => {
+            const row: any = { _x: label };
+            raw.series.forEach((sr: any, si: number) => {
+                const key = sr?.key || sr?.name || sr?.label || `series_${si}`;
+                row[key] = Array.isArray(sr?.data) ? sr.data[i] ?? null : null;
+            });
+            return row;
+        });
+        const series: NormalizedSeries[] = raw.series.map((sr: any, si: number) => ({
+            key: sr?.key || sr?.name || sr?.label || `series_${si}`,
+            label: sr?.label || sr?.name || sr?.key || `Series ${si + 1}`,
+            color: pickColor(sr?.color, si),
+        }));
+        return {
+            type, title, description, xLabel, yLabel, stacked, height,
             xKey: '_x',
             series,
             data,
@@ -130,20 +184,26 @@ function normalize(raw: any): NormalizedSpec {
     }
 
     // ── Option B: Recharts-native (data array + series defs) ─────────────
-    const data = Array.isArray(raw.data) ? raw.data : [];
-    const xKey = raw.xKey || Object.keys(data[0] || {})[0] || 'x';
+    const data = Array.isArray(raw?.data)
+        ? raw.data
+        : Array.isArray(raw?.points)
+            ? raw.points
+            : Array.isArray(raw?.items)
+                ? raw.items
+                : [];
+    const xKey = raw?.xKey || Object.keys(data[0] || {})[0] || 'x';
 
     let series: NormalizedSeries[] = [];
-    if (Array.isArray(raw.series)) {
+    if (Array.isArray(raw?.series)) {
         series = raw.series.map((s: any, i: number) => ({
             key: s.key || s.name || `series_${i}`,
             label: s.label || s.name || s.key || `Series ${i + 1}`,
-            color: s.color || ARC_COLORS[i % ARC_COLORS.length],
+            color: pickColor(s.color, i),
         }));
     } else {
         // Auto-detect series from data keys (cast required since Set<unknown> in strict TS)
         const allKeys = (Array.from(
-            new Set(data.flatMap(Object.keys))
+            new Set(data.flatMap((row: any) => (row && typeof row === 'object' ? Object.keys(row) : [])))
         ) as string[]).filter(k => k !== xKey);
         series = allKeys.map((k, i) => ({
             key: k,
@@ -153,10 +213,7 @@ function normalize(raw: any): NormalizedSpec {
     }
 
     return {
-        type, title,
-        description: raw.description,
-        xLabel: raw.xLabel,
-        yLabel: raw.yLabel,
+        type, title, description, xLabel, yLabel, stacked, height,
         xKey,
         series,
         data,
@@ -198,6 +255,7 @@ function renderChart(spec: NormalizedSpec, height: number) {
                 {grid}{xAxis}{yAxis}{tooltip}{legend}
                 {series.map(s => (
                     <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color}
+                        stackId={spec.stacked ? 'stack' : undefined}
                         radius={[3, 3, 0, 0]} opacity={0.9} />
                 ))}
             </BarChart>
@@ -615,25 +673,9 @@ export const ChartBlock: React.FC<ChartBlockProps> = ({ raw, className = '', isS
             className={className}
             onTag={handleTag}
         >
-            {isFullscreen && (
-                <div
-                    style={{ height: `${spec.height || 280}px` }}
-                    className="my-2.5 w-full rounded-xl bg-card flex items-center justify-center text-xs text-zinc-500 select-none border-0"
-                    aria-hidden="true"
-                >
-                    <span className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-[16px]">open_in_full</span>
-                        <span>Full Screen Active (Esc to exit)</span>
-                    </span>
-                </div>
-            )}
-            <div className={
-                isFullscreen
-                    ? "fixed inset-2.5 z-[99990] flex flex-col bg-app rounded-2xl overflow-hidden shadow-panel-floating border-0 animate-in fade-in duration-150"
-                    : `group/chartblock my-2.5 flex flex-col w-full bg-transparent border-0 shadow-none transition-all duration-300 ${className}`
-            }>
+            <div className={`group/chartblock my-2.5 flex flex-col w-full bg-transparent border-0 shadow-none transition-all duration-300 ${className}`}>
                 {/* Top Toolbar */}
-                <div className={`flex items-center justify-between py-2 shrink-0 select-none ${isFullscreen ? 'px-6 bg-card shadow-[0_4px_24px_rgba(0,0,0,0.65)]' : 'px-1 bg-transparent'}`}>
+                <div className="flex items-center justify-between py-2 shrink-0 select-none px-1 bg-transparent">
                     <div className="flex items-center gap-2 min-w-0">
                         <span className="material-symbols-outlined text-[15px] text-text-secondary">
                             {icon}
@@ -647,31 +689,56 @@ export const ChartBlock: React.FC<ChartBlockProps> = ({ raw, className = '', isS
                             )}
                         </div>
                     </div>
-                    <div className={isFullscreen ? "opacity-100" : "opacity-0 group-hover/chartblock:opacity-100 transition-opacity duration-200"}>
-                        {Controls(isFullscreen)}
+                    <div className="opacity-0 group-hover/chartblock:opacity-100 transition-opacity duration-200">
+                        {Controls(false)}
                     </div>
                 </div>
 
-                {/* Chart Area Card */}
-                {isFullscreen ? (
-                    <div className="flex-1 flex items-center justify-center p-10 bg-[radial-gradient(ellipse_at_center,_var(--bg-panel)_0%,_var(--bg-app)_100%)] overflow-auto">
-                        <div className="w-full max-w-5xl">
-                            {spec.description && (
-                                <p className="mb-6 text-[11px] text-text-tertiary text-center">{spec.description}</p>
-                            )}
-                            {ChartArea(true)}
-                        </div>
+                {/* Inline Chart Area Card (stays visible in chat even while fullscreen portal is open) */}
+                <div className="w-full rounded-xl overflow-hidden bg-card shadow-[0_8px_24px_rgba(0,0,0,0.55)] border-0 py-3 px-2">
+                    {ChartArea(false)}
+                    <div className="px-2 pt-2 flex items-center gap-2 text-[10px] text-zinc-500 font-sans">
+                        <span>{spec.data.length} data points · {spec.series.length} series</span>
                     </div>
-                ) : (
-                    <div className="w-full rounded-xl overflow-hidden bg-card shadow-[0_8px_24px_rgba(0,0,0,0.55)] border-0 py-3 px-2">
-                        {ChartArea(false)}
-                        {/* Minimal Footer */}
-                        <div className="px-2 pt-2 flex items-center gap-2 text-[10px] text-zinc-500 font-sans">
-                            <span>{spec.data.length} data points · {spec.series.length} series</span>
-                        </div>
-                    </div>
-                )}
+                </div>
             </div>
+
+            {isFullscreen && typeof document !== 'undefined' && createPortal(
+                <div
+                    className="fixed inset-0 z-[99990] flex items-center justify-center bg-black/80 p-3 animate-in fade-in duration-150"
+                    onClick={(e) => { if (e.target === e.currentTarget) setIsFullscreen(false); }}
+                >
+                    <div className="w-full h-full flex flex-col bg-app rounded-2xl overflow-hidden shadow-panel-floating border-0">
+                        <div className="flex items-center justify-between py-3 px-6 shrink-0 select-none bg-card shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="material-symbols-outlined text-[15px] text-text-secondary">
+                                    {icon}
+                                </span>
+                                <div className="min-w-0 flex items-center gap-2">
+                                    <span className="text-[12px] font-semibold text-text-primary truncate tracking-tight">
+                                        {spec.title || 'Chart Analysis'}
+                                    </span>
+                                    {spec.description && (
+                                        <span className="text-[11px] text-zinc-400 truncate">{spec.description}</span>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="opacity-100">
+                                {Controls(true)}
+                            </div>
+                        </div>
+                        <div className="flex-1 flex items-center justify-center p-10 bg-[radial-gradient(ellipse_at_center,_var(--bg-panel)_0%,_var(--bg-app)_100%)] overflow-auto">
+                            <div className="w-full max-w-5xl">
+                                {spec.description && (
+                                    <p className="mb-6 text-[11px] text-text-tertiary text-center">{spec.description}</p>
+                                )}
+                                {ChartArea(true)}
+                            </div>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
         </GenerativeErrorBoundary>
     );
 };

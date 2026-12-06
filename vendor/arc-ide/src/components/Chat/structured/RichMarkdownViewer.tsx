@@ -23,6 +23,7 @@ import {
     tokenizeGenerativeStream,
 } from '../../../utils/generativeUiTokenizer';
 import { normalizeInlineIconTags } from '../../../utils/fileIcons';
+import { sanitizeNonMathDollars } from '../../../utils/markdownMathSanitizer';
 import { markdownComponents } from './markdownComponents';
 import { preprocessMarkdown } from './preprocessMarkdown';
 import { handleTagBlock } from './TableBlock';
@@ -368,7 +369,7 @@ export const RichMarkdownViewer: React.FC<{
                     rehypePlugins={[rehypeKatex]}
                     components={memoizedComponents}
                 >
-                    {normalizeInlineIconTags(part)}
+                    {sanitizeNonMathDollars(normalizeInlineIconTags(part))}
                 </ReactMarkdown>
             );
         });

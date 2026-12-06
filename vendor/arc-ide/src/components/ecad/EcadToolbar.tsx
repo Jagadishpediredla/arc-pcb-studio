@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -480,11 +480,11 @@ export const EcadToolbar: React.FC<EcadToolbarProps> = ({
 
     const handleInspectorToggle = () => {
         const curTab = useEcadStore.getState().inspectorTab;
-        if (isInspectorOpen && curTab === 'git') {
+        if (isInspectorOpen && (curTab === 'git' || curTab === 'sim')) {
             setInspectorTab('components');
             return;
         }
-        if (!isInspectorOpen && curTab === 'git') {
+        if (!isInspectorOpen && (curTab === 'git' || curTab === 'sim')) {
             setInspectorTab('components');
         }
         setInspectorOpen(!isInspectorOpen);
@@ -711,6 +711,7 @@ export const EcadToolbar: React.FC<EcadToolbarProps> = ({
                     )}
                 </div>
 
+                <LayoutGroup id="ecad-toolbar-tabs">
                 <div className="flex items-center bg-panel rounded-xl p-1 gap-1 shrink-0">
                     {tabs.map((tab) => {
                         const active = !splitView && activeTab === tab.id;
@@ -751,6 +752,7 @@ export const EcadToolbar: React.FC<EcadToolbarProps> = ({
                         );
                     })}
                 </div>
+                </LayoutGroup>
             </div>
 
             {/* Right: Optional KiCad Status/Install Tag + Unified Action Block */}

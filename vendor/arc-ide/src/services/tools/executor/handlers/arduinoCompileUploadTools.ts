@@ -16,6 +16,7 @@ import {
   extractCompilerErrors,
   persistAndCapLog
 } from './arduinoHelpers';
+import { mergePersistedBoardOptions } from '../../../arduino/boardConfigSync';
 
 let serialAutoCloseTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -67,11 +68,14 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
         checkedBuildPath = `${sketchDir}/build`;
         if (await localADK.fileExists(checkedBuildPath)) {
           try {
-            const { fs } = await getRealNodeFs();
-            if (fs?.rmSync) {
-              fs.rmSync(checkedBuildPath, { recursive: true, force: true });
-              buildCleaned = true;
-            }
+            const isWin = typeof navigator !== 'undefined'
+              ? /win/i.test(navigator.platform || navigator.userAgent)
+              : (typeof process !== 'undefined' && process.platform === 'win32');
+            const rmCmd = isWin
+              ? `rmdir /S /Q "${checkedBuildPath.replace(/\//g, '\\')}"`
+              : `rm -rf "${checkedBuildPath}"`;
+            await localADK.runShellCommand(rmCmd);
+            buildCleaned = !(await localADK.fileExists(checkedBuildPath));
           } catch {}
         }
         return JSON.stringify({
@@ -118,7 +122,8 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
         });
       }
         
-      const board = requireArg(args, "board") || requireArg(args, "fqbn") || config.selectedBoardFQBN || config.selectedBoard;
+      const rawBoard = requireArg(args, "board") || requireArg(args, "fqbn") || config.selectedBoardFQBN || config.selectedBoard;
+      const board = rawBoard ? mergePersistedBoardOptions(rawBoard, true, 'manage_arduino_sketch') : '';
       
       if (!board) {
         return JSON.stringify({
@@ -130,6 +135,29 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
       }
 
       if (typeof window !== 'undefined' && (window as any).__runCompilerProcess) {
+        if (args?.clean_build || args?.clean || args?.cleanBuild) {
+          try {
+            const cleanSketchDir = projectPath.toLowerCase().endsWith('.ino')
+              ? projectPath.replace(/[\\/][^\\/]+$/, '')
+              : projectPath;
+            // Wipe SuperCache + per-FQBN build cache via native Tauri command so clean_build never hits stale cache
+            await safeInvoke('clean_build_cache', {
+              projectPath: cleanSketchDir,
+              fqbn: board || undefined,
+              cleanGlobal: false,
+            }).catch(() => {});
+            const buildDirToClear = `${cleanSketchDir}/build`;
+            if (await localADK.fileExists(buildDirToClear)) {
+              const isWin = typeof navigator !== 'undefined'
+                ? /win/i.test(navigator.platform || navigator.userAgent)
+                : (typeof process !== 'undefined' && process.platform === 'win32');
+              const rmCmd = isWin
+                ? `powershell -NoProfile -Command "Remove-Item -LiteralPath '${buildDirToClear.replace(/'/g, "''")}' -Recurse -Force -ErrorAction SilentlyContinue"`
+                : `rm -rf "${buildDirToClear}"`;
+              await localADK.runShellCommand(rmCmd);
+            }
+          } catch {}
+        }
         const runRes = await (window as any).__runCompilerProcess('verify', false, {
           sketch: projectPath,
           board,
@@ -167,35 +195,121 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
 
         const isExportAction = Boolean(args?.export_binaries || args?.export_bin || args?.exportBinaries || args?.action === 'export_bin' || args?.action === 'export_binaries' || args?.action === 'export');
         let exportedBinaries: Array<{ file: string; path: string; size_bytes?: number }> = [];
+        let exportDirResolved = '';
         if (runRes.success && isExportAction) {
           try {
-            const sketchDir = projectPath.endsWith('.ino') ? projectPath.replace(/[\\/\\][^\\/\\]+$/, '') : projectPath;
-            const targetBuildDir = args?.output_dir || `${sketchDir}/build`;
-            const resolvedBuildDir = await resolveWorkspacePath(targetBuildDir);
-            const { fs } = await getRealNodeFs();
-            if (fs?.readdirSync && fs?.statSync) {
-              const findBins = (dir: string) => {
-                if (!fs.existsSync(dir)) return;
-                const entries = fs.readdirSync(dir, { withFileTypes: true });
-                for (const e of entries) {
-                  const full = `${dir}/${e.name}`.replace(/\\\\/g, '/');
-                  if (e.isDirectory()) {
-                    findBins(full);
-                  } else if (/\.(bin|hex|elf|uf2)$/i.test(e.name)) {
-                    try {
-                      const stat = fs.statSync(full);
-                      exportedBinaries.push({ file: e.name, path: full, size_bytes: stat.size });
-                    } catch {
-                      exportedBinaries.push({ file: e.name, path: full });
+            const sketchDir = projectPath.endsWith('.ino') ? projectPath.replace(/[\\/][^\\/]+$/, '') : projectPath;
+            const rawOutputDir = args?.output_dir ? String(args.output_dir).trim() : '';
+            const targetBuildDir = rawOutputDir || `${sketchDir}/build`;
+            exportDirResolved = (await resolveWorkspacePath(targetBuildDir)).replace(/\\/g, '/');
+
+            const fqbnBaseParts = String(runRes.fqbn || board || '').split(':').slice(0, 3).filter(Boolean);
+            const fqbnUnderscorePrefix = fqbnBaseParts.length === 3 ? fqbnBaseParts.join('_').toLowerCase() : '';
+            const fqbnDotPrefix = fqbnBaseParts.length === 3 ? fqbnBaseParts.join('.').toLowerCase() : '';
+
+            const pickBestBuildSubdir = async (dirPath: string): Promise<string> => {
+              try {
+                const topEntries = await safeInvoke<Array<{ name: string; isDir?: boolean; is_dir?: boolean; modifiedAt?: number }>>('list_directory', { path: dirPath });
+                if (!Array.isArray(topEntries) || topEntries.length === 0) return dirPath;
+                const dirs = topEntries.filter(e => Boolean(e.isDir ?? e.is_dir) && e.name && !e.name.startsWith('.'));
+                if (dirs.length === 0) return dirPath;
+                const matching = (fqbnUnderscorePrefix || fqbnDotPrefix)
+                  ? dirs.filter(d => {
+                      const lower = d.name.toLowerCase();
+                      return (fqbnUnderscorePrefix && lower.startsWith(fqbnUnderscorePrefix))
+                        || (fqbnDotPrefix && lower.startsWith(fqbnDotPrefix));
+                    })
+                  : [];
+                const pool = matching.length > 0 ? matching : dirs;
+                pool.sort((a, b) => Number(b.modifiedAt || 0) - Number(a.modifiedAt || 0));
+                return `${dirPath}/${pool[0].name}`;
+              } catch {
+                return dirPath;
+              }
+            };
+
+            const collectBinaries = async (dirPath: string, preferNewestSubdir = false): Promise<Array<{ file: string; path: string; size_bytes?: number }>> => {
+              const found: Array<{ file: string; path: string; size_bytes?: number }> = [];
+              if (!dirPath) return found;
+              const scanDir = preferNewestSubdir ? await pickBestBuildSubdir(dirPath) : dirPath;
+              try {
+                const entries = await safeInvoke<Array<{ name: string; path: string; is_dir?: boolean; size?: number }>>('list_files_parallel', {
+                  path: scanDir,
+                  maxDepth: 5,
+                  max_depth: 5
+                });
+                if (Array.isArray(entries)) {
+                  const seen = new Set<string>();
+                  for (const e of entries) {
+                    if (!e.is_dir && /\.(bin|hex|elf|uf2|map)$/i.test(e.name || '')) {
+                      const key = e.name.toLowerCase();
+                      if (seen.has(key)) continue;
+                      seen.add(key);
+                      found.push({
+                        file: e.name,
+                        path: String(e.path || `${scanDir}/${e.name}`).replace(/\\/g, '/'),
+                        ...(typeof e.size === 'number' ? { size_bytes: e.size } : {})
+                      });
                     }
                   }
                 }
-              };
-              findBins(resolvedBuildDir);
+              } catch {}
+              return found;
+            };
+
+            const sourceDir = String(runRes.buildDir || `${sketchDir}/build`).replace(/\\/g, '/');
+            let sourceBins = await collectBinaries(sourceDir, true);
+            if (sourceBins.length === 0 && sourceDir !== `${sketchDir}/build`) {
+              sourceBins = await collectBinaries(`${sketchDir}/build`, true);
             }
-          } catch {}
+            if (sourceBins.length === 0) {
+              // Run explicit export-binaries pass if SuperCache skipped emitting binaries into staging build dir
+              const stagedTarget = await stageArduinoSketchFolderIfNeeded(projectPath);
+              await localADK.compile(stagedTarget, runRes.fqbn || board, {
+                exportBinaries: true,
+                outputDir: exportDirResolved,
+                clean: false
+              });
+              sourceBins = await collectBinaries(exportDirResolved);
+            } else if (rawOutputDir && exportDirResolved.toLowerCase() !== sourceDir.toLowerCase()) {
+              await safeInvoke('create_directory', { path: exportDirResolved }).catch(() => {});
+              const copied: Array<{ file: string; path: string; size_bytes?: number }> = [];
+              const isWin = typeof navigator !== 'undefined' ? /win/i.test(navigator.platform || navigator.userAgent) : (typeof process !== 'undefined' && process.platform === 'win32');
+              if (isWin && sourceBins.length > 0) {
+                const destDirWin = exportDirResolved.replace(/\//g, '\\');
+                const psLines = [
+                  `New-Item -ItemType Directory -Force -Path '${destDirWin.replace(/'/g, "''")}' | Out-Null`,
+                  ...sourceBins.map(b => {
+                    const srcWin = b.path.replace(/\//g, '\\').replace(/'/g, "''");
+                    const dstWin = `${destDirWin}\\${b.file}`.replace(/'/g, "''");
+                    return `Copy-Item -LiteralPath '${srcWin}' -Destination '${dstWin}' -Force`;
+                  })
+                ];
+                const cpRes = await localADK.runShellCommand(psLines.join('; '));
+                if (cpRes.success) {
+                  for (const b of sourceBins) {
+                    copied.push({ file: b.file, path: `${exportDirResolved}/${b.file}`, size_bytes: b.size_bytes });
+                  }
+                }
+              } else {
+                for (const b of sourceBins) {
+                  const destPath = `${exportDirResolved}/${b.file}`;
+                  const cpRes = await localADK.runShellCommand(`cp -f "${b.path}" "${destPath}"`);
+                  if (cpRes.success) {
+                    copied.push({ file: b.file, path: destPath, size_bytes: b.size_bytes });
+                  }
+                }
+              }
+              sourceBins = copied.length > 0 ? copied : sourceBins;
+            }
+            exportedBinaries = sourceBins;
+          } catch (exportErr) {
+            console.warn('[ToolExecutor] export_bin binary collection warning:', exportErr);
+          }
         }
 
+        const isCacheHit = /0ms instant rebuild|SuperCache|Cached binary ready/i.test(cleanCompilerLog);
+        const appBinEntry = exportedBinaries.find(b => /\.ino\.bin$/i.test(b.file));
         const responseObj: any = {
           status: runRes.success ? "success" : "failed",
           success: runRes.success,
@@ -204,10 +318,13 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
           boardName: friendlyBoard,
           fqbn: runRes.fqbn || board,
           duration: runRes.duration,
+          cache_hit: isCacheHit,
           flash: flashData,
+          ...(flashData ? { flash_footprint_bytes: flashData.used } : {}),
+          ...(appBinEntry?.size_bytes ? { app_image_bytes: appBinEntry.size_bytes } : {}),
           ram: ramData,
           log: cleanCompilerLog,
-          ...(exportedBinaries.length > 0 ? { exported_binaries: exportedBinaries } : {})
+          ...(isExportAction ? { output_dir: exportDirResolved || runRes.buildDir, exported_binaries: exportedBinaries } : {})
         };
         return JSON.stringify(responseObj);
       }
@@ -327,7 +444,8 @@ export async function handleArduinoCompileUploadTool(toolName: string, args: any
         });
       }
 
-      const board = requireArg(args, "board") || requireArg(args, "fqbn") || config.selectedBoardFQBN || config.selectedBoard;
+      const rawUploadBoard = requireArg(args, "board") || requireArg(args, "fqbn") || config.selectedBoardFQBN || config.selectedBoard;
+      const board = rawUploadBoard ? mergePersistedBoardOptions(rawUploadBoard, true, 'manage_arduino_sketch') : '';
       let port = requireArg(args, "port");
 
       try {

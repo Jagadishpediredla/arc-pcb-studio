@@ -711,24 +711,24 @@ export async function prepareEcadForCapture(
     store = useEcadStore.getState();
   }
 
-  // Explicit captures resolve against current board/schematic bytes; Rust SHA-256 caches unchanged outputs.
-  if (targetTab === 'schematic' && (filePath || store.schematicSvgs.length === 0) && store.project?.root_sch_path) {
-    await store.renderSchematic();
+  // Explicit captures resolve against current board/schematic bytes in background so captures never flash loading overlays.
+  if (targetTab === 'schematic' && (args.force_render || store.schematicSvgs.length === 0) && store.project?.root_sch_path) {
+    await store.renderSchematic(false, { background: true });
     const renderError = useEcadStore.getState().lastError;
     if (filePath && renderError) throw new Error(`Schematic capture failed: ${renderError}`);
   } else if (targetTab === 'pcb_2d' && store.project?.pcb_path) {
     const has2d = Boolean(store.pcb2dResult?.named_layers && Object.keys(store.pcb2dResult.named_layers).length > 0);
     if (args.force_render || !has2d) {
-      await store.renderPcb2d();
+      await store.renderPcb2d(false, { background: true });
     }
   } else if (targetTab === 'pcb_3d' && store.project?.pcb_path) {
     if (args.force_render || !store.pcb3dGlbPath) {
-      await store.renderPcb3d();
+      await store.renderPcb3d(false, { background: true });
     }
     if (compareMode === '3d_pcb') {
       const has2d = Boolean(store.pcb2dResult?.named_layers && Object.keys(store.pcb2dResult.named_layers).length > 0);
       if (args.force_render || !has2d) {
-        await store.renderPcb2d();
+        await store.renderPcb2d(false, { background: true });
       }
     }
   }
@@ -813,7 +813,7 @@ export async function prepareEcadForCapture(
       }
       useEcadStore.setState({ layerVisibility: nextVis });
       if (missingRendered && store.project?.pcb_path) {
-        await store.renderPcb2d();
+        await store.renderPcb2d(false, { background: true });
       }
     }
   }
@@ -851,7 +851,7 @@ export async function prepareEcadForCapture(
           position_mm: args.position_mm,
           offset_mm: args.offset_mm,
           pan_mm: args.pan_mm,
-          animate: false,
+          animate: true,
           ...(args.camera || {}),
         }
       : undefined;

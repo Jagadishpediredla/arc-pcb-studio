@@ -9,7 +9,16 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
     const startTime = Date.now();
     const requestedTimeout = Number(options.timeoutSec);
     const timeoutMs = Math.min(900, Math.max(15, Number.isFinite(requestedTimeout) ? requestedTimeout : 600)) * 1000;
-    const { userInput, newChat, target } = options;
+    const { newChat, target } = options;
+    const rawUserInput = (options as any).userInput ?? (options as any).message ?? (options as any).prompt ?? '';
+    const userInput = typeof rawUserInput === 'string' ? rawUserInput : String(rawUserInput ?? '');
+    if (!userInput.trim()) {
+        return {
+            status: 'error', session_id: '', project_path: '', user_input: '',
+            total_tool_calls: 0, tool_calls: [], model_response: '', duration_ms: Date.now() - startTime,
+            error: 'Missing required non-empty userInput (or message/prompt) for harness chat turn.',
+        };
+    }
 
     if (typeof localStorage !== 'undefined') {
         localStorage.setItem('arc-onboarding-completed', 'true');
@@ -32,7 +41,7 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
         shoppee: { tileId: 'extensions', view: 'extensions', mode: 'extensions', expectedSessionId: 'spec_shoppee_primary' },
         pico: { tileId: 'circuit', view: 'circuit', mode: 'circuit', expectedSessionId: 'spec_pico_arc_circuit_primary' },
         office: { tileId: 'office', view: 'office', mode: 'office', expectedSessionId: 'spec_office_primary' },
-        main: { tileId: 'code', view: 'code', mode: 'code' },
+        main: { tileId: 'code', view: 'files', mode: 'agent' },
     };
     if (normalizedTarget && targetMap[normalizedTarget]) {
         const tm = targetMap[normalizedTarget];
@@ -51,9 +60,14 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
         await new Promise(r => setTimeout(r, 300));
     }
 
-    if (newChat && (!normalizedTarget || normalizedTarget === 'main')) {
-        window.dispatchEvent(new CustomEvent('arc-new-chat', { detail: { preserveCommandPanel: true } }));
-        await new Promise(r => setTimeout(r, 600));
+    if (newChat) {
+        if (!normalizedTarget || normalizedTarget === 'main') {
+            window.dispatchEvent(new CustomEvent('arc-new-chat', { detail: { preserveCommandPanel: true } }));
+            await new Promise(r => setTimeout(r, 600));
+        } else if (typeof (window as any).__arcHarness__?.clearChat === 'function') {
+            await (window as any).__arcHarness__.clearChat(normalizedTarget);
+            await new Promise(r => setTimeout(r, 500));
+        }
     }
 
     const hasChatElements = () => Boolean(document.querySelector('#chat-send-button') || document.querySelector('#chat-input-box'));
@@ -135,10 +149,13 @@ export async function executeHarnessChatTurn(options: HarnessChatInputOptions): 
         };
     }
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-        const receipt = await readHarnessChatTurn({ userInput, sessionId, projectPath, startTime, exact: true });
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const liveSessionId = expectedSessionId
+            || (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
+            || sessionId;
+        const receipt = await readHarnessChatTurn({ userInput, sessionId: liveSessionId, projectPath, startTime, exact: true });
         if ((receipt as any).status !== 'not_found' && (receipt.turn_slice?.total_messages || 0) > 1) return receipt;
-        await new Promise(resolve => setTimeout(resolve, 250));
+        await new Promise(resolve => setTimeout(resolve, 300));
     }
     return {
         ...busyResult(),
@@ -159,9 +176,7 @@ export async function readHarnessChatTurn({
         || (typeof window !== 'undefined' ? (window as any).__arcActiveSessionId__ : '')
         || (typeof localStorage !== 'undefined' ? (localStorage.getItem('arc-active-session-id') || localStorage.getItem('activeSessionId') || '') : '');
     const finalProjectPath = projectPath || (typeof window !== 'undefined' ? (window as any).__arcActiveProjectPath__ || localStorage.getItem('arc-project-path') || '' : '');
-    const sessionFile = targetSessionId.startsWith('spec_')
-        ? `~/.arc/sessions/${targetSessionId}/messages.json`
-        : `${finalProjectPath}/.adk/sessions/${targetSessionId}/messages.json`;
+    const sessionFile = `~/.arc/sessions/${targetSessionId}/messages.json`;
 
     let messages: any[] = [];
     try {

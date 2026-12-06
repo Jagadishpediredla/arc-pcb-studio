@@ -465,7 +465,22 @@ fn lint_and_compile_locked(
     let sch_dir = root_sch.parent().unwrap_or_else(|| Path::new("."));
     let mut target_files: Vec<PathBuf> = vec![root_sch.clone()];
     for s in &doc.sheets {
-        target_files.push(sch_dir.join(&s.filename));
+        let cp = sch_dir.join(&s.filename);
+        if !target_files.contains(&cp) {
+            target_files.push(cp);
+        }
+    }
+    // Include any previously auto-paginated child sheets (sheet_*.kicad_sch) so rewriting kicad.json
+    // NEVER collides with stale sub-sheets ("Reference already exists").
+    if let Ok(entries) = fs::read_dir(sch_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                if fname.starts_with("sheet_") && fname.ends_with(".kicad_sch") && !target_files.contains(&p) {
+                    target_files.push(p);
+                }
+            }
+        }
     }
 
     // Snapshot existing placed component positions, angles, and block bounds BEFORE rebuilding

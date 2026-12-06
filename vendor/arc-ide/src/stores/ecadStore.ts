@@ -1,6 +1,8 @@
 import { createEcadPcb3dPlacementActions } from "./ecad/ecadPcb3dPlacementActions";
 import { create } from 'zustand';
 import { isTauriRuntime, tauriInvoke } from '../services/ipc/tauriClient';
+import { ALL_POWER_RAILS_KEY, ALL_SIGNAL_NETS_KEY, type PowerThermalSimResult, type RailOverrideInput } from '../components/ecad/pcb3dPowerThermalTypes';
+import { augmentPowerThermalWithSignals } from '../components/ecad/pcb3dSignalAnalyzer';
 import { EcadActiveTab, EcadNetlistData, EcadStoreState, Pcb2dRotationDeg, Pcb2dSideMode, PcbCopperLayersMode, PcbLayerPresetId, PcbPlacementDensityMode, PcbPlacementSideMode } from './ecad/ecadTypes';
 import {
     clearSavedEcadSession,
@@ -110,6 +112,16 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
     pcb3dShowParts: true,
     pcb3dShowCopper: true,
     pcb3dDimOthers: true,
+    pcbSimDomain: 'power',
+    pcbSimMode: 'thermal',
+    pcbSimResult: null,
+    pcbSimLoading: false,
+    pcbSimError: null,
+    pcbSimRailNet: null,
+    pcbSimSignalFilter: 'all',
+    pcbSimSignalNet: ALL_SIGNAL_NETS_KEY,
+    pcbSimLoadOverrides: {},
+    pcbSimAirflowMS: 0,
     pcbPlacementSideMode: getInitialPlacementSideMode(),
     pcbPlacementDensityMode: getInitialPlacementDensityMode(),
     pcbCopperLayersMode: getInitialCopperLayersMode(),
@@ -359,6 +371,103 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
 
     setInspectorTab: (tab) => set({ inspectorTab: tab, isInspectorOpen: true }),
     setInspectorOpen: (open) => set({ isInspectorOpen: open }),
+    setPcbSimDomain: (domain) =>
+        set((state) => {
+            const isSigMode = state.pcbSimMode.startsWith('sig_');
+            const nextMode =
+                domain === 'signals'
+                    ? isSigMode
+                        ? state.pcbSimMode
+                        : 'sig_buses'
+                    : isSigMode
+                      ? 'thermal'
+                      : state.pcbSimMode;
+            return { pcbSimDomain: domain, pcbSimMode: nextMode };
+        }),
+    setPcbSimMode: (mode) =>
+        set({
+            pcbSimMode: mode,
+            pcbSimDomain: mode.startsWith('sig_') ? 'signals' : 'power',
+        }),
+    setPcbSimRailNet: (net) => set({ pcbSimRailNet: net }),
+    setPcbSimSignalFilter: (role) => set({ pcbSimSignalFilter: role }),
+    setPcbSimSignalNet: (net) => set({ pcbSimSignalNet: net }),
+    setPcbSimLoadOverride: (net, amps, autoRun = true) => {
+        const next = { ...get().pcbSimLoadOverrides, [net]: amps };
+        set({ pcbSimLoadOverrides: next });
+        if (autoRun) void get().runPcbPowerThermalSim(next, get().pcbSimAirflowMS);
+    },
+    togglePcbSimAirflow: (autoRun = true) => {
+        const nextAir = get().pcbSimAirflowMS > 0 ? 0 : 1.5;
+        set({ pcbSimAirflowMS: nextAir });
+        if (autoRun) void get().runPcbPowerThermalSim(get().pcbSimLoadOverrides, nextAir);
+    },
+    runPcbPowerThermalSim: async (overridesMap, airflow) => {
+        const pcbPath = get().project?.pcb_path;
+        if (!pcbPath || !isTauriRuntime()) {
+            set({ pcbSimError: 'Open a KiCad PCB project to simulate', pcbSimLoading: false });
+            return;
+        }
+        const effectiveOverrides = overridesMap ?? get().pcbSimLoadOverrides;
+        const effectiveAirflow = airflow ?? get().pcbSimAirflowMS;
+        set({ pcbSimLoading: true, pcbSimError: null });
+        try {
+            const railOverrides: RailOverrideInput[] = Object.entries(effectiveOverrides)
+                .filter(([, amps]) => Number.isFinite(amps) && amps > 0)
+                .map(([net, totalLoadA]) => ({ net, totalLoadA }));
+            let res = await tauriInvoke<PowerThermalSimResult>('ecad_simulate_pcb_power_thermal', {
+                request: {
+                    pcbPath,
+                    ambientC: 25,
+                    airflowMS: effectiveAirflow,
+                    vertical: false,
+                    railOverrides,
+                },
+            });
+            if (!Array.isArray(res.signals)) {
+                try {
+                    const pcbText = await tauriInvoke<string>('read_file', { path: pcbPath });
+                    if (typeof pcbText === 'string' && pcbText.length > 0) {
+                        res = augmentPowerThermalWithSignals(pcbText, res);
+                    }
+                } catch {
+                    // Fallback signal analysis skipped if file read unavailable
+                }
+            }
+            const prevRail = get().pcbSimRailNet;
+            const nextRail =
+                prevRail === ALL_POWER_RAILS_KEY || (prevRail && res.rails.some((r) => r.net === prevRail))
+                    ? prevRail
+                    : res.rails.find((r) => !r.ground)?.net ?? res.rails[0]?.net ?? null;
+            const prevSig = get().pcbSimSignalNet;
+            const sigs = res.signals ?? [];
+            const nextSig =
+                prevSig === ALL_SIGNAL_NETS_KEY || (prevSig && sigs.some((s) => s.net === prevSig))
+                    ? prevSig
+                    : ALL_SIGNAL_NETS_KEY;
+            set({
+                pcbSimResult: res,
+                pcbSimRailNet: nextRail,
+                pcbSimSignalNet: nextSig,
+                pcbSimLoading: false,
+            });
+        } catch (err) {
+            set({
+                pcbSimError: err instanceof Error ? err.message : String(err),
+                pcbSimLoading: false,
+            });
+        }
+    },
+    resetPcbSimState: () =>
+        set({
+            pcbSimResult: null,
+            pcbSimError: null,
+            pcbSimLoading: false,
+            pcbSimRailNet: null,
+            pcbSimSignalFilter: 'all',
+            pcbSimSignalNet: ALL_SIGNAL_NETS_KEY,
+            pcbSimLoadOverrides: {},
+        }),
     setLayerPanelOpen: (open) => set({ isLayerPanelOpen: open }),
     setSplitView: (split) => {
         set({ splitView: split });
@@ -640,6 +749,13 @@ export const useEcadStore = create<EcadStoreState>((set, get) => ({
             pcb3dRevision: '',
             pcb3dXray: false,
             pcb3dShowParts: true,
+            pcbSimResult: null,
+            pcbSimError: null,
+            pcbSimLoading: false,
+            pcbSimRailNet: null,
+            pcbSimSignalFilter: 'all',
+            pcbSimSignalNet: ALL_SIGNAL_NETS_KEY,
+            pcbSimLoadOverrides: {},
             autoLayoutProgress: null,
             liveBuildSnapshot: null,
             lastAutoLayoutTimings: null,

@@ -138,20 +138,19 @@ export const SYSTEM_ACTIONS: SystemActionDef[] = [
     • Persistent State: 'window.ARC.saveState({ ... })' / 'window.ARC.state' restores slider values, toggle positions, and variables across reloads.
 - In-Panel Scripting & Data Analysis: Run client-side algorithms (FFTs, moving average filters, calibrations, PID loop graphs) in-browser, plotting computed results live without external dependencies.
 
-3. Three.js (3JS) & Real-Time Visualization:
-- Supports Three.js 3D rendering (WebGL canvas), Chart.js, HTML5 Canvas, and SVG gauges.
-- Animate 3D digital twins (e.g. robotic arm kinematics, IMU orientation quaternions) directly from live USBP stream packets.
+3. Mandatory Skill Consultation & Visual-First Cockpit Craft (CRITICAL):
+- ALWAYS read '~/.arc/skills/control_panel/SKILL.md' FIRST before creating or editing any Control Panel HTML.
+- VISUAL-FIRST INSTRUMENT COCKPIT (NOT TEXT BOXES): Lead with a real graphical hero — an interactive Three.js 3D hardware digital twin (Three.js r128 + OrbitControls auto-inject when 'THREE' is referenced; use '{ alpha: true }') OR a custom 2D vector schematic, paired with SVG radial arc gauges and a compact dual-trace Canvas oscilloscope. NEVER generate walls of empty rectangular text boxes, raw snake_case variable labels ('free_heap_kb', 'jitter_us'), or empty full-width chart boxes.
+- PROPER SWITCH & CONTROL SEMANTICS:
+    • Binary On/Off states (LED, Relay, Power, Arm) -> ONE SINGLE tactile toggle switch ('role="switch"'). NEVER create two separate On/Off buttons side-by-side!
+    • Multi-state modes (Auto/Manual, Low/Med/High) -> ONE compact segmented control.
+    • Continuous values (Period, PWM, Gain) -> precision slider or rotary dial with filled progress track and compact preset micro-ticks.
+    • Momentary actions (Ping, Zero, Reset) -> compact natural-width buttons ('height: 32px; width: auto'), never giant full-width buttons.
+- STRICTLY NO SERIAL LOG IN CONTROL PANEL: Never embed a 'SERIAL LOG', console, or terminal box inside the Control Panel — Arc IDE already has a dedicated Serial Monitor. Show command/ping feedback visually (pulse ring, live LED/3D state).
 
 4. Theme-Native UI & Aesthetics (ZERO Hardcoded Colors — Mandatory):
-- Read '~/.arc/skills/control_panel/SKILL.md' for the full semantic token table and skeleton.
-- ZERO HARDCODED HEX/RGB COLORS: Never write '#090B0E', '#12151D', '#161B24', '#2563EB', or '#FFFFFF'. Always set '<html lang="en" data-arc-theme-aware>' and style exclusively with semantic tokens (CSS 'var(--arc-*)' OR auto-parsed symbolic strings '{{arc.*}}'):
-    • Surfaces: '--arc-surface-0' (backdrop), '--arc-surface-1' (panel), '--arc-surface-2' (card), '--arc-surface-3' (control), '--arc-input'.
-    • Brand Triad: '--arc-primary' (primary action/series 1 + '--arc-on-primary'), '--arc-secondary' (accent 2/series 2), '--arc-tertiary' (accent 3/series 3), plus '-hover' and '-soft' variants.
-    • Text: '--arc-text-1' (headings/KPIs), '--arc-text-2' (1–3 word labels), '--arc-text-3' (captions/ticks).
-    • Hardware Status: '--arc-success', '--arc-warning', '--arc-danger', '--arc-info' (plus '-soft').
-    • Canvas / Chart.js / Three.js: Read live colors via 'window.ARC.theme' and subscribe to 'window.ARC.onThemeChange(t => ...)' so visuals recolor live when the user switches themes in Settings. Always pass '{ alpha: true }' to Three.js WebGLRenderer.
-- Strictly Borderless Opaque Cards: 'border: none; background: var(--arc-surface-2); border-radius: var(--arc-radius-card, 12px); box-shadow: var(--arc-card-shadow);'.
-- Ultra-Minimal Copy: Concise 1–3 word labels ('Target RPM', 'Inflow Valve', 'Live Current'), 'font-variant-numeric: tabular-nums' on telemetry readouts, zero helper blurbs.
+- ZERO HARDCODED HEX/RGB COLORS: Never write '#090B0E', '#12151D', '#161B24', '#2563EB', or '#FFFFFF'. Always set '<html lang="en" data-arc-theme-aware>' and style exclusively with semantic tokens ('--arc-surface-0..3', '--arc-input', '--arc-primary/secondary/tertiary', '--arc-text-1..3', '--arc-success/warning/danger', '--arc-card-shadow') plus 'window.ARC.theme' / 'window.ARC.onThemeChange(t => ...)' for Canvas & Three.js.
+- Strictly Borderless Opaque Cards ('border: none; border-radius: var(--arc-radius-card, 12px); box-shadow: var(--arc-card-shadow);') with concise 1–2 word human labels and 'tabular-nums'.
 
 5. Supporting Documentation (Read on-demand via 'read_file'):
 - '~/.arc/skills/control_panel/SKILL.md' (Complete Control Panel theme tokens, JS live theme API & native skeleton)

@@ -43,7 +43,7 @@ export class ToolSuggest {
         },
         {
             domain: 'HARDWARE_DEBUG',
-            keywords: /\b(logic analyzer|oscilloscope|probe|serial port|baudrate|baud|logic probe|signal trace|hardware debug|crash log|kernel panic|stack trace|pin voltage|multimeter)\b/i,
+            keywords: /\b(logic analyzer|oscilloscope|logic probe|signal trace|hardware debug|crash log|kernel panic|stack trace|pin voltage|multimeter)\b/i,
             tools: ['debug_probe', 'debug_profile', 'manage_serial', 'arduino_cli']
         },
         {

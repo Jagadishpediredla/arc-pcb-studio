@@ -40,15 +40,10 @@ export async function handleFileSearchTreeTool(toolName: string, args: any): Pro
   switch (toolName) {
     case 'list_dir': {
       const requestedPath = requireArg(args, 'directory_path', 'dir_path', 'path', 'dir', 'folder', 'target_path', 'directory') || '.';
-      const resolvedPath = await resolveWorkspacePath(requestedPath);
+      const resolvedPath = await resolveWorkspacePath(requestedPath, { checkVaultFallback: false });
       if (!resolvedPath) return "Error: list_dir requires directory_path.";
       if (isBlockedReadPath(resolvedPath)) {
         return `Error: list_dir cannot access special device path '${requestedPath || resolvedPath}'.`;
-      }
-
-      const metadata = await localADK.getFileReadMetadata(resolvedPath);
-      if (metadata?.exists && !metadata.is_dir) {
-        return `Error: Path '${requestedPath}' is a file, not a directory. [SUGGESTION]: Use read_file(path: '${requestedPath}') to inspect its contents.`;
       }
 
       const recursive = Boolean(args?.recursive ?? args?.deep ?? false);
@@ -63,12 +58,28 @@ export async function handleFileSearchTreeTool(toolName: string, args: any): Pro
 
       let allEntries: any[] = [];
       try {
-        const files = await safeInvoke<any[]>("list_files_parallel", {
-          path: resolvedPath,
-          maxDepth,
-          max_depth: maxDepth,
+        const [files, metaEntries] = await Promise.all([
+          safeInvoke<any[]>("list_files_parallel", {
+            path: resolvedPath,
+            maxDepth,
+            max_depth: maxDepth,
+          }),
+          maxDepth === 1
+            ? safeInvoke<Array<{ name: string; modifiedAt?: number }>>("list_directory", { path: resolvedPath }).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const mtimeMap = new Map<string, number>();
+        if (Array.isArray(metaEntries)) {
+          for (const m of metaEntries) {
+            if (m?.name && typeof m.modifiedAt === "number" && m.modifiedAt > 0) {
+              mtimeMap.set(m.name.toLowerCase(), m.modifiedAt);
+            }
+          }
+        }
+        allEntries = (Array.isArray(files) ? files : []).map((f: any) => {
+          const mtime = f?.name ? mtimeMap.get(String(f.name).toLowerCase()) : undefined;
+          return mtime ? { ...f, modifiedAt: mtime } : f;
         });
-        allEntries = Array.isArray(files) ? files : [];
       } catch (invokeErr: any) {
         const errStr = String(invokeErr?.message || invokeErr || "");
         if (errStr.includes("not exist") || errStr.includes("cannot find")) {
@@ -151,7 +162,8 @@ export async function handleFileSearchTreeTool(toolName: string, args: any): Pro
             name: e.name,
             size: e.size,
             is_dir: e.is_dir,
-            extension: e.extension || ''
+            extension: e.extension || '',
+            ...(typeof e.modifiedAt === 'number' ? { mtime_ms: e.modifiedAt, modified_at: new Date(e.modifiedAt).toISOString() } : {})
           })),
           total_entries: filteredEntries.length,
           offset,

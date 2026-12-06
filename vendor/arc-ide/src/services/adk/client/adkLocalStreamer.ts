@@ -168,7 +168,7 @@ export class AdkLocalStreamer {
                         if (primaryPcb.has(tool.name) && !domainTools.some(existing => existing.name === tool.name)) domainTools.push(tool);
                     }
                     if (/\bschematic[-\s]+only\b/i.test(userPrompt)) {
-                        picoStageContext = 'Fast schematic flow: call deep_web_search({ mode: "circuit_design", query }) ONCE -> write others/circuit/kicad.json directly with write_file (system auto-downloads missing KiCad CDN libraries/footprints, validates in parallel, and compiles .kicad_sch) -> run ecad_run_erc({ sch_path, auto_repair: true }) and ecad_snip_view.';
+                        picoStageContext = 'Fast schematic flow: call deep_web_search({ mode: "circuit_design", query }) ONCE -> write the active kicad_json path (project-root kicad.json for standalone circuits, or others/circuit/kicad.json inside firmware workspaces) directly with write_file (system auto-downloads missing KiCad CDN libraries/footprints, validates in parallel, and compiles .kicad_sch) -> run ecad_run_erc({ sch_path, auto_repair: true }) and ecad_snip_view.';
                     }
                 }
                 if (requestedStage) {

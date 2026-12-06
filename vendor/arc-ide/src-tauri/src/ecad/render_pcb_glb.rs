@@ -5,6 +5,7 @@
 
 use super::render_glb_binary::{ExtractedPrimitive, GlbWriter};
 use super::render_glb_earcut::{clip_rect_to_convex_poly, simplify_zone_poly, subtract_rects_from_bounds, MeshBuilder};
+use super::render_pcb_glb_traces::{push_continuous_copper_traces, TraceSegInput};
 use super::render_glb_models::{extract_footprint_instances, load_or_build_model_assets};
 use crate::pcb::model::PcbSemanticModel;
 use crate::pcb::sexpr::{parse_sexpr, SExprNode};
@@ -52,13 +53,21 @@ pub async fn render_native_pcb_glb(cli_path: &str, pcb_path: &Path, out_glb: &Pa
     fr4_mesh.push_prism(&outline, 0.0, core_top, true, true, true);
 
     let mut copper_mesh = MeshBuilder::default();
+    let mut f_cu_segs: Vec<TraceSegInput> = Vec::new();
+    let mut b_cu_segs: Vec<TraceSegInput> = Vec::new();
     for seg in &model.segments {
-        let is_bot = seg.layer == "B.Cu";
-        if !is_bot && seg.layer != "F.Cu" {
-            continue;
+        let item = TraceSegInput {
+            x1: seg.start.x,
+            y1: seg.start.y,
+            x2: seg.end.x,
+            y2: seg.end.y,
+            width: seg.width,
+        };
+        if seg.layer == "B.Cu" {
+            b_cu_segs.push(item);
+        } else if seg.layer == "F.Cu" {
+            f_cu_segs.push(item);
         }
-        let (y0, y1) = if is_bot { (-cu_h, 0.0) } else { (core_top, core_top + cu_h) };
-        copper_mesh.push_capsule(seg.start.x, seg.start.y, seg.end.x, seg.end.y, seg.width, y0, y1, None);
     }
     for arc in ast.find_children("arc") {
         let layer = child_str(arc, "layer").unwrap_or("F.Cu");
@@ -71,11 +80,13 @@ pub async fn render_native_pcb_glb(cli_path: &str, pcb_path: &Path, out_glb: &Pa
         let pm = child_xy(arc, "mid");
         let p1 = child_xy(arc, "end");
         let pts = sample_arc_3pt(p0, pm, p1, 10);
-        let (y0, y1) = if is_bot { (-cu_h, 0.0) } else { (core_top, core_top + cu_h) };
+        let target = if is_bot { &mut b_cu_segs } else { &mut f_cu_segs };
         for w in pts.windows(2) {
-            copper_mesh.push_capsule(w[0].0, w[0].1, w[1].0, w[1].1, width, y0, y1, None);
+            target.push(TraceSegInput { x1: w[0].0, y1: w[0].1, x2: w[1].0, y2: w[1].1, width });
         }
     }
+    push_continuous_copper_traces(&mut copper_mesh, &f_cu_segs, core_top, core_top + cu_h);
+    push_continuous_copper_traces(&mut copper_mesh, &b_cu_segs, -cu_h, 0.0);
     for z in model.zones.iter().filter(|z| !z.is_keepout) {
         let is_bot = z.layer == "B.Cu";
         if !is_bot && z.layer != "F.Cu" {

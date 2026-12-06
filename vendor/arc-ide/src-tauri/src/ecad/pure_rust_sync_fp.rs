@@ -247,6 +247,24 @@ pub(crate) fn resolve_kicad_mod_path(
             return Some(found);
         }
     }
+    let mut alt_names: Vec<String> = Vec::new();
+    if let Some((base, _)) = fp_name.split_once("_P") {
+        alt_names.push(base.to_string());
+        if let Some(stripped) = base.strip_suffix("mm") {
+            alt_names.push(stripped.to_string());
+        }
+    }
+    if let Some(stripped) = fp_name.strip_suffix("mm") {
+        alt_names.push(stripped.to_string());
+    }
+    for alt in &alt_names {
+        for root in fp_roots {
+            let lib_dir = root.join(&pretty);
+            if let Some(found) = find_mod_file_in_dir(&lib_dir, alt, 1) {
+                return Some(found);
+            }
+        }
+    }
     None
 }
 

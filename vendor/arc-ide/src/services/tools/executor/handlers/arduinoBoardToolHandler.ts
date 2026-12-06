@@ -1,7 +1,18 @@
-import { invoke } from '@tauri-apps/api/core';
 import { localADK } from '../../../local_adk';
-import { requireArg, formatShellOutput } from '../toolExecutorContext';
+import { requireArg, formatShellOutput, getIDEConfig } from '../toolExecutorContext';
 import { persistAndCapLog } from './arduinoHelpers';
+import {
+  formatFqbnWithOptions,
+  readPersistedBoardConfig,
+  getNativeUsbDiagnosticHint
+} from '../../../arduino/boardConfigSync';
+import {
+  handleBoardGetConfig,
+  handleBoardSetConfig,
+  handleBoardResetConfig,
+  handleBoardSelectBoard,
+  handleBoardDetails
+} from './arduinoBoardConfigHandler';
 
 let cachedBoardListOutput: string | null = null;
 let cachedBoardListTimestamp = 0;
@@ -86,13 +97,28 @@ export async function handleManageArduinoBoard(args: any): Promise<string> {
 
     case 'board_info': {
       const port = args?.port ? String(args.port).trim() : undefined;
+      const requestedFqbn = String(args?.fqbn || args?.board || '').trim();
+      if (requestedFqbn && !port) {
+        return await handleManageArduinoBoard({ ...args, action: 'get_config', fqbn: requestedFqbn });
+      }
       const info = await localADK.getConnectedBoardInfo(port);
       if (info.length === 0) {
         return port
           ? `No board detected on port '${port}'.`
           : 'No connected boards detected via arduino-cli board list.';
       }
-      return JSON.stringify({ status: 'success', boards: info }, null, 2);
+      const cfg = getIDEConfig();
+      const activeFqbn = cfg.selectedBoardFQBN || '';
+      const activePersisted = activeFqbn ? readPersistedBoardConfig(activeFqbn) : null;
+      return JSON.stringify({
+        status: 'success',
+        boards: info,
+        ...(activeFqbn ? {
+          ide_selected_board: cfg.selectedBoard || activeFqbn,
+          ide_selected_fqbn: activePersisted ? formatFqbnWithOptions(activeFqbn, activePersisted.selectedOptions) : activeFqbn,
+          native_usb_hint: getNativeUsbDiagnosticHint(activeFqbn, activePersisted?.selectedOptions) || undefined
+        } : {})
+      }, null, 2);
     }
 
     case 'list_catalog':
@@ -281,45 +307,24 @@ export async function handleManageArduinoBoard(args: any): Promise<string> {
       return JSON.stringify({ status: isError ? 'failed' : 'success', action: 'upgrade_cores', core: core || 'all', message: raw });
     }
 
-    case 'details': {
-      const fqbnArg = args?.fqbn ? String(args.fqbn).trim() : '';
-      const boardArg = args?.board ? String(args.board).trim() : '';
-      const queryArg = args?.query ? String(args.query).trim() : '';
-      const fqbn = fqbnArg || boardArg || queryArg;
-      if (!fqbn) return "Error: manage_arduino_board details requires fqbn (e.g. 'esp32:esp32:esp32' or 'arduino:avr:uno').";
+    case 'get_config':
+    case 'config':
+      return await handleBoardGetConfig(args);
 
-      try {
-        const nativeDetails = await invoke<any>('get_board_config_options', { fqbn });
-        if (nativeDetails && nativeDetails.name) {
-          return JSON.stringify(
-            {
-              status: 'success',
-              fqbn: nativeDetails.fqbn,
-              name: nativeDetails.name,
-              version: nativeDetails.version,
-              debugging_supported: nativeDetails.debugging_supported,
-              platform: nativeDetails.platform,
-              build_properties: nativeDetails.build_properties,
-              default_programmer_id: nativeDetails.default_programmer_id,
-              programmers: nativeDetails.programmers || [],
-              config_options: nativeDetails.config_options || []
-            },
-            null,
-            2
-          );
-        }
-      } catch {}
+    case 'set_config':
+      return await handleBoardSetConfig(args);
 
-      const cli = typeof process !== 'undefined' && process.platform === 'win32' ? 'arduino-cli.exe' : 'arduino-cli';
-      const res = await localADK.runShellCommand(`${cli} board details -b ${fqbn}`);
-      const fqbnSlug = String(fqbn).slice(0, 15).replace(/[^a-zA-Z0-9_-]/g, '_');
-      return persistAndCapLog(formatShellOutput(res), {
-        logPrefix: `board_details_${fqbnSlug}`,
-        instructionType: 'Board details output'
-      });
-    }
+    case 'reset_config':
+      return await handleBoardResetConfig(args);
+
+    case 'select_board':
+    case 'select':
+      return await handleBoardSelectBoard(args);
+
+    case 'details':
+      return await handleBoardDetails(args);
 
     default:
-      return 'Error: manage_arduino_board action must be list/board_info/search/list_catalog/install_core/uninstall_core/list_cores/list_urls/add_url/remove_url/update_index/upgrade_cores/details.';
+      return 'Error: manage_arduino_board action must be list/board_info/get_config/set_config/reset_config/select_board/search/list_catalog/install_core/uninstall_core/list_cores/list_urls/add_url/remove_url/update_index/upgrade_cores/details.';
   }
 }

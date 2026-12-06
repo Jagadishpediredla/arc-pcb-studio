@@ -21,6 +21,7 @@ export class AdkToolHandler {
     private pendingHILResolvers = new Map<string, (choice: 'approve' | 'reject' | 'always_approve') => void>();
     private pendingHILTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
     private activeToolInvocations = new Set<string>();
+    private localToolDurationsMs = new Map<string, number>();
     private onInspectModelsHash?: (hash: string | null) => void;
 
     constructor(endpointManager: AdkEndpointManager, onInspectModelsHash?: (hash: string | null) => void) {
@@ -124,12 +125,20 @@ export class AdkToolHandler {
             }
         }
 
+        const invId = payload.invocation_id || payload.invocationId || payload.InvocationID;
+        const measuredLocalMs = invId ? this.localToolDurationsMs.get(invId) : undefined;
+        if (invId && measuredLocalMs !== undefined) {
+            this.localToolDurationsMs.delete(invId);
+        }
+        const rawDur = typeof payload.duration_ms === 'number' ? payload.duration_ms : (typeof payload.durationMs === 'number' ? payload.durationMs : undefined);
+
         return {
             name: String(payload.name || 'tool'),
             result,
             status: payload.status,
-            invocationId: payload.invocation_id || payload.invocationId || payload.InvocationID,
-        };
+            invocationId: invId,
+            ...(measuredLocalMs !== undefined ? { durationMs: measuredLocalMs } : (rawDur !== undefined ? { durationMs: rawDur } : {})),
+        } as AdkToolResultEvent;
     }
 
     public capToolTextForTransport(text: string, maxChars: number, kind: 'result' | 'error'): string {
@@ -177,12 +186,19 @@ export class AdkToolHandler {
         const fn = payload?.content?.parts?.[0]?.function_response;
         if (!fn?.name) return null;
         const response = fn.response || {};
+        const invId = payload?.invocation_id || payload?.InvocationID;
+        const measuredLocalMs = invId ? this.localToolDurationsMs.get(invId) : undefined;
+        if (invId && measuredLocalMs !== undefined) {
+            this.localToolDurationsMs.delete(invId);
+        }
+        const rawDur = typeof response.duration_ms === 'number' ? response.duration_ms : (typeof payload?.duration_ms === 'number' ? payload.duration_ms : undefined);
         return {
             name: String(fn.name),
             result: response.result ?? response,
             status: response.success === false ? 'error' : 'success',
-            invocationId: payload?.invocation_id || payload?.InvocationID,
-        };
+            invocationId: invId,
+            ...(measuredLocalMs !== undefined ? { durationMs: measuredLocalMs } : (rawDur !== undefined ? { durationMs: rawDur } : {})),
+        } as AdkToolResultEvent;
     }
 
     public normalizeToolExecutionResult(toolName: string, rawResult: string, caughtError?: string): { success: boolean; retryable: boolean; error_code?: string; message: string; next_action_hint?: string; data?: Record<string, any> } {
@@ -380,7 +396,11 @@ export class AdkToolHandler {
             }
 
             const { executeTool } = await import('../../tool_executor');
+            const tExecStart = performance.now();
             const result = await executeTool(tool_name, args);
+            const execMs = Math.max(1, Math.round(performance.now() - tExecStart));
+            if (this.localToolDurationsMs.size > 256) this.localToolDurationsMs.clear();
+            this.localToolDurationsMs.set(invocation_id, execMs);
             const safeResult = this.capToolResultForTransport(tool_name, result, args);
 
             const ok = await this.submitToolResult(identityReq, invocation_id, safeResult, undefined, tool_name);

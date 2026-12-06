@@ -3,15 +3,48 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
-// Core Arduino headers that don't need library installation
-const CORE_HEADERS = [
+// Core Arduino, C/C++ standard library, and MCU SDK headers that never require library installation
+const CORE_HEADERS = new Set([
+    // Arduino core
     'Arduino.h', 'Wire.h', 'SPI.h', 'EEPROM.h', 'Servo.h',
     'SoftwareSerial.h', 'HardwareSerial.h', 'Stream.h',
-    'Print.h', 'Printable.h', 'WString.h', 'stdlib.h',
-    'string.h', 'math.h', 'stdio.h', 'stdint.h', 'stdbool.h',
-    'avr/io.h', 'avr/interrupt.h', 'avr/pgmspace.h',
-    'esp_system.h', 'esp_wifi.h', 'esp_log.h', // ESP32 core
-    'WiFi.h', 'WiFiClient.h', 'WiFiServer.h', // Usually bundled
+    'Print.h', 'Printable.h', 'WString.h', 'WProgram.h', 'WCharacter.h',
+    'IPAddress.h', 'Client.h', 'Server.h', 'Udp.h', 'HID.h', 'Keyboard.h', 'Mouse.h',
+    // C standard library
+    'assert.h', 'ctype.h', 'errno.h', 'float.h', 'inttypes.h', 'limits.h', 'locale.h',
+    'math.h', 'setjmp.h', 'signal.h', 'stdarg.h', 'stdbool.h', 'stddef.h', 'stdint.h',
+    'stdio.h', 'stdlib.h', 'string.h', 'strings.h', 'time.h', 'unistd.h', 'fcntl.h',
+    'pthread.h', 'stdatomic.h', 'tgmath.h', 'wchar.h', 'wctype.h',
+    // C++ standard library
+    'algorithm', 'array', 'atomic', 'bitset', 'cassert', 'cctype', 'cerrno', 'cfloat',
+    'chrono', 'cinttypes', 'climits', 'cmath', 'cstdarg', 'cstddef', 'cstdint', 'cstdio',
+    'cstdlib', 'cstring', 'ctime', 'deque', 'functional', 'initializer_list', 'iomanip',
+    'iostream', 'iterator', 'limits', 'list', 'map', 'memory', 'mutex', 'new', 'numeric',
+    'optional', 'queue', 'random', 'set', 'sstream', 'stack', 'stdexcept', 'string',
+    'string_view', 'thread', 'tuple', 'type_traits', 'unordered_map', 'unordered_set',
+    'utility', 'variant', 'vector',
+    // AVR / ESP32 / RP2040 / STM32 bundled SDK headers
+    'avr/io.h', 'avr/interrupt.h', 'avr/pgmspace.h', 'avr/wdt.h', 'avr/sleep.h', 'avr/eeprom.h',
+    'pgmspace.h', 'pins_arduino.h', 'sdkconfig.h', 'nvs.h', 'nvs_flash.h',
+    'WiFi.h', 'WiFiClient.h', 'WiFiClientSecure.h', 'WiFiServer.h', 'WiFiUdp.h', 'WiFiMulti.h',
+    'WiFiAP.h', 'WiFiSTA.h', 'WiFiType.h', 'WiFiGeneric.h', 'WiFiScan.h',
+    'Network.h', 'NetworkClient.h', 'NetworkClientSecure.h', 'NetworkServer.h', 'NetworkUdp.h',
+    'ETH.h', 'HTTPClient.h', 'HTTPUpdate.h', 'WebServer.h', 'ESPmDNS.h', 'DNSServer.h',
+    'ArduinoOTA.h', 'Update.h', 'Ticker.h', 'Preferences.h', 'FS.h', 'SPIFFS.h', 'LittleFS.h',
+    'FFat.h', 'SD.h', 'SD_MMC.h', 'BluetoothSerial.h', 'HWCDC.h', 'USB.h', 'USBCDC.h',
+    'USBHID.h', 'USBHIDKeyboard.h', 'USBHIDMouse.h', 'USBMSC.h', 'USBVendor.h',
+    'BLEDevice.h', 'BLEServer.h', 'BLEUtils.h', 'BLE2902.h', 'BLEAdvertising.h', 'BLEClient.h',
+    'BLEScan.h', 'BLEAdvertisedDevice.h', 'BLEAddress.h', 'BLEUUID.h',
+    'ESP.h', 'Esp.h', 'esp32-hal.h', 'esp32-hal-gpio.h', 'esp32-hal-ledc.h', 'esp32-hal-timer.h',
+    'esp32-hal-adc.h', 'esp32-hal-dac.h', 'esp32-hal-i2c.h', 'esp32-hal-spi.h', 'esp32-hal-uart.h',
+    'esp32-hal-cpu.h', 'esp32-hal-psram.h', 'esp32-hal-rgb-led.h', 'esp32-hal-tinyusb.h',
+]);
+
+const CORE_HEADER_PREFIXES = [
+    'esp_', 'esp32', 'freertos/', 'driver/', 'soc/', 'hal/', 'rom/', 'lwip/',
+    'mbedtls/', 'sys/', 'avr/', 'pico/', 'hardware/', 'stm32', 'nrf', 'sam',
+    'cmsis', 'usb/', 'tinyusb', 'tusb', 'bt/', 'nimble/', 'nvs_', 'spi_flash',
+    'vfs_', 'wpa_supplicant/', 'mdns', 'lwip', 'newlib/', 'xtensa/', 'riscv/',
 ];
 
 // Storage key for library cache
@@ -52,8 +85,16 @@ export function parseIncludes(code: string): string[] {
  */
 export function filterCoreHeaders(headers: string[]): string[] {
     return headers.filter(h => {
-        const baseName = h.split('/').pop() || h;
-        return !CORE_HEADERS.includes(baseName) && !CORE_HEADERS.includes(h);
+        const normalized = h.trim().replace(/\\/g, '/');
+        if (!normalized) return false;
+        const baseName = normalized.split('/').pop() || normalized;
+        if (CORE_HEADERS.has(normalized) || CORE_HEADERS.has(baseName)) return false;
+        const lowerFull = normalized.toLowerCase();
+        const lowerBase = baseName.toLowerCase();
+        if (CORE_HEADER_PREFIXES.some(p => lowerFull.startsWith(p) || lowerBase.startsWith(p))) {
+            return false;
+        }
+        return true;
     });
 }
 

@@ -290,7 +290,7 @@ pub async fn render_pcb_glb_with_options(
     force: bool,
 ) -> Result<EcadRenderResult, String> {
     heal_pcb_file_before_cli(pcb_path);
-    let rev = compute_revision_hash(&[pcb_path.to_path_buf()], kicad_version, "pcb_glb", "full_board");
+    let rev = compute_revision_hash(&[pcb_path.to_path_buf()], kicad_version, "pcb_glb", "full_board_v2");
     let lookup = check_cached_artifacts(project_root, "pcb_glb", &rev)?;
 
     if !force && lookup.hit {
@@ -646,7 +646,7 @@ pub fn try_cached_pcb_3d_glb(
     project_root: &Path,
     pcb_path: &Path,
 ) -> Result<Option<EcadRenderResult>, String> {
-    let rev = compute_revision_hash(&[pcb_path.to_path_buf()], kicad_version, "pcb_glb", "full_board");
+    let rev = compute_revision_hash(&[pcb_path.to_path_buf()], kicad_version, "pcb_glb", "full_board_v2");
     let lookup = check_cached_artifacts(project_root, "pcb_glb", &rev)?;
     if lookup.hit {
         return Ok(Some(EcadRenderResult {

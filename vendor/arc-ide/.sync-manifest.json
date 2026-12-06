@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-05T04:02:27.605Z",
-  "sourceCommit": "1e7952586",
-  "sourceSummary": "fix(pico,ecad,runtime): Pass 1 RSI fixes for loop budget, lifecycle stages, pad-safe add_text, and A3 title-block clearance",
+  "syncedAt": "2026-12-06T05:18:11.846Z",
+  "sourceCommit": "25a2490f4",
+  "sourceSummary": "[cloud-vm-1] fix(ecad): flag KiCad SPIN_STYLE justify mismatches and body overlaps in TS schematic linter",
   "sourceMode": "local"
 }

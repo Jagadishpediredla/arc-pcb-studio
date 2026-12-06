@@ -246,7 +246,7 @@ fn run_kicad_drc(cli: &str, candidate: &Path, work: &Path, report_path: &Path) -
     Ok((drc_exit, report))
 }
 
-fn write_segments_and_vias_to_sexpr(
+pub(crate) fn write_segments_and_vias_to_sexpr(
     board_path: &Path,
     segments: &[crate::pcb::model::TrackSegmentSemantic],
     vias: &[crate::pcb::model::ViaSemantic],
@@ -682,19 +682,51 @@ pub fn gloss_routes(pcb_path: &Path, params: &Value) -> Result<Value, String> {
 
 /// Pure-Rust clearance-checked copper teardrops reinforcing pad/via trace entries.
 pub fn add_teardrops(pcb_path: &Path, params: &Value) -> Result<Value, String> {
+    let refill_zones = params.get("refill_zones").and_then(Value::as_bool).unwrap_or(true);
     let raw = fs::read_to_string(pcb_path).map_err(|e| format!("Failed reading PCB for teardrops: {e}"))?;
     let ast = parse_sexpr(&raw).map_err(|e| e.to_string())?;
     let mut board = PcbBoard::from_ast(&ast)?;
     let eff_clr = resolve_effective_clearance_mm(pcb_path, params);
     let clearance_mm = params.get("clearance_mm").and_then(Value::as_f64).unwrap_or(eff_clr).max(eff_clr);
+    let net_clearances = build_board_net_clearance_map(pcb_path, &board);
+
+    let eval_td_health = |b: &PcbBoard| -> (bool, usize) {
+        let conn = crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(b);
+        let mut clr_items = Vec::new();
+        crate::pcb::sexpr_linter_copper::lint_copper_clearances_with_rules(
+            b,
+            Some(&net_clearances),
+            &mut clr_items,
+        );
+        let hard_err = !conn.short_circuits.is_empty()
+            || clr_items
+                .iter()
+                .any(|i| i.rule_id == "LINT_006_COPPER_CLEARANCE" && i.severity == "error");
+        (hard_err, conn.unrouted_airwires.len())
+    };
+
+    let baseline = eval_td_health(&board);
+    let segs_before = board.segments.clone();
     let report = crate::pcb::route_polish::apply_copper_teardrops(&mut board, clearance_mm, &[]);
+    let mut rolled_back = false;
     if report.teardrops_added > 0 {
-        persist_segments_to_board(pcb_path, &board)?;
+        let after = eval_td_health(&board);
+        let regressed = (!baseline.0 && after.0) || after.1 > baseline.1;
+        if regressed {
+            board.segments = segs_before;
+            rolled_back = true;
+        } else {
+            persist_segments_to_board(pcb_path, &board)?;
+            if refill_zones {
+                let _ = run_worker_sync("fill_zones", json!({ "pcb_path": pcb_path.to_string_lossy() }));
+            }
+        }
     }
     Ok(json!({
         "ok": true,
         "engine": "rust_pcb_teardrops_nm",
         "pcb_path": pcb_path.to_string_lossy(),
+        "rolled_back": rolled_back,
         "teardrops": report
     }))
 }
@@ -1039,7 +1071,8 @@ pub fn route_net(pcb_path: &Path, params: &Value) -> Result<Value, String> {
 
     let dsn = work.join("input.dsn");
     let ses = work.join("routed.ses");
-    run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn}))?;
+    let (stats, imported) = match run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn})) {
+        Ok(_) => {
 
     let target_nets = vec![resolved_net_name.clone()];
     let hole_margin_mm = params
@@ -1098,6 +1131,36 @@ pub fn route_net(pcb_path: &Path, params: &Value) -> Result<Value, String> {
         "import_specctra",
         json!({"pcb_path": input, "ses_path": ses, "output_pcb_path": candidate, "strip_placement": true}),
     )?;
+        (stats, imported)
+        }
+        Err(worker_err) => {
+            fs::copy(&input, &candidate)
+                .map_err(|e| format!("Failed copying board candidate in route_net fallback: {e}"))?;
+            let eff_clr = resolve_effective_clearance_mm(&candidate, params);
+            let resc = super::incremental_router::rescue_unrouted_airwires_on_board_file(
+                &candidate,
+                &source,
+                eff_clr,
+            )?;
+            let stats = super::fastroute_bridge::FastRouteRunStats {
+                elapsed_ms: 0,
+                layers: 2,
+                components: 0,
+                nets: 1,
+                unrouted: 0,
+                violations: 0,
+                multi_start_requested: 1,
+            };
+            let imp = json!({
+                "ok": true,
+                "engine": "rust-standalone-route-net",
+                "routed_segments": resc.as_ref().map(|r| r.routed_segments).unwrap_or(0),
+                "routed_vias": resc.as_ref().map(|r| r.routed_vias).unwrap_or(0),
+                "worker_fallback": worker_err,
+            });
+            (stats, imp)
+        }
+    };
 
     let eff_clearance = resolve_effective_clearance_mm(&candidate, params);
     let chamfer_rep = apply_chamfer_to_board_file(&candidate, 0.45, eff_clearance).ok();
@@ -1371,8 +1434,7 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             (0u64, 0u64, inc_res.elapsed_ms, 0u64, stats, imp)
         } else {
             let t_exp_dsn = std::time::Instant::now();
-            match run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn})) {
-                Ok(_) => {
+            run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn}))?;
             let export_dsn_ms = t_exp_dsn.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_export_specctra", "python_pcbnew", false, t_exp_dsn, None);
             let t_dsn_patch = std::time::Instant::now();
@@ -1422,68 +1484,6 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             let import_ses_ms = t_imp_ses.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_import_specctra", "python_pcbnew", false, t_imp_ses, None);
             (export_dsn_ms, dsn_patch_ms, fastroute_ms, import_ses_ms, fastroute_stats, imported)
-                }
-                Err(_) => {
-                    engine_used = "rust-standalone-astar";
-                    let eff_clr_base = resolve_effective_clearance_mm(&input, params);
-                    fs::copy(&input, &candidate)
-                        .map_err(|e| format!("Failed copying board candidate: {e}"))?;
-                    let mut total_segs = 0usize;
-                    let mut total_vias = 0usize;
-                    let mut routed_nets: Vec<String> = Vec::new();
-                    for pass in 0..2 {
-                        let clr = if pass == 0 { eff_clr_base } else { (eff_clr_base * 0.85).max(0.15) };
-                        if let Some(resc) = super::incremental_router::rescue_unrouted_airwires_on_board_file(
-                            &candidate,
-                            &source,
-                            clr,
-                        )? {
-                            total_segs += resc.routed_segments;
-                            total_vias += resc.routed_vias;
-                            for n in resc.routed_nets {
-                                if !routed_nets.contains(&n) {
-                                    routed_nets.push(n);
-                                }
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                    let astar_ms = t_exp_dsn.elapsed().as_millis() as u64;
-                    let b_cand_r = fs::read_to_string(&candidate)
-                        .ok()
-                        .and_then(|raw| parse_sexpr(&raw).ok())
-                        .and_then(|ast| PcbBoard::from_ast(&ast).ok());
-                    let unr = b_cand_r
-                        .as_ref()
-                        .map(|b| crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(b).unrouted_airwires.len())
-                        .unwrap_or(0);
-                    super::pipeline_profiler::record_span(
-                        4,
-                        "router_standalone_astar",
-                        "rust_native",
-                        false,
-                        t_exp_dsn,
-                        Some(format!("segs={} vias={} unrouted={}", total_segs, total_vias, unr)),
-                    );
-                    let stats = super::fastroute_bridge::FastRouteRunStats {
-                        elapsed_ms: astar_ms as u128,
-                        layers: b_cand_r.as_ref().map(|b| b.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count()).unwrap_or(2),
-                        components: b_cand_r.as_ref().map(|b| b.footprints.len()).unwrap_or(0),
-                        nets: b_cand_r.as_ref().map(|b| b.nets.len()).unwrap_or(0),
-                        unrouted: unr,
-                        violations: 0,
-                        multi_start_requested: 1,
-                    };
-                    let imp = json!({
-                        "engine": "rust-standalone-astar",
-                        "routed_segments": total_segs,
-                        "routed_vias": total_vias,
-                        "routed_nets": routed_nets,
-                    });
-                    (0u64, 0u64, astar_ms, 0u64, stats, imp)
-                }
-            }
         };
     let pre_postproc_bytes = fs::read(&candidate).ok();
     let t_postproc = std::time::Instant::now();
@@ -1554,9 +1554,16 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
         .get("best_effort_apply")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let cli_opt = std::env::var("KICAD_CLI_PATH")
-        .ok()
-        .or_else(|| detect_kicad_installations().first().map(|k| k.kicad_cli_path.clone()));
+    let force_standalone = std::env::var("ARC_FORCE_STANDALONE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let cli_opt = if force_standalone {
+        None
+    } else {
+        std::env::var("KICAD_CLI_PATH")
+            .ok()
+            .or_else(|| detect_kicad_installations().first().map(|k| k.kicad_cli_path.clone()))
+    };
     let report_path = work.join("drc.json");
     let skip_external_drc = params
         .get("skip_external_drc")

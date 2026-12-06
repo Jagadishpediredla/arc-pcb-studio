@@ -35,6 +35,8 @@ export interface CloudFallbackConfig {
 
 import { streamArcServerSSEResponse } from './cloudFallbackSse';
 
+const sessionTokenByConversation = new Map<string, string>();
+
 export class CloudFallbackAdapter implements IBYOKProviderClient {
     readonly providerName: string = 'ArcCloud Fallback Proxy';
     readonly providerType: ProviderType = 'arccloud_fallback';
@@ -53,6 +55,9 @@ export class CloudFallbackAdapter implements IBYOKProviderClient {
         this.firebaseIdToken = config.firebaseIdToken;
         this.userEmail = config.userEmail;
         this.conversationId = config.conversationId;
+        if (this.conversationId && sessionTokenByConversation.has(this.conversationId)) {
+            this.sessionToken = sessionTokenByConversation.get(this.conversationId);
+        }
         this.defaultModel = config.defaultModel || 'gemini-2.5-flash';
         this.timeoutMs = config.timeoutMs || 60000;
     }
@@ -107,6 +112,9 @@ export class CloudFallbackAdapter implements IBYOKProviderClient {
         };
 
         const effectiveSessionNamespace = options.sessionNamespace || this.conversationId || 'arc-ide-session';
+        if (!this.sessionToken && sessionTokenByConversation.has(effectiveSessionNamespace)) {
+            this.sessionToken = sessionTokenByConversation.get(effectiveSessionNamespace);
+        }
         headers['X-Session-ID'] = effectiveSessionNamespace;
         headers['x-session-id'] = effectiveSessionNamespace;
         headers['x-codex-turn-state'] = effectiveSessionNamespace;
@@ -286,7 +294,46 @@ export class CloudFallbackAdapter implements IBYOKProviderClient {
 
             if (!res.ok) {
                 const errText = await res.text();
-                throw new Error(`ArcCloud Fallback error (${res.status}): ${errText}`);
+                const isArrayContentSchemaErr =
+                    res.status === 400 &&
+                    /cannot unmarshal array/i.test(errText) &&
+                    /content/i.test(errText) &&
+                    Array.isArray(body.messages) &&
+                    body.messages.some((m: any) => Array.isArray(m?.content));
+
+                if (isArrayContentSchemaErr) {
+                    console.warn('[CloudFallbackAdapter] ArcCloud endpoint expects string message content; flattening multimodal parts and retrying.');
+                    const flattenedMessages = body.messages.map((m: any) => {
+                        if (!Array.isArray(m?.content)) return m;
+                        const textParts: string[] = [];
+                        let imageCount = 0;
+                        for (const p of m.content) {
+                            if (p && typeof p.text === 'string' && p.text.trim()) {
+                                textParts.push(p.text);
+                            } else if (p && p.type === 'image_url') {
+                                imageCount++;
+                            }
+                        }
+                        if (imageCount > 0) {
+                            textParts.push(`[${imageCount} image capture(s) succeeded on disk, but pixels were NOT transmitted to this text-only model endpoint — do NOT claim visual inspection of the screenshot]`);
+                        }
+                        return { ...m, content: textParts.join('\n') || '[Visual attachment omitted]' };
+                    });
+                    const retryBody = { ...body, messages: flattenedMessages };
+                    const retryRes = await fetch(targetUrl, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify(retryBody),
+                        signal: options.signal
+                    });
+                    if (!retryRes.ok) {
+                        const retryErrText = await retryRes.text();
+                        throw new Error(`ArcCloud Fallback error (${retryRes.status}): ${retryErrText}`);
+                    }
+                    res = retryRes;
+                } else {
+                    throw new Error(`ArcCloud Fallback error (${res.status}): ${errText}`);
+                }
             }
 
             const contentType = res.headers.get('content-type') || '';
@@ -297,6 +344,7 @@ export class CloudFallbackAdapter implements IBYOKProviderClient {
             const returnedSessionToken = data.session_token || res.headers.get('X-Session-Token');
             if (returnedSessionToken) {
                 this.sessionToken = returnedSessionToken;
+                sessionTokenByConversation.set(effectiveSessionNamespace, returnedSessionToken);
             }
             // Handle both /v1/inference and /v1/chat formats
             const rawContent = data.content !== undefined ? data.content : data.choices?.[0]?.message?.content;

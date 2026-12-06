@@ -545,7 +545,7 @@ export const PcbBareBoard3DViewer = forwardRef<Pcb2dLayerStack3DHandle, PcbBareB
 
                 const knownRefs = (netlistRef.current?.components || []).map((c) => c.reference);
                 const pcbFootprints = projectRef.current?.pcb_footprints || [];
-                const batched = batchStaticPcbMeshes(gltf.scene, { knownRefs, pcbFootprints });
+                const batched = batchStaticPcbMeshes(gltf.scene, { knownRefs, pcbFootprints, pcbBoardBounds: projectRef.current?.pcb_board_bounds });
 
                 for (const g of componentGeos3dRef.current.values()) g.dispose();
                 componentGeos3dRef.current.clear();

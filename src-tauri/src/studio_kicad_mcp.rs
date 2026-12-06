@@ -150,7 +150,8 @@ async fn dispatch_kicad_tool_async(tool_name: &str, args: Value) -> Result<Value
             let mut matches = search_symbols(&sym_dir, &query, category.as_deref(), max_results)
                 .unwrap_or_default();
             let local_cnt = std::fs::read_dir(&sym_dir).map(|it| it.take(25).count()).unwrap_or(0);
-            if matches.is_empty() && local_cnt < 20 {
+            let _ = local_cnt;
+            if matches.is_empty() {
                 let cands = infer_candidate_symbol_libs(&query, category.as_deref());
                 let _ = fetch_symbol_libs_parallel(&cands, &sym_dir, 8, Duration::from_secs(5)).await;
                 if let Ok(refreshed) = search_symbols(&sym_dir, &query, category.as_deref(), max_results) {
@@ -183,7 +184,7 @@ async fn dispatch_kicad_tool_async(tool_name: &str, args: Value) -> Result<Value
             let fp_dir = resolve_footprints_dir_with_cdn();
             let mut matches = search_footprints(&fp_dir, &query, max_results).unwrap_or_default();
             let local_cnt = std::fs::read_dir(&fp_dir).map(|it| it.take(25).count()).unwrap_or(0);
-            if matches.is_empty() && local_cnt < 20 {
+            if matches.is_empty() {
                 let q_low = query.to_ascii_lowercase();
                 let mut cands: Vec<String> = COMMON_FOOTPRINTS
                     .iter()
@@ -256,6 +257,24 @@ fn dispatch_kicad_tool_blocking(tool_name: &str, args: &Value) -> Result<Value, 
             let sch_path = Path::new(req_str(args, "file_path")?);
             let paper = args.get("paper").and_then(Value::as_str).unwrap_or("A4");
             let overwrite = args.get("overwrite").and_then(Value::as_bool).unwrap_or(false);
+            if overwrite {
+                // stale sheet cleanup on fresh project overwrite
+                if let Some(parent) = sch_path.parent() {
+                    if let Ok(entries) = std::fs::read_dir(parent) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                                if (fname.starts_with("sheet_") && fname.ends_with(".kicad_sch"))
+                                    || fname == "kicad.json"
+                                    || fname == "pcb.json"
+                                {
+                                    let _ = std::fs::remove_file(&p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let (created_sch, sheet_uuid) = create_schematic_with_uuid(sch_path, paper, overwrite)?;
             let mut pro_created = None;
             if args.get("create_project").and_then(Value::as_bool).unwrap_or(true) {

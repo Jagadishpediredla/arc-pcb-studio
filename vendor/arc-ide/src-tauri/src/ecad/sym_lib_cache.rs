@@ -391,3 +391,10 @@ mod tests {
         assert_eq!(res[1].description, "1A LDO 5.0V");
     }
 }
+
+/// Invalidates directory index caches whenever new symbol or footprint files are fetched from CDN.
+pub fn invalidate_library_caches() {
+    sym_file_list_cache().clear();
+    lib_file_path_cache().clear();
+    footprint_index_cache().clear();
+}

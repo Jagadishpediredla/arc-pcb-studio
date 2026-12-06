@@ -5,33 +5,38 @@
  * Supports: UART, SPI, I2C, PWM, and custom digital SignalTimelines.
  */
 
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useMemo, useState, useRef, useId } from 'react';
 import { WaveformSpec, SignalTrace, ProtocolParams } from './types';
 
 interface WaveformEngineProps {
     spec: WaveformSpec;
+    isFullscreen?: boolean;
 }
 
-export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec }) => {
+export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec, isFullscreen = false }) => {
     const [hoverX, setHoverX] = useState<number | null>(null);
     const [cursorTime, setCursorTime] = useState<string | null>(null);
     const [zoom, setZoom] = useState<number>(1);
     const containerRef = useRef<SVGSVGElement | null>(null);
+    const gridPatternId = `wave-grid-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
     // ── Generate Signals from Protocol or Use Direct Spec ─────────────────────────
     const { traces, timeLabels, totalUnits } = useMemo(() => {
-        const proto = (spec.protocol || 'digital').toLowerCase();
+        const proto = typeof spec.protocol === 'string' ? spec.protocol.trim().toLowerCase() : '';
         const p: ProtocolParams = spec.params || {};
+        const rawSignals = Array.isArray(spec.signals) && spec.signals.length > 0
+            ? spec.signals
+            : (Array.isArray((spec as any).traces) && (spec as any).traces.length > 0 ? (spec as any).traces as SignalTrace[] : null);
 
-        if (spec.signals && spec.signals.length > 0) {
+        if (rawSignals) {
             // Calculate max time from transitions
             let maxT = 10;
-            spec.signals.forEach(s => {
+            rawSignals.forEach(s => {
                 s.transitions?.forEach(([t]) => { if (t > maxT) maxT = t; });
                 s.data?.forEach(d => { if (d.end > maxT) maxT = d.end; });
             });
             return {
-                traces: spec.signals,
+                traces: rawSignals,
                 timeLabels: spec.labels || [],
                 totalUnits: Math.max(maxT + 1, 10),
             };
@@ -226,32 +231,21 @@ export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec }) => {
             };
         }
 
-        // ── Default Digital Clock & Data ────────────────────────────────────────
+        // Do not fabricate dummy CLK/DATA traces when no signals or supported protocol are provided
         return {
-            traces: [
-                {
-                    name: 'CLK',
-                    color: '#f59e0b',
-                    transitions: [[0, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1], [6, 0], [7, 1], [8, 0], [9, 1], [10, 0]]
-                },
-                {
-                    name: 'DATA',
-                    color: '#38bdf8',
-                    transitions: [[0, 0], [2, 1], [5, 0], [7, 1], [9, 0], [10, 0]]
-                }
-            ],
-            timeLabels: [{ time: 2, text: 'Latch Event', color: '#10b981' }],
-            totalUnits: 11
+            traces: [] as SignalTrace[],
+            timeLabels: [] as Array<{ time: number; text: string; color?: string }>,
+            totalUnits: 0
         };
     }, [spec]);
 
     // ── SVG Geometry Layout ───────────────────────────────────────────────────
-    const labelWidth = 130;
-    const signalHeight = 44;
-    const signalGap = 24;
-    const topPadding = 38;
-    const bottomPadding = 30;
-    const unitWidth = 48 * zoom;
+    const labelWidth = isFullscreen ? 148 : 130;
+    const signalHeight = isFullscreen ? 58 : 44;
+    const signalGap = isFullscreen ? 28 : 24;
+    const topPadding = isFullscreen ? 44 : 38;
+    const bottomPadding = isFullscreen ? 36 : 30;
+    const unitWidth = (isFullscreen ? 64 : 48) * zoom;
     const waveAreaWidth = totalUnits * unitWidth;
     const totalSvgWidth = labelWidth + waveAreaWidth + 30;
     const totalSvgHeight = topPadding + (traces.length * (signalHeight + signalGap)) + bottomPadding;
@@ -300,39 +294,65 @@ export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec }) => {
         });
     }, [traces, unitWidth, topPadding, signalHeight, signalGap]);
 
+    if (traces.length === 0) {
+        return (
+            <div className="w-full flex flex-col items-center justify-center gap-1.5 py-8 px-4 text-center bg-card rounded-xl border-0">
+                <span className="material-symbols-outlined text-[20px] text-zinc-500">waves</span>
+                <p className="text-xs font-medium text-zinc-300">No waveform signals specified</p>
+                <p className="text-[11px] text-zinc-500">Provide `signals` transitions or a supported `protocol` (UART, SPI, I2C, PWM).</p>
+            </div>
+        );
+    }
+
     return (
-        <div className="w-full flex flex-col bg-transparent border-0 rounded-xl overflow-hidden shadow-none">
+        <div className={`w-full flex flex-col bg-transparent border-0 rounded-xl overflow-hidden shadow-none ${isFullscreen ? 'flex-1 h-full min-h-0' : ''}`}>
             {/* Toolbar */}
-            <div className="flex items-center justify-between px-2 py-1.5 bg-transparent border-b border-white/5 text-[11px] select-none">
-                <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[15px] text-cyan-400">show_chart</span>
-                    <span className="font-bold text-text-primary tracking-wide uppercase text-[10px]">
-                        {spec.title || (spec.protocol ? `${spec.protocol.toUpperCase()} Timing Diagram` : 'Waveform Analyzer')}
-                    </span>
+            <div className="flex items-center justify-between px-2 py-1.5 bg-transparent border-b border-white/5 text-[11px] select-none shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                    {!isFullscreen && (
+                        <>
+                            <span className="material-symbols-outlined text-[15px] text-cyan-400 shrink-0">show_chart</span>
+                            <span className="font-bold text-text-primary tracking-wide uppercase text-[10px] truncate">
+                                {spec.title || (spec.protocol ? `${spec.protocol.toUpperCase()} Timing Diagram` : 'Waveform Analyzer')}
+                            </span>
+                        </>
+                    )}
                     {spec.protocol && (
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 font-sans text-[9px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 font-sans text-[9px] font-bold">
                             {spec.protocol.toUpperCase()}
                         </span>
                     )}
+                    {isFullscreen && !spec.protocol && (
+                        <span className="text-[10px] text-zinc-400 font-medium">{traces.length} Signals</span>
+                    )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                     {cursorTime && (
                         <span className="font-sans text-[10px] text-zinc-400 mr-2">
                             t = <span className="text-cyan-300 font-bold">{cursorTime}</span>
                         </span>
                     )}
                     <button
-                        onClick={() => setZoom(z => Math.max(0.6, z - 0.2))}
-                        className="w-6 h-6 rounded bg-elevated hover:bg-elevated-hover text-text-secondary flex items-center justify-center transition-colors text-xs font-bold"
+                        type="button"
+                        onClick={() => setZoom(z => Math.max(0.6, parseFloat((z - 0.2).toFixed(2))))}
+                        className="w-6 h-6 rounded bg-elevated hover:bg-elevated-hover text-text-secondary flex items-center justify-center transition-colors text-xs font-bold border-0 cursor-pointer"
                         aria-label="Zoom Out"
                     >
                         -
                     </button>
-                    <span className="text-[10px] font-sans text-zinc-400 w-8 text-center">{Math.round(zoom * 100)}%</span>
                     <button
-                        onClick={() => setZoom(z => Math.min(2.5, z + 0.2))}
-                        className="w-6 h-6 rounded bg-elevated hover:bg-elevated-hover text-text-secondary flex items-center justify-center transition-colors text-xs font-bold"
+                        type="button"
+                        onClick={() => setZoom(1)}
+                        className="text-[10px] font-sans text-zinc-400 hover:text-text-primary w-9 text-center bg-transparent border-0 cursor-pointer"
+                        title="Reset Zoom"
+                    >
+                        {Math.round(zoom * 100)}%
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setZoom(z => Math.min(3, parseFloat((z + 0.2).toFixed(2))))}
+                        className="w-6 h-6 rounded bg-elevated hover:bg-elevated-hover text-text-secondary flex items-center justify-center transition-colors text-xs font-bold border-0 cursor-pointer"
                         aria-label="Zoom In"
                     >
                         +
@@ -341,7 +361,7 @@ export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec }) => {
             </div>
 
             {/* Scrollable SVG Viewport */}
-            <div className="w-full overflow-x-auto custom-scrollbar p-2">
+            <div className={`w-full overflow-auto custom-scrollbar ${isFullscreen ? 'flex-1 min-h-0 flex items-center p-4 bg-card rounded-xl mt-2' : 'p-2'}`}>
                 <svg
                     ref={containerRef}
                     viewBox={`0 0 ${totalSvgWidth} ${totalSvgHeight}`}
@@ -366,7 +386,7 @@ export const WaveformEngine: React.FC<WaveformEngineProps> = ({ spec }) => {
                     }}
                 >
                     <defs>
-                        <pattern id="grid-pattern" width={unitWidth} height="20" patternUnits="userSpaceOnUse">
+                        <pattern id={gridPatternId} width={unitWidth} height="20" patternUnits="userSpaceOnUse">
                             <line x1={unitWidth} y1="0" x2={unitWidth} y2="20" stroke="rgba(255,255,255,0.03)" strokeWidth="1" />
                         </pattern>
                     </defs>

@@ -390,6 +390,44 @@ export function lintKicadSchematicSExpr(
             }
         }
     }
+    for (const node of model.ast) {
+        if (!Array.isArray(node)) continue;
+        if (node[0] !== 'label' && node[0] !== 'global_label' && node[0] !== 'hierarchical_label') continue;
+        const txt = unquote(node[1]) || '';
+        const at = node.find((item) => Array.isArray(item) && item[0] === 'at');
+        if (!Array.isArray(at)) continue;
+        const [lx, ly, ang] = [Number(at[1]), Number(at[2]), Number(at[3] ?? 0)];
+        if (!Number.isFinite(lx) || !Number.isFinite(ly)) continue;
+        const norm = ((Math.round((Number.isFinite(ang) ? ang : 0) / 90) * 90) % 360 + 360) % 360;
+        const eff = node.find((item) => Array.isArray(item) && item[0] === 'effects');
+        const just = Array.isArray(eff) ? eff.find((item) => Array.isArray(item) && item[0] === 'justify') : undefined;
+        const jToks = Array.isArray(just) ? just.slice(1).map((t) => String(t)) : [];
+        const hasLeft = jToks.includes('left');
+        const hasRight = jToks.includes('right');
+        const spinBad = (norm === 180 || norm === 270) ? (hasLeft || !hasRight) : hasRight;
+        const vert = norm === 90 || norm === 270;
+        const visAng = vert ? (hasRight ? 270 : hasLeft ? 90 : norm) : (hasRight ? 180 : hasLeft ? 0 : norm);
+        const len = Math.max(2.54, txt.length * 1.15);
+        const [ox1, ox2, oy1, oy2] = visAng === 90 ? [-0.6, 0.6, -len, -0.9]
+            : visAng === 270 ? [-0.6, 0.6, 0.9, len]
+            : visAng === 180 ? [-len, -0.9, -0.6, 0.6]
+            : [0.9, len, -0.6, 0.6];
+        const hitBody = physicalSyms.find(({ bodyRects }) => bodyRects.some((b) =>
+            lx + ox2 > b.minX && lx + ox1 < b.maxX && ly + oy2 > b.minY && ly + oy1 < b.maxY));
+        if ((spinBad || hitBody) && ++labelCollisionCount <= 8) {
+            violations.push({
+                ruleId: 'SCH_LINT_020',
+                severity: 'WARNING',
+                ref: hitBody?.ref || txt,
+                x: lx,
+                y: ly,
+                message: spinBad
+                    ? `Net label "${txt}" at (${lx}, ${ly}) has KiCad SPIN_STYLE justify mismatch for angle ${norm}deg.`
+                    : `Net label "${txt}" projects across ${hitBody?.ref} symbol body.`,
+                remediation: `Run ecad_optimize_schematic_labels to repair net label justify and orientation cleanly.`,
+            });
+        }
+    }
 
     const subcircuitVectorAudit = verifySubcircuitVectors(model);
     violations.push(...subcircuitVectorAudit.violations);

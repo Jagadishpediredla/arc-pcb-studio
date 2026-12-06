@@ -11,7 +11,12 @@ export function preprocessMarkdown(content: string): string {
     const cached = preprocessedMdCache.get(content);
     if (cached !== undefined) return cached;
 
-    let processed = unwrapMarkdownCodeWrappedDirectives(content)
+    // SANITIZE_STREAMING_BASE64: prevent raw data:image/...;base64 streams from flashing in chat UI
+    let safeContent = content
+        .replace(/!\[([^\]]*)\]\(\s*data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n\s]{32,}\)/g, '')
+        .replace(/!\[([^\]]*)\]\(\s*data:image\/[^\)\r\n]*$/g, '')
+        .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,}/g, '');
+    let processed = unwrapMarkdownCodeWrappedDirectives(safeContent)
         .replace(NUMBERED_LIST_MIDLINE_REGEX, '$1\n$2');
 
     const lines = processed.split('\n');

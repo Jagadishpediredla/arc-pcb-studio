@@ -156,8 +156,9 @@ export function drawPcb2dRoutingReveal(params: {
     const leadHeads: Array<{ x: number; y: number; color: string; r: number }> = [];
 
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 2;
 
     for (const chain of timeline.chains) {
         const chainU = easeInOutCubic(
@@ -169,6 +170,11 @@ export function drawPcb2dRoutingReveal(params: {
         ctx.strokeStyle = baseColor;
 
         let activeHead: { x: number; y: number; width: number } | null = null;
+        let pathStarted = false;
+        let prevEndX = NaN;
+        let prevEndY = NaN;
+        let pathWidth = 1.4 / Math.max(vpScale, 0.05);
+        ctx.beginPath();
         for (const seg of chain.segments) {
             if (chainU <= seg.cumStartFrac) break;
             const segLocal = clamp01(
@@ -179,16 +185,22 @@ export function drawPcb2dRoutingReveal(params: {
             const eyMm = seg.y1 + (seg.y2 - seg.y1) * segLocal;
             const p2 = boardMmToSvg(exMm, eyMm, tr);
 
-            const lineW = Math.max(seg.width * tr.scale * 1.15, 1.4 / Math.max(vpScale, 0.05));
-            ctx.lineWidth = lineW;
-            ctx.beginPath();
-            ctx.moveTo(p1.x, p1.y);
+            pathWidth = Math.max(seg.width * tr.scale * 1.15, 1.4 / Math.max(vpScale, 0.05));
+            if (!pathStarted || Math.hypot(p1.x - prevEndX, p1.y - prevEndY) > 0.25) {
+                ctx.moveTo(p1.x, p1.y);
+                pathStarted = true;
+            }
             ctx.lineTo(p2.x, p2.y);
-            ctx.stroke();
+            prevEndX = p2.x;
+            prevEndY = p2.y;
 
             if (chainU < 0.99) {
-                activeHead = { x: p2.x, y: p2.y, width: lineW };
+                activeHead = { x: p2.x, y: p2.y, width: pathWidth };
             }
+        }
+        if (pathStarted) {
+            ctx.lineWidth = pathWidth;
+            ctx.stroke();
         }
 
         if (activeHead && leadHeads.length < 24) {

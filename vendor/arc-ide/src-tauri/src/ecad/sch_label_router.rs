@@ -374,7 +374,6 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
                             }
                         }
                     }
-                    candidates.push(vec![start, (pin.x, y)]);
                     for exit_mm in [1.27_f64, 2.54, 5.08, 7.62, 10.16, 12.70] {
                         let x = snap_127(pin.x + exit_mm * pin.outward_dx);
                         if x <= left + 2.54 || x >= right - 2.54 { continue; }
@@ -406,8 +405,8 @@ fn build_candidates(job: LabelJob<'_>, bounds: [f64; 4]) -> Vec<Vec<(f64, f64)>>
             .sum();
         let bends = path.len().saturating_sub(2) as f64;
         let label_cost = match path[..] {
-            [_] => 7.62,
-            [.., previous, tip] if (previous.0 - tip.0).abs() < 0.01 => 5.08,
+            [_] => 40.0,
+            [.., previous, tip] if (previous.0 - tip.0).abs() < 0.01 => 22.0,
             [.., previous, tip]
                 if ((tip.0 - previous.0) * job.pin.outward_dx + (tip.1 - previous.1) * job.pin.outward_dy) < -0.01 => 12.7,
             _ => 0.0,
@@ -509,7 +508,8 @@ fn route_label_jobs<'a>(
             if !fits(label)
                 || obs
                     .bodies.iter().any(|&b| {
-                        let touches_anchor = direct && start.0 >= b.min_x && start.0 <= b.max_x
+                        let is_chevron = matches!(job.kind, "global" | "hierarchical");
+                        let touches_anchor = !is_chevron && direct && start.0 >= b.min_x && start.0 <= b.max_x
                             && start.1 >= b.min_y && start.1 <= b.max_y
                             && match job.side {
                                 PinSide::Left => b.min_x >= start.0 - 0.86,

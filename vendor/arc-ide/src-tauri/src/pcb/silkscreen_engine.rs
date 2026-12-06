@@ -1010,7 +1010,7 @@ pub fn lint_silkscreen_production_rules(model: &PcbSemanticModel, items: &mut Ve
                     title: format!("Silkscreen \"{}\" Overlaps \"{}\"", boxes[i].0, boxes[j].0),
                     message: format!("Overlapping silkscreen labels on {} ({:.2}x{:.2}mm overlap).", boxes[i].1, ox, oy),
                     current_sexpr: format!("(silk \"{}\" ∩ \"{}\")", boxes[i].0, boxes[j].0),
-                    suggested_sexpr_fix: "Run auto_place_production_silkscreen to separate sibling reference labels.".to_string(),
+                    suggested_sexpr_fix: "Run place_silkscreen_refs to separate sibling reference labels.".to_string(),
                     x_mm: Some(boxes[i].3),
                     y_mm: Some(boxes[i].4),
                 });

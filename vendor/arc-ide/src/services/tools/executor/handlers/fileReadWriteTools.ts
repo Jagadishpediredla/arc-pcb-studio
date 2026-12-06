@@ -74,32 +74,12 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
         } catch {}
       }
 
-      let metadata = await localADK.getFileReadMetadata(resolvedPath);
-      if (metadata && !metadata.exists && /[/\\]SKILL\.(md|xml)$/i.test(resolvedPath)) {
-        const altPath = /SKILL\.md$/i.test(resolvedPath)
-          ? resolvedPath.replace(/SKILL\.md$/i, 'SKILL.xml')
-          : resolvedPath.replace(/SKILL\.xml$/i, 'SKILL.md');
-        const altMeta = await localADK.getFileReadMetadata(altPath);
-        if (altMeta?.exists && !altMeta.is_dir) {
-          resolvedPath = altPath;
-          metadata = altMeta;
-        }
-      }
-      if (metadata?.exists && metadata.is_dir) {
-        return `Error: Path '${requestedPath}' is a directory, not a file. [SUGGESTION]: Use list_dir(path: '${requestedPath}') to browse this directory.`;
-      }
-      if (metadata && !metadata.exists) {
-        const suggestion = await findFuzzyPathSuggestion(resolvedPath, requestedPath, false);
-        return `Error: File '${requestedPath}' not found.${suggestion}`;
-      }
-
       let { startLine, endLine, error } = normalizeReadRange(args);
       if (error) return error;
 
       const isFullReadRequested = startLine === undefined && endLine === undefined;
       const tailRead = startLine !== undefined && startLine < 0;
       const outline = isFullReadRequested && Boolean(args?.outline || args?.mode === 'outline' || args?.output_mode === 'outline');
-
       const fileExt = resolvedPath.split('.').pop()?.toLowerCase() || '';
       const imageMimeMap: Record<string, string> = {
         png: 'image/png',
@@ -112,7 +92,19 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
         ico: 'image/x-icon'
       };
       const isImage = Boolean(imageMimeMap[fileExt]);
+      if (fileExt && UNSUPPORTED_READ_EXTENSIONS.has(fileExt)) {
+        return `Error: read_file cannot read binary or archive file '${requestedPath}' (.${fileExt}). Use a dedicated import/export or media tool instead.`;
+      }
+
       if (isImage) {
+        const metadata = await localADK.getFileReadMetadata(resolvedPath);
+        if (metadata?.exists && metadata.is_dir) {
+          return `Error: Path '${requestedPath}' is a directory, not a file. [SUGGESTION]: Use list_dir(path: '${requestedPath}') to browse this directory.`;
+        }
+        if (metadata && !metadata.exists) {
+          const suggestion = await findFuzzyPathSuggestion(resolvedPath, requestedPath, false);
+          return `Error: File '${requestedPath}' not found.${suggestion}`;
+        }
         try {
           const mimeType = imageMimeMap[fileExt];
           const displayPath = toWorkspaceDisplayPath(resolvedPath, requestedPath);
@@ -130,19 +122,52 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
         }
       }
 
-      const diskModifiedMs = metadata?.modified_ms ?? null;
-
+      let diskModifiedMs: number | null = null;
       let res: { content: string; totalLines: number; range: [number, number] | null };
       try {
-        const raw = await safeInvoke<{ content: string; total_lines: number; range: [number, number] | null }>("read_file_smart", {
+        const readArgs = {
           path: resolvedPath,
           startLine: tailRead ? undefined : startLine,
           endLine: tailRead ? undefined : endLine,
           start_line: tailRead ? undefined : startLine,
           end_line: tailRead ? undefined : endLine,
           outline,
-        });
-        res = { content: raw.content, totalLines: raw.total_lines, range: raw.range };
+        };
+        const readPromise = safeInvoke<{ content: string; total_lines: number; range: [number, number] | null }>("read_file_smart", readArgs);
+        const [readOutcome, metaOutcome] = outline
+          ? [await readPromise.then(value => ({ status: 'fulfilled' as const, value }), reason => ({ status: 'rejected' as const, reason })), null]
+          : await Promise.allSettled([readPromise, localADK.getFileReadMetadata(resolvedPath)]);
+
+        const metadata = metaOutcome && metaOutcome.status === 'fulfilled' ? metaOutcome.value : null;
+        if (metadata?.exists && metadata.is_dir) {
+          return `Error: Path '${requestedPath}' is a directory, not a file. [SUGGESTION]: Use list_dir(path: '${requestedPath}') to browse this directory.`;
+        }
+        if (metadata?.is_binary) {
+          return `Error: read_file does not support binary file '${requestedPath}'. Use a dedicated viewer or binary inspection tool instead.`;
+        }
+        diskModifiedMs = metadata?.modified_ms ?? null;
+
+        if (readOutcome.status === 'rejected') {
+          if (/[/\\]SKILL\.(md|xml)$/i.test(resolvedPath)) {
+            const altPath = /SKILL\.md$/i.test(resolvedPath)
+              ? resolvedPath.replace(/SKILL\.md$/i, 'SKILL.xml')
+              : resolvedPath.replace(/SKILL\.xml$/i, 'SKILL.md');
+            const altMeta = await localADK.getFileReadMetadata(altPath);
+            if (altMeta?.exists && !altMeta.is_dir) {
+              resolvedPath = altPath;
+              diskModifiedMs = altMeta.modified_ms ?? null;
+              const rawAlt = await safeInvoke<{ content: string; total_lines: number; range: [number, number] | null }>("read_file_smart", { ...readArgs, path: resolvedPath });
+              res = { content: rawAlt.content, totalLines: rawAlt.total_lines, range: rawAlt.range };
+            } else {
+              throw readOutcome.reason;
+            }
+          } else {
+            throw readOutcome.reason;
+          }
+        } else {
+          const raw = readOutcome.value;
+          res = { content: raw.content, totalLines: raw.total_lines, range: raw.range };
+        }
       } catch (invokeError: any) {
         clearReadState(resolvedPath);
         const errStr = String(invokeError?.message || invokeError || "");
@@ -208,7 +233,7 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
     case 'write_file': {
       const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
       if (!requestedPath) return "Error: write_file requires a 'path' argument.";
-      let resolvedPath = await resolveWorkspacePath(requestedPath);
+      let resolvedPath = await resolveWorkspacePath(requestedPath, { checkVaultFallback: false });
       if (isKicadJsonPath(requestedPath) && typeof window !== "undefined" && !(window as any).__arcEcadProjectRoot__) {
         try {
           const { createBlankKicadProject, sanitizeKicadProjectName } = await import("../../../ecad/ecadProjectManager");
@@ -294,16 +319,11 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
         return formatToolError(`Error: write_file failed for '${requestedPath || resolvedPath}'`, invokeError);
       }
 
-      const updatedMetadata = await localADK.getFileReadMetadata(resolvedPath);
-      if (!updatedMetadata?.exists || updatedMetadata.is_dir) {
-        clearReadState(resolvedPath);
-        return `Error: write_file did not create '${requestedPath || resolvedPath}'.`;
-      }
-
+      const writtenModifiedMs = Date.now();
       rememberReadState(
         resolvedPath,
         finalContent,
-        updatedMetadata.modified_ms ?? null,
+        writtenModifiedMs,
         false,
         null,
       );
@@ -311,7 +331,7 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
       if (typeof window !== 'undefined') {
         try {
           useFileZustandStore.getState().applyExternalOrAiFileChange(resolvedPath, finalContent, {
-            modifiedMs: updatedMetadata.modified_ms ?? null,
+            modifiedMs: writtenModifiedMs,
           });
           notifyMonacoUpdate(resolvedPath, finalContent);
         } catch (syncErr) {
@@ -395,7 +415,7 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
     case 'edit_file': {
       const requestedPath = requireArg(args, "path", "file_path", "filePath", "target_path", "file", "filename", "TargetFile");
       if (!requestedPath) return "Error: edit_file requires a 'path' argument.";
-      const resolvedPath = await resolveWorkspacePath(requestedPath);
+      const resolvedPath = await resolveWorkspacePath(requestedPath, { checkVaultFallback: false });
       if (!resolvedPath) {
         const isBareName = requestedPath && !requestedPath.includes('/') && !requestedPath.includes('\\');
         if (isBareName) return `Error: Cannot edit '${requestedPath}' - no active project is open. Open a project folder in ARC IDE first.`;
@@ -426,16 +446,9 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
       const validationError = validateEditEntries(edits);
       if (validationError) return validationError;
 
-      const metadata = await localADK.getFileReadMetadata(resolvedPath);
-      if (!metadata?.exists) {
-        const suggestion = await findFuzzyPathSuggestion(resolvedPath, requestedPath, false);
-        return `Error: File '${requestedPath || resolvedPath}' not found.${suggestion}`;
-      }
-      if (metadata.is_dir) {
-        return `Error: Path '${requestedPath || resolvedPath}' is a directory. edit_file only supports files. [SUGGESTION]: Use list_dir(path: '${requestedPath}') to browse files.`;
-      }
-      if (metadata.extension && UNSUPPORTED_READ_EXTENSIONS.has(metadata.extension)) {
-        return `Error: edit_file does not support '.${metadata.extension}' files.`;
+      const editExt = resolvedPath.split('.').pop()?.toLowerCase() || '';
+      if (editExt && UNSUPPORTED_READ_EXTENSIONS.has(editExt)) {
+        return `Error: edit_file does not support '.${editExt}' files.`;
       }
 
       const priorRead = getReadState(resolvedPath);
@@ -443,11 +456,18 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
       try {
         const latestRead = await safeInvoke<{ content: string }>('read_file_smart', { path: resolvedPath });
         currentContent = latestRead.content;
-      } catch (err) {
+      } catch (err: any) {
+        const errStr = String(err?.message || err || '');
+        if (errStr.includes('not found') || errStr.includes('cannot find') || errStr.includes('No such file')) {
+          const suggestion = await findFuzzyPathSuggestion(resolvedPath, requestedPath, false);
+          return `Error: File '${requestedPath || resolvedPath}' not found.${suggestion}`;
+        }
+        if (errStr.includes('EISDIR') || errStr.includes('directory')) {
+          return `Error: Path '${requestedPath || resolvedPath}' is a directory. edit_file only supports files. [SUGGESTION]: Use list_dir(path: '${requestedPath}') to browse files.`;
+        }
         return formatToolError(`Error: edit_file could not read '${requestedPath}'`, err);
       }
       let readWarning = "";
-      const modifiedMs = metadata.modified_ms ?? null;
 
       if (!priorRead || priorRead.isPartialView) {
         readWarning = !priorRead 
@@ -475,11 +495,11 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
         return formatToolError(`Error: edit_file failed for '${requestedPath || resolvedPath}'`, invokeError);
       }
 
-      const updatedMetadata = await localADK.getFileReadMetadata(resolvedPath);
+      const editedModifiedMs = Date.now();
       rememberReadState(
         resolvedPath,
         currentContent,
-        updatedMetadata?.modified_ms ?? modifiedMs,
+        editedModifiedMs,
         false,
         null,
       );
@@ -487,7 +507,7 @@ export async function handleFileReadWriteTool(toolName: string, args: any): Prom
       if (typeof window !== 'undefined') {
         try {
           useFileZustandStore.getState().applyExternalOrAiFileChange(resolvedPath, currentContent, {
-            modifiedMs: updatedMetadata?.modified_ms ?? modifiedMs,
+            modifiedMs: editedModifiedMs,
           });
           notifyMonacoUpdate(resolvedPath, currentContent);
         } catch (syncErr) {

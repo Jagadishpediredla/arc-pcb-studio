@@ -39,7 +39,31 @@ export const VIEW_TO_AGENT_MODE: Record<string, string> = {
     'source-control': 'CODING',
 };
 
+export const VALID_AGENT_SIDEBAR_VIEWS: ReadonlySet<string> = new Set([
+    'files',
+    'search',
+    'debugger',
+    'office',
+    'extensions',
+    'circuit',
+    'hardware',
+    'source-control',
+    'knowledge',
+    'datacore',
+]);
+
 export const VIEW_TO_TILE: Record<string, string> = {
+    code: 'code',
+    source: 'code',
+    files: 'code',
+    control: 'control',
+    terminal: 'terminal',
+    serial: 'terminal',
+    specs: 'specs',
+    tools: 'tools',
+    'arduino-tools': 'tools',
+    arduino_tools: 'tools',
+    mcad: 'mcad',
     circuit: 'circuit',
     office: 'office',
     extensions: 'extensions',
@@ -63,7 +87,11 @@ export function readInitialOnboardingCompleted(): boolean {
 }
 
 export function readInitialSidebarView(): SidebarViewId {
-    return (readStorageString('arc-sidebar-view') as SidebarViewId) || 'files';
+    const stored = readStorageString('arc-sidebar-view');
+    if (stored && VALID_AGENT_SIDEBAR_VIEWS.has(stored)) {
+        return stored as SidebarViewId;
+    }
+    return 'files';
 }
 
 export function readInitialLastPrimaryMode(): AppMode {

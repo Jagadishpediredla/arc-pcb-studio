@@ -110,11 +110,21 @@ export async function runEcadSnipView(
     }
     if (Array.isArray(args.views) && args.views.length > 0) {
         const batch = args.views.slice(0, 6);
+        if (useEcadStore.getState().project?.pcb_path) {
+            try {
+                await useEcadStore.getState().flushRefresh();
+            } catch {}
+        }
         const { views: _omit, ...sharedDefaults } = args;
         const summaries: Array<Record<string, any>> = [];
         const images: any[] = [];
         for (const item of batch) {
-            const merged: EcadSnipViewArgs = { ...sharedDefaults, ...item, views: undefined };
+            const merged: EcadSnipViewArgs & { _skipFlush?: boolean } = {
+                ...sharedDefaults,
+                ...item,
+                views: undefined,
+                _skipFlush: true,
+            };
             const raw = await runEcadSnipView(merged, resolvePath);
             try {
                 const parsed = JSON.parse(raw);
@@ -183,7 +193,7 @@ export async function runEcadSnipView(
                       ? 'pcb_2d'
                       : 'schematic');
 
-    if (inferredView !== 'schematic' && useEcadStore.getState().project?.pcb_path) {
+    if (!(rawArgs as any)?._skipFlush && inferredView !== 'schematic' && useEcadStore.getState().project?.pcb_path) {
         try {
             await useEcadStore.getState().flushRefresh();
         } catch {}
@@ -290,6 +300,7 @@ export async function runEcadSnipView(
         camera.fit = true;
     }
 
+    // Camera/view-only control without spending image tokens (capture: false)
     if (args.capture === false) {
         if (!args.silent) {
             const { useEcadStore } = await import('../../stores/ecadStore');
@@ -331,6 +342,7 @@ export async function runEcadSnipView(
         });
     }
 
+    // Crisp low-token image defaults (1120px for compare so both side-by-side panes stay sharp, 1024px sheet, 896px single)
     const defaultW = compareMode && compareMode !== 'off' ? 1120 : inferredMode === 'sheet' ? 1024 : 896;
     const maxWidth = Math.max(480, Math.min(1440, Number(args.max_width) || defaultW));
     const format = args.format || 'jpeg';

@@ -4,6 +4,7 @@ import { datasheetService } from '../../datasheetService';
 import { memxFactory } from '../../MemxFactoryService';
 import { invoke } from '@tauri-apps/api/core';
 import { serverConfig } from '../../serverConfig';
+import { sanitizeMemxCapsuleJsonFile } from './memxTool';
 
 class DatasheetHunterTool implements ICopilotTool {
     readonly toolName = ToolName.DatasheetHunter;
@@ -120,6 +121,9 @@ class DatasheetHunterTool implements ICopilotTool {
                             source: result.path,
                             outputPath: undefined,
                         });
+                        if (memxRes?.capsule_path) {
+                            await sanitizeMemxCapsuleJsonFile(memxRes.capsule_path);
+                        }
                         
                         // Vectorize chunks if local endpoint available
                         try {

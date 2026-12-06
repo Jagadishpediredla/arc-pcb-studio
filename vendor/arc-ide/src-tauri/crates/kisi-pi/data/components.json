@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "about": "Parasitics of passive parts in a signal channel (series resistors, AC-coupling capacitors, terminations), per package. The package comes from the footprint name (KiCad library names such as C_0805_2012Metric, IPC-7351 names, plain imperial codes) or else from the pad geometry (nearest standard land pattern by pad pitch and pad width, kisi_board::package). All values are typical estimates for chip parts on a PCB, not from a specific datasheet; replace them with Touchstone data of the actual part when it matters.",
+  "sources": [
+    { "kind": "kisi", "text": "Typical body ESL and pad capacitance of chip resistors and MLCCs by case size, consistent with vendor application notes (Murata, KEMET, Vishay) for 0201–1210; estimated. 1210: body ESL as in decoupling.esl_nh, pad capacitance as for larger parts." }
+  ],
+  "packages": {
+    "0201": { "esl_nh": 0.20, "pad_c_pf": 0.05 },
+    "0402": { "esl_nh": 0.35, "pad_c_pf": 0.10 },
+    "0603": { "esl_nh": 0.50, "pad_c_pf": 0.15 },
+    "0805": { "esl_nh": 0.60, "pad_c_pf": 0.20 },
+    "1206": { "esl_nh": 0.80, "pad_c_pf": 0.25 },
+    "1210": { "esl_nh": 0.90, "pad_c_pf": 0.30 },
+    "large": { "esl_nh": 1.20, "pad_c_pf": 0.30 }
+  },
+  "capacitor": { "esr_ohm": 0.03 },
+  "roles": {
+    "ic": ["U", "IC"],
+    "connector": ["J", "P", "CN", "X", "USB", "CON"],
+    "resistor": ["R", "RN"],
+    "capacitor": ["C"],
+    "inductor": ["L", "FB", "FL"],
+    "test_point": ["TP"]
+  },
+  "decoupling": {
+    "about": "Decoupling capacitors in the PDN model: body ESL and ESR per package, DC-bias derating of class II MLCCs, assumed rated voltage when the value text has none, and the parts the recommendations choose from. Typical values; a PI_CAP field in <board>.kisi.json (ESR, ESL, rated voltage, dielectric, capacitance at bias from the datasheet) replaces them per part.",
+    "sources": [
+      {
+        "kind": "measurement",
+        "text": "I. Novak et al., DesignCon East 2011, as quoted by EPCI (passive-components.eu, 'High CV MLCC DC Bias and Ageing Capacitance Loss Explained'): 10 µF 0805 6.3 V MLCCs of three vendors lose 12–32 % at 3.3 V and 35–65 % at rated voltage; X5R at 5 V about −60 %.",
+        "url": "https://passive-components.eu/high-cv-mlcc-dc-bias-and-ageing-capacitance-loss-explained-2/"
+      },
+      {
+        "kind": "measurement",
+        "text": "F. Janssen, Maxim Integrated application note 6014 'How to Measure Capacity Versus Bias Voltage on MLCCs' (2014): a 10 µF MLCC keeps 66–67 % at 5 V.",
+        "url": "https://www.analog.com/media/en/technical-documentation/tech-articles/how-to-measure-capacity-versus-bias-voltage-on-mlccs.pdf"
+      },
+      {
+        "kind": "kisi",
+        "text": "Body ESL by case size and ESR(C) trend: typical MLCC values consistent with vendor application notes (Murata, KEMET, TDK); the 'standard' derating curve (low capacitance for the case size) is a kisi estimate between class I (no loss) and the high-CV data above."
+      }
+    ],
+    "esl_nh": {"0201": 0.2, "0402": 0.35, "0603": 0.5, "0805": 0.6, "1206": 0.8, "1210": 0.9, "large": 1.5},
+    "esr": {
+      "note": "ESR = k·(c_ref/C)^exp, clamped; polymer/tantalum ≥ min_bulk",
+      "k_ohm": 0.025,
+      "c_ref_f": 1e-07,
+      "exp": 0.4,
+      "min_ohm": 0.002,
+      "max_ohm": 0.5,
+      "min_bulk_ohm": 0.015
+    },
+    "mount_nh": {"note": "mounting inductance assumed for recommended parts: vias at the pads to the planes", "value": 0.4},
+    "dc_bias": {
+      "note": "capacitance retention C(V)/C(0) over V / rated voltage for class II dielectrics (X5R, X7R, X6S, X7S, Y5V); class I (C0G/NP0), polymer, tantalum and electrolytic keep their value",
+      "high_cv": [[0.0, 1.0], [0.25, 0.85], [0.5, 0.7], [0.8, 0.42], [1.0, 0.38]],
+      "standard": [[0.0, 1.0], [0.25, 0.96], [0.5, 0.9], [0.75, 0.83], [1.0, 0.76]],
+      "high_cv_from_f": {
+        "0201": 1e-07,
+        "0402": 1e-06,
+        "0603": 2.2e-06,
+        "0805": 4.7e-06,
+        "1206": 1e-05,
+        "1210": 2.2e-05,
+        "large": 4.7e-05
+      }
+    },
+    "rated_v": {
+      "note": "rated voltage assumed when neither PI_CAP, a rating field nor the value text gives one: the smallest standard rating ≥ margin × rail voltage (an estimate)",
+      "series": [4, 6.3, 10, 16, 25, 35, 50, 100],
+      "margin": 1.8
+    },
+    "rating_fields": {
+      "note": "Footprint fields (symbol fields copied to the footprint, or fields[] of <board>.kisi.json) that give a capacitor's rated voltage and dielectric, tried in this order; names compare without case, spaces and punctuation ('VOLTAGE RATING' = 'Voltage_Rating'). A rated-voltage field holds '16V', '16 V', '6.3V', '6V3', '6,3 V', '16VDC', '1kV' or a bare number (1 V … 20 kV); a dielectric field 'X5R', 'C0G/NP0', 'NP0', 'X7R-25V'; anything else, or two different values in one field, is not read. free_text fields are descriptions searched for a rating token ('100nF-10V-10%-X5R', '0.1 µF ±10% 16V Ceramic Capacitor X7R'). Precedence per value: PI_CAP > these fields > the Value text > free_text > the assumption of rated_v.",
+      "rated_voltage": ["Voltage Rating", "Rated Voltage", "Voltage Rated", "Voltage - Rated", "Voltage Rating DC", "Rated Voltage DC", "Voltage", "Characteristic"],
+      "dielectric": ["Dielectric", "Dielectric Material", "Dielectric Type", "Temperature Coefficient", "Temp Coefficient", "Tempco", "TC", "Characteristic"],
+      "free_text": ["Description"],
+      "sources": [
+        { "kind": "kisi", "url": "https://files.seeedstudio.com/wiki/XIAO_nRF54LM20A/getting_start/RES/XIAO_nRF54LM20A_V1.0_SCH&PCB_260508.zip", "text": "Field survey, 2026-10-30: Seeed Studio XIAO nRF54LM20A V1.0 (files.seeedstudio.com, 2026-05-08; the worked example in docs/preparing-a-board.md): every capacitor has 'Voltage Rating' ('10V', '6.3V', '50V') and 'Dielectric' ('X5R', 'C0G', 'NP0'); the Description reads 'SMD CAP Ceramic 100nF-10V-10%-X5R;0201'. Its 'Temperature' field is the operating range ('-55°C to 85°C'), not a dielectric, and is not read." },
+        { "kind": "kisi", "text": "Field survey, 2026-10-30: ThunderScope Rev5.3 (example board, from Altium): 'VOLTAGE RATING' ('25V', '16V', '6.3V') on 390 of 395 capacitors, 'TEMPERATURE COEFFICIENT' ('C0G') on 42, Digi-Key descriptions ('0.1 µF ±10% 16V Ceramic Capacitor X7R 0402 (1005 Metric)')." },
+        { "kind": "kisi", "text": "Field survey, 2026-10-30: LibreVNA (example board): the rated voltage in a field 'Characteristic' ('25V', '10V', '6V3') on 173 of 274 capacitors." },
+        { "kind": "kisi", "url": "https://github.com/CDFER/JLCPCB-Kicad-Library", "text": "Field survey: CDFER JLCPCB-Kicad-Library (github.com/CDFER/JLCPCB-Kicad-Library, libraryCreatorScript.py and autoLibrarySymbols.py, read 2026-10-30): capacitor symbols carry the LCSC parameters as fields, 'Voltage Rated' (or 'Rated Voltage') and 'Temperature Coefficient' ('NP0', 'X7R'). Distributor parameter names: Digi-Key 'Voltage - Rated' and 'Temperature Coefficient', Mouser 'Voltage Rating DC' and 'Dielectric'." },
+        { "kind": "kisi", "text": "Field survey: KiCad's official symbol library (Device:C, C_Small, C_Polarized): Value, Footprint, Datasheet and Description only – no rating fields; the Value text (10u 6.3V X5R) is read as before." }
+      ]
+    },
+    "candidates": [
+      {"value": "47u", "package": "1206"},
+      {"value": "22u", "package": "0805"},
+      {"value": "10u", "package": "0603"},
+      {"value": "4.7u", "package": "0402"},
+      {"value": "1u", "package": "0402"},
+      {"value": "220n", "package": "0201"},
+      {"value": "100n", "package": "0402"},
+      {"value": "100n", "package": "0201"},
+      {"value": "10n", "package": "0201"}
+    ]
+  },
+  "series": {
+    "about": "Series parts in a supply path (resistors up to r_max_ohm, inductors, ferrite beads) in the PDN model: the rail domain runs through them up to the regulators. Typical values; a PI_SERIES field (r, dcr, l, z100, rp, lp, cp) or the r of a PI_REG pass stage replaces them per part.",
+    "sources": [
+      { "kind": "kisi", "text": "Ferrite bead as Rdc + (Lp ∥ Rp ∥ Cp), fitted to the impedance at 100 MHz given in the value (\"600R@100MHz\", Murata BLM part numbers) or z100_ohm: Lp so that ωLp = Z100 at 100 MHz, Rp = rp_factor·Z100, Cp from cp_pf; shape consistent with the impedance curves in vendor data (Murata BLM18 series, Würth WE-CBF). Without a rating, z100_ohm and rdc_ohm are estimates for a typical 0603 supply bead." },
+      { "kind": "kisi", "text": "Chip inductor DC resistance by case size: typical for about 1–4.7 µH power inductors in vendor tables (Murata LQM, TDK MLP), estimate; parasitic capacitance not modelled. Resistor and jumper inductance: the capacitor ESL by case size." }
+    ],
+    "r_max_ohm": 10.0,
+    "zero_ohm": 0.002,
+    "max_nets": 40,
+    "bead": {"z100_ohm": 220.0, "rdc_ohm": 0.1, "rp_factor": 1.5, "cp_pf": 0.5},
+    "inductor_dcr_ohm": {"0201": 0.5, "0402": 0.3, "0603": 0.15, "0805": 0.1, "1206": 0.06, "1210": 0.04, "large": 0.03}
+  },
+  "thermal": {
+    "about": "Package thermal resistances for the temperature estimate (kisi_pi::thermal, two-resistor model JESD15-3: junction to board θJB, junction to case top θJC) when a part has no PI_THERMAL field. The family comes from the footprint name (first family whose pattern the name contains, case-insensitive), else from the pad geometry (an exposed centre pad: qfn; a grid of round pads: bga; two pads: chip), else generic. θ = θ_ref·(A_ref/A)^exp with A the area of the pads' bounding box in mm² (a stand-in for the package body). Values from one or two datasheets per family; every default is an estimate – the part's own datasheet (Thermal Information table) belongs in PI_THERMAL.",
+    "tj_max_c": 125,
+    "tj_max_note": "assumed when PI_THERMAL gives no tj_max: a common limit of commercial ICs (commercial FPGAs are often 85 °C, power ICs 150 °C)",
+    "families": [
+      { "family": "power", "match": ["SOT-223", "SOT223", "SOT-89", "SOT89", "TO-252", "DPAK", "TO-263", "D2PAK", "TO-220", "TO-247", "POWERPAK", "LFPAK"],
+        "ref_area_mm2": 45, "theta_jb": 12.0, "exp_jb": 0.5, "theta_jc": 47.2, "exp_jc": 0.5,
+        "source": "TI TLV1117LV datasheet SBVS160C, DCY (SOT-223): RθJB 12, RθJC(top) 47.2 K/W (row labels swapped in the table) – https://www.ti.com/document-viewer/lit/html/SBVS160C/GUID-8709A32C-BEF6-422B-A5D9-5BCC979D7382" },
+      { "family": "bga", "match": ["BGA", "CSP"],
+        "ref_area_mm2": 225, "theta_jb": 5.5, "exp_jb": 0.5, "theta_jc": 5.0, "exp_jc": 0.5,
+        "source": "TI TMS570LC4357-EP, 337-ball BGA 16 × 16 mm: RθJB 5.49, RθJC 5.02 K/W (with a 5 × 5 thermal via cluster on the 2s2p board) – https://www.ti.com.cn/document-viewer/cn/TMS570LC4357-EP/datasheet/thermal-resistance-characteristics-for-the-bga-package-gwt-thermal-char-zwt337; size exponent a kisi estimate" },
+      { "family": "qfn", "match": ["QFN", "DFN", "SON", "LGA", "LFCSP", "MLF", "MLP", "-EP", "_EP", "POWERPAD", "THERMALPAD", "HTSSOP", "HSOP"],
+        "ref_area_mm2": 9, "theta_jb": 17.4, "exp_jb": 0.45, "theta_jc": 53.6, "exp_jc": 0.8,
+        "source": "TI TPS6215x datasheet SLVSAL5E, RGT (VQFN-16, 3 × 3 mm): RθJB 17.4, RθJC(top) 53.6 K/W – https://www.ti.com/document-viewer/lit/html/SLVSAL5E/GUID-A4C7E975-BB33-458C-97B8-6CC60403872A ; size exponents from TI CC1352P, RGZ (VQFN-48, 7 × 7 mm): RθJB 8.0, RθJC(top) 13.3 K/W – https://www.ti.com/document-viewer/CC1352P/datasheet/GUID-XXXXXXXX-SF0T-XXXX-XXXX-000000175171" },
+      { "family": "qfp", "match": ["QFP"],
+        "ref_area_mm2": 200, "theta_jb": 21.9, "exp_jb": 0.5, "theta_jc": 11.5, "exp_jc": 0.5,
+        "source": "TI MSP430F6723A datasheet, PN (LQFP-80, 12 × 12 mm body): RθJB 21.9, RθJC(top) 11.5 K/W – https://www.ti.com.cn/document-viewer/cn/MSP430F6723A/datasheet/23-ZHCSDG4A ; size exponent a kisi estimate" },
+      { "family": "sot", "match": ["SOT-23", "SOT23", "SC-70", "SC70", "SC-88", "SC88", "SOT-353", "SOT353", "SOT-363", "SOT363", "SOT-553", "SOT553", "SOT-563", "SOT563", "TSOT", "SOT-5", "SOT-6"],
+        "ref_area_mm2": 7.5, "theta_jb": 80.0, "exp_jb": 0.0, "theta_jc": 90.0, "exp_jc": 0.0,
+        "source": "TI TLV704 datasheet, DBV (SOT-23-5): RθJB 76.7–97.4, RθJC(top) 68.7–110.9 K/W – https://ti.com/document-viewer/TLV704/datasheet/GUID-XXXXXXXX-SF0T-XXXX-XXXX-000000316708 ; kisi takes values in between" },
+      { "family": "so", "match": ["SOIC", "SSOP", "TSSOP", "MSOP", "VSSOP", "SOP", "SO-"],
+        "ref_area_mm2": 24, "theta_jb": 68.0, "exp_jb": 1.0, "theta_jc": 67.0, "exp_jc": 0.0,
+        "source": "TI LM358 datasheet, D (SOIC-8): RθJB 67.9, RθJC(top) 66.9 K/W; PW (TSSOP-8): RθJB 99.2, RθJC(top) 68.8 K/W – https://ti.com/document-viewer/LM358/datasheet/GUID-6D406977-775A-4C11-AB6B-61A1BCD385E8" },
+      { "family": "chip", "match": [],
+        "ref_area_mm2": 2.2, "theta_jb": 150.0, "exp_jb": 1.0, "theta_jc": null, "exp_jc": 0.0,
+        "source": "kisi estimate for two-pad chip parts (resistors, ferrites, …): a film at 155 °C at rated power and 70 °C (IEC 60115-1 rating convention) spends about half of that rise inside the part; 0603 (pad box ≈ 2.2 mm²) ≈ 150 K/W, scaled with the area; no top path" },
+      { "family": "generic", "match": [],
+        "ref_area_mm2": 10, "theta_jb": 40.0, "exp_jb": 0.5, "theta_jc": 50.0, "exp_jc": 0.5,
+        "source": "kisi estimate for parts of no known family (between the QFP/SO values for leaded and the QFN values for exposed-pad packages of a similar size)" }
+    ]
+  }
+}

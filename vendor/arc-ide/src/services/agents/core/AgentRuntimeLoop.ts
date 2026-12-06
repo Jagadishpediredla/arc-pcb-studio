@@ -330,7 +330,7 @@ export class AgentRuntimeLoop {
       promptTokens: lastLoopUsage?.promptTokens || totalUsage.promptTokens,
       completionTokens: totalUsage.completionTokens,
       totalTokens: (lastLoopUsage?.promptTokens || totalUsage.promptTokens) + totalUsage.completionTokens,
-      cachedTokens: lastLoopUsage?.cachedTokens || 0,
+      cachedTokens: (lastLoopUsage?.cachedTokens && lastLoopUsage.cachedTokens > 0) ? lastLoopUsage.cachedTokens : (totalUsage.cachedTokens || 0),
       ...(lastLoopUsage?.promptTokens ? { lastResponsePromptTokens: lastLoopUsage.promptTokens } : {}),
       ...(totalUsage.promptTokens ? { accumulatedPromptTokens: totalUsage.promptTokens } : {})
     } as TokenUsage);
@@ -443,6 +443,15 @@ export class AgentRuntimeLoop {
         while (true) {
           let stepEmittedToken = false;
           try {
+            let tokenHoldBuf = '';
+            let suppressingEmbeddedToolXml = false;
+            const embeddedToolStartRe = /<\s*(?:[｜|]\s*DSML\s*[｜|]|tool_call\b|function_calls\b)/i;
+            const emitVisibleTok = (chunk: string) => {
+              if (!chunk) return;
+              stepEmittedToken = true;
+              if (onToken) onToken(chunk);
+              emitProgress({ type: 'token', message: chunk });
+            };
             response = await this.client.chatCompletion({
               model,
               messages: currentMessages,
@@ -451,14 +460,38 @@ export class AgentRuntimeLoop {
               reasoningEffort: this.options.reasoningEffort,
               sessionNamespace: this.options.sessionNamespace,
               onToken: (tok: string) => {
-                stepEmittedToken = true;
-                if (onToken) onToken(tok);
-                emitProgress({ type: 'token', message: tok });
+                if (suppressingEmbeddedToolXml) return;
+                tokenHoldBuf += tok;
+                const startMatch = embeddedToolStartRe.exec(tokenHoldBuf);
+                if (startMatch) {
+                  const safePrefix = tokenHoldBuf.slice(0, startMatch.index);
+                  tokenHoldBuf = '';
+                  suppressingEmbeddedToolXml = true;
+                  emitVisibleTok(safePrefix);
+                  return;
+                }
+                const lastLt = tokenHoldBuf.lastIndexOf('<');
+                if (lastLt !== -1 && tokenHoldBuf.length - lastLt <= 20) {
+                  const tail = tokenHoldBuf.slice(lastLt);
+                  if (/^<\s*(?:[｜|](?:\s*D(?:S(?:M(?:L(?:\s*[｜|]?)?)?)?)?)?|t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?|f(?:u(?:n(?:c(?:t(?:i(?:o(?:n(?:_(?:c(?:a(?:l(?:l(?:s)?)?)?)?)?)?)?)?)?)?)?)?)?)?$/i.test(tail)) {
+                    const safePrefix = tokenHoldBuf.slice(0, lastLt);
+                    tokenHoldBuf = tail;
+                    emitVisibleTok(safePrefix);
+                    return;
+                  }
+                }
+                const toFlush = tokenHoldBuf;
+                tokenHoldBuf = '';
+                emitVisibleTok(toFlush);
               },
               onThought: (thought: string) => {
                 if (onThought) onThought(thought);
               }
             });
+            if (!suppressingEmbeddedToolXml && tokenHoldBuf) {
+              emitVisibleTok(tokenHoldBuf);
+              tokenHoldBuf = '';
+            }
             break;
           } catch (innerErr: any) {
             const innerMsg = String(innerErr?.message || innerErr || '');

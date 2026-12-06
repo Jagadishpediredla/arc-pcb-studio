@@ -83,6 +83,33 @@ pub fn search_symbols(
         }
     }
 
+    if matches.is_empty() && q_terms.len() > 1 {
+        const NOISE: &[&str] = &[
+            "sensor", "module", "ic", "driver", "controller", "chip", "protection", "array",
+            "addressable", "resettable", "regulator", "converter", "transceiver", "connector",
+            "header", "display", "digital", "ambient", "environmental", "gas", "particulate",
+            "passive", "piezo", "buzzer", "isolated", "industrial", "channel", "brushless",
+            "motor", "fan", "speed", "low", "drop", "ldo",
+        ];
+        let core_terms: Vec<&str> = q_terms
+            .iter()
+            .copied()
+            .filter(|t| t.len() >= 2 && !NOISE.contains(t))
+            .collect();
+        if !core_terms.is_empty() && core_terms.len() < q_terms.len() {
+            for (lib_name, p) in super::sym_lib_cache::get_or_list_symbol_files(symbols_dir) {
+                let entries = super::sym_lib_cache::get_or_load_symbol_file_entries(&p, &lib_name);
+                for m in entries {
+                    let hay = format!("{} {} {}", m.library, m.name, m.description).to_lowercase();
+                    if core_terms.iter().any(|term| hay.contains(term)) {
+                        let score = score_symbol(&m.library, &m.name, &m.description, core_terms[0]);
+                        matches.push((score, m));
+                    }
+                }
+            }
+        }
+    }
+
     matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.lib_id.cmp(&b.1.lib_id)));
     Ok(matches.into_iter().take(limit).map(|(_, m)| m).collect())
 }
@@ -193,13 +220,31 @@ pub fn search_footprints(
     let limit = max_results.clamp(1, 50);
     let mut out = Vec::new();
 
-    for indexed in super::sym_lib_cache::get_or_load_footprint_index(footprints_dir) {
+    let all_indexed = super::sym_lib_cache::get_or_load_footprint_index(footprints_dir);
+    for indexed in &all_indexed {
         if !terms.is_empty() && !terms.iter().all(|t| indexed.lower_full.contains(t)) {
             continue;
         }
-        out.push(indexed.item);
+        out.push(indexed.item.clone());
         if out.len() >= limit {
             break;
+        }
+    }
+    if out.is_empty() && terms.len() > 1 {
+        let core_terms: Vec<&str> = terms
+            .iter()
+            .copied()
+            .filter(|t| t.len() >= 3 && !matches!(*t, "footprint" | "package" | "smd" | "tht" | "metric" | "vertical" | "horizontal"))
+            .collect();
+        if !core_terms.is_empty() {
+            for indexed in &all_indexed {
+                if core_terms.iter().any(|t| indexed.lower_full.contains(t)) {
+                    out.push(indexed.item.clone());
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
         }
     }
     Ok(out)

@@ -136,6 +136,15 @@ export async function openKicadProjectInUi(
         return { ok: false, info: null, active_tab: useEcadStore.getState().activeTab, error: err };
     }
 
+    if (typeof window !== 'undefined' && info?.project_root) {
+        const normRoot = normSlash(info.project_root);
+        (window as any).__arcEcadProjectRoot__ = normRoot;
+        (window as any).__arcActiveProjectPath__ = normRoot;
+        try {
+            localStorage.setItem('projectPath', normRoot);
+            localStorage.setItem('arc-active-project', normRoot);
+        } catch {}
+    }
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('app-ui-navigate', { detail: { view: 'circuit', mode: 'circuit' } }));
     }

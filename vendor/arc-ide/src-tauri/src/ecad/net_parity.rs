@@ -63,8 +63,36 @@ pub fn verify_schematic_pcb_parity(sch_path: &Path, pcb_path: &Path) -> Result<V
     for (&(ref r, ref p), &nid) in &sch.pin_to_net {
         sch_groups.entry(nid).or_default().insert((r.clone(), p.clone()));
     }
-    let mut pcb_groups: HashMap<String, BTreeSet<(String, String)>> = HashMap::new();
+    let is_shield_alias = |pin: &str| -> bool {
+        matches!(
+            pin.trim().to_ascii_uppercase().as_str(),
+            "SH" | "S1" | "S2" | "S3" | "S4" | "MP" | "MP1" | "MP2" | "SHIELD" | "EP" | "PAD"
+        )
+    };
+    let mut normalized_pcb_pad_to_net: HashMap<(String, String), String> = HashMap::new();
     for ((r, p), net_name) in &pcb.pad_to_net {
+        let has_exact_in_sch = sch
+            .comp_pins
+            .get(r)
+            .map(|pins| pins.iter().any(|ep| ep.pin_number == *p))
+            .unwrap_or(false);
+        if has_exact_in_sch || !is_shield_alias(p) {
+            normalized_pcb_pad_to_net.insert((r.clone(), p.clone()), net_name.clone());
+        } else if let Some(pins) = sch.comp_pins.get(r) {
+            let mut mapped_any = false;
+            for ep in pins {
+                if is_shield_alias(&ep.pin_number) {
+                    normalized_pcb_pad_to_net.insert((r.clone(), ep.pin_number.clone()), net_name.clone());
+                    mapped_any = true;
+                }
+            }
+            if !mapped_any {
+                normalized_pcb_pad_to_net.insert((r.clone(), p.clone()), net_name.clone());
+            }
+        }
+    }
+    let mut pcb_groups: HashMap<String, BTreeSet<(String, String)>> = HashMap::new();
+    for ((r, p), net_name) in &normalized_pcb_pad_to_net {
         pcb_groups.entry(net_name.clone()).or_default().insert((r.clone(), p.clone()));
     }
 
@@ -85,7 +113,7 @@ pub fn verify_schematic_pcb_parity(sch_path: &Path, pcb_path: &Path) -> Result<V
                 .map(|s| s.iter().filter(|(r, _)| pcb_refs.contains(r)).cloned().collect())
                 .unwrap_or_default();
 
-            let pcb_net_opt = pcb.pad_to_net.get(&key);
+            let pcb_net_opt = normalized_pcb_pad_to_net.get(&key);
             let pcb_peers: BTreeSet<(String, String)> = pcb_net_opt
                 .and_then(|nm| pcb_groups.get(nm))
                 .map(|s| s.iter().filter(|(r, _)| sch_refs.contains(r)).cloned().collect())

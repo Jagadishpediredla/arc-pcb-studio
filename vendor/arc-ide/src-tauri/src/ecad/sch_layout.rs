@@ -79,7 +79,14 @@ fn text_bounds(node: &Value, property: bool) -> Option<Bounds> {
     } else {
         -height / 2.0
     };
-    let (sin, cos) = angle.to_radians().sin_cos();
+    // KiCad KeepUpright folds 180 -> 0 and 270 -> 90 before rotation.
+    let norm_ang = (angle.round() as i32).rem_euclid(360);
+    let draw_angle = match norm_ang {
+        180 => 0.0,
+        270 => 90.0,
+        _ => angle,
+    };
+    let (sin, cos) = draw_angle.to_radians().sin_cos();
     [
         (left, top),
         (left + width, top),

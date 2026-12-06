@@ -13,14 +13,14 @@ import { executeTool } from '../../tool_executor';
 
 export class RunScriptTool implements ICopilotTool<{}> {
     readonly toolName = ToolName.RunScript;
-    readonly description = 'Run a JS/TS or Python script in-process with arc.* tool bridge for batch multi-step operations.';
+    readonly description = 'Run a JS/TS script in-process with arc.* tool bridge (arc.read_file, arc.write_file, JSON) for batch multi-step operations. Prefer language: "javascript" (works offline in standalone builds without Python).';
 
     readonly inputSchema: JSONSchema = {
         type: 'object',
         properties: {
             title: { type: 'string', description: '2-5 word action label.' },
             script: { type: 'string', description: 'JS/TS or Python code using arc.* helpers.' },
-            language: { type: 'string', enum: ['python', 'py', 'javascript', 'js', 'typescript', 'ts'], description: 'Script language (default javascript).' },
+            language: { type: 'string', enum: ['javascript', 'js', 'typescript', 'ts', 'python', 'py'], description: 'Script language (ALWAYS use "javascript" in standalone ECAD builds; python requires desktop PTY).' },
             timeout_seconds: { type: 'integer', description: 'Timeout seconds (1-60, default 30).' }
         },
         required: ['title', 'script']

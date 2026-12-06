@@ -234,7 +234,7 @@ export function useChatSidebarSessionSetup({
     useMemoryRAGSync({ isDataCore, activeSessionId, chatIdentity, restoreInProgressRef, history });
 
     useEffect(() => {
-        writeStorageJson('arc-ide-project-config', controlPanelConfig);
+        writeStorageJson('arc-ide-control-panel-config', controlPanelConfig);
     }, [controlPanelConfig]);
 
     return {

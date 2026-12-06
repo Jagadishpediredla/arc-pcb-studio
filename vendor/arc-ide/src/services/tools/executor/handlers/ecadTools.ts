@@ -106,7 +106,7 @@ function hasTauri(): boolean {
 function getActiveProjectPath(): string {
     if (typeof window !== 'undefined') {
         const ls = typeof localStorage !== 'undefined' ? localStorage : null;
-        const p = (window as any).__arcEcadProjectRoot__ || (window as any).__arcActiveProjectPath__ ||
+        const p = (window as any).__arcActiveProjectPath__ ||
                   ls?.getItem('projectPath') ||
                   ls?.getItem('arc-active-project') ||
                   ls?.getItem('arc-project-path');
@@ -132,8 +132,12 @@ function resolveEcadPath(p?: string): string | undefined {
         if (projectName && cleanRel.startsWith(projectName + '/')) {
             cleanRel = cleanRel.slice(projectName.length + 1);
         }
-        if (cleanRel.startsWith('others/circuit/')) {
-            cleanRel = cleanRel.slice('others/circuit/'.length);
+        // Bare KiCad project/schematic/board files default to others/circuit/
+        if (
+            !cleanRel.includes('/') &&
+            (cleanRel.endsWith('.kicad_sch') || cleanRel.endsWith('.kicad_pcb') || cleanRel.endsWith('.kicad_pro'))
+        ) {
+            return `${cleanRoot}/others/circuit/${cleanRel}`;
         }
         return `${cleanRoot}/${cleanRel}`;
     }
@@ -642,16 +646,7 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
         }
 
         case 'ecad_get_summary': {
-            let pcbPath = args?.pcb_path ?? (typeof args?.file === 'string' && /\.kicad_pcb$/i.test(args.file) ? args.file : undefined);
-            if (!pcbPath && !args?.file && !args?.sch_path && typeof window !== 'undefined') {
-                try {
-                    const { useEcadStore } = await import('../../../../stores/ecadStore');
-                    const st = useEcadStore.getState();
-                    if ((st.activeTab === 'pcb_2d' || st.activeTab === 'pcb_3d') && st.project?.pcb_path) {
-                        pcbPath = st.project.pcb_path;
-                    }
-                } catch {}
-            }
+            const pcbPath = args?.pcb_path ?? (typeof args?.file === 'string' && /\.kicad_pcb$/i.test(args.file) ? args.file : undefined);
             if (pcbPath) {
                 const rawPcb = await callKicadMcp('kicad_pcb_get_board_info', { pcb_path: pcbPath });
                 if (args?.level !== 'full' && rawPcb && !rawPcb.startsWith('Error')) {
@@ -826,7 +821,15 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
             let autoNetParity: any = null;
             try {
                 const { useEcadStore } = await import('../../../../stores/ecadStore');
-                const rootSch = useEcadStore.getState().project?.root_sch_path;
+                const activeProj = useEcadStore.getState().project;
+                const normPath = (p?: string | null) => String(p || '').replace(/\\/g, '/').toLowerCase();
+                const siblingSchFromPcb = pcbPath && /\.kicad_pcb$/i.test(pcbPath)
+                    ? pcbPath.replace(/\.kicad_pcb$/i, '.kicad_sch')
+                    : undefined;
+                const matchesActivePcb = activeProj?.pcb_path && normPath(activeProj.pcb_path) === normPath(pcbPath);
+                const rootSch = (matchesActivePcb ? activeProj?.root_sch_path : siblingSchFromPcb)
+                    || siblingSchFromPcb
+                    || activeProj?.root_sch_path;
                 if (rootSch && pcbPath) {
                     const resolvedSch = resolveEcadPath(rootSch) || rootSch;
                     const resolvedPcb = resolveEcadPath(pcbPath) || pcbPath;
@@ -1218,7 +1221,8 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
                 const rawParams = args?.params || {};
                 const { useEcadStore } = await import('../../../../stores/ecadStore');
                 const { openKicadProjectInUi } = await import('../../../ecad/ecadProjectManager');
-                const targetPath = resolveEcadPath(args?.pcb_path || rawParams.sch_path || rawParams.pcb_path);
+                const explicitSchPath = resolveEcadPath(rawParams.sch_path || args?.sch_path);
+                const targetPath = explicitSchPath || resolveEcadPath(args?.pcb_path || rawParams.pcb_path);
                 let store = useEcadStore.getState();
                 if (targetPath && (!store.project || (
                     store.project.pcb_path?.replace(/\\/g, '/').toLowerCase() !== targetPath.replace(/\\/g, '/').toLowerCase()
@@ -1322,13 +1326,12 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
                 if (!args?.silent && batchOut && !batchOut.startsWith('Error') && typeof window !== 'undefined') {
                     try {
                         const mod = await import('../../../../stores/ecad/ecadChoreographyStore');
-                        const { useEcadStore } = await import('../../../../stores/ecadStore'); const curTab = useEcadStore.getState().activeTab; void mod.useEcadChoreographyStore.getState().selectTabForAgent(curTab === 'pcb_3d' ? 'pcb_3d' : 'pcb_2d');
+                        void mod.useEcadChoreographyStore.getState().selectTabForAgent('pcb_2d');
                     } catch {}
                 }
                 return batchOut;
             }
-            const { pcb_path: _pp, action: _act, params: _np, silent: _sl, steps: _st, stop_on_error: _soe, ...flatPcbArgs } = (args || {}) as Record<string, any>;
-            const rawParams = { ...flatPcbArgs, ...(args?.params || {}) };
+            const rawParams = args?.params || {};
             if (args?.action === 'sync_from_schematic' && !rawParams.bypass_gate) {
                 let cachedErc: any = null;
                 if (typeof window !== 'undefined') {
@@ -1360,7 +1363,7 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
                 if (!args?.silent && out && !out.startsWith('Error') && typeof window !== 'undefined') {
                     try {
                         const mod = await import('../../../../stores/ecad/ecadChoreographyStore');
-                        const { useEcadStore } = await import('../../../../stores/ecadStore'); const curTab = useEcadStore.getState().activeTab; void mod.useEcadChoreographyStore.getState().selectTabForAgent(curTab === 'pcb_3d' ? 'pcb_3d' : 'pcb_2d');
+                        void mod.useEcadChoreographyStore.getState().selectTabForAgent('pcb_2d');
                     } catch {}
                 }
             }

@@ -653,7 +653,7 @@ export const SchematicViewer: React.FC<SchematicViewerProps> = ({ fitSignal, isA
                     fitToContent(activeBlockViewBoxRef.current || loader.assetRef.current.viewBox, true);
                 }
             }}
-            className={`relative flex-1 h-full overflow-hidden bg-panel select-none touch-none ${cursorClass}`}
+            className={`relative flex-1 min-w-0 h-full overflow-hidden bg-panel select-none touch-none ${cursorClass}`}
         >
             <canvas ref={canvasRef} className={viewMode === 'cards' ? 'hidden' : 'block w-full h-full touch-none [will-change:transform]'} />
             {viewMode === 'cards' && loader.hasAsset && loader.assetRef.current && (

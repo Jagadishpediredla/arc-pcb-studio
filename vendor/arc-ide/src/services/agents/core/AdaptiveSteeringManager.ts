@@ -347,7 +347,7 @@ export class AdaptiveSteeringManager {
                     // Specific borrowed tool micro-hints
                     if (toolName === 'search_products') {
                         guidanceItems.push('[SYSTEM STEERING]: Borrowed \'search_products\': For multi-item queries, pass queries: [\'item1\', \'item2\'] to fetch all results in 1 turn.');
-                    } else if (toolName === 'debug_probe') {
+                    } else if (toolName === 'debug_probe' && /\b(probe|logic analyzer|oscilloscope|crash|panic|debug)\b/i.test(userPrompt)) {
                         guidanceItems.push('[SYSTEM STEERING]: Borrowed \'debug_probe\': Specify exact channels and sample rate to avoid probe buffer overflow.');
                     } else if (toolName === 'datasheet_hunter') {
                         guidanceItems.push('[SYSTEM STEERING]: Borrowed \'datasheet_hunter\': Query by exact chip part number (e.g. \'ESP32-S3-WROOM-1\') for pinout and electrical ratings.');

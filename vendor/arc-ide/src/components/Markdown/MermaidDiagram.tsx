@@ -458,23 +458,22 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
             );
         }
 
-        // Fullscreen Inspector: All interactive tools (zoom, fit, download, tag, exit)
+        // Fullscreen Inspector: Compact slim toolbar controls
         return (
-            <div className="flex items-center gap-1">
-                {/* Zoom Controls */}
-                <div className="flex items-center rounded-lg p-0.5 mr-1 bg-transparent">
+            <div className="flex items-center gap-0.5">
+                <div className="flex items-center rounded-md mr-0.5 bg-transparent">
                     <button
                         type="button"
                         onClick={() => setZoom(z => Math.max(0.35, parseFloat((z - 0.2).toFixed(2))))}
-                        className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                         title="Zoom Out"
                     >
-                        <span className="material-symbols-outlined text-[15px]">remove</span>
+                        <span className="material-symbols-outlined text-[14px]">remove</span>
                     </button>
                     <button
                         type="button"
                         onClick={resetView}
-                        className="px-1.5 h-6 text-[10px] font-bold text-zinc-300 hover:text-sky-400 font-mono transition-colors border-0 bg-transparent cursor-pointer"
+                        className="px-1 h-5 text-[10px] font-medium text-text-secondary hover:text-text-primary font-mono transition-colors border-0 bg-transparent cursor-pointer"
                         title="Reset Zoom (95%)"
                     >
                         {Math.round(zoom * 100)}%
@@ -482,47 +481,47 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
                     <button
                         type="button"
                         onClick={() => setZoom(z => Math.min(5, parseFloat((z + 0.2).toFixed(2))))}
-                        className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                        className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                         title="Zoom In"
                     >
-                        <span className="material-symbols-outlined text-[15px]">add</span>
+                        <span className="material-symbols-outlined text-[14px]">add</span>
                     </button>
                 </div>
 
                 <button
                     type="button"
                     onClick={fitToCanvas}
-                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                    className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                     title="Fit to Screen"
                 >
-                    <span className="material-symbols-outlined text-[15px]">fit_screen</span>
+                    <span className="material-symbols-outlined text-[14px]">fit_screen</span>
                 </button>
 
                 <button
                     type="button"
                     onClick={handleDownload}
-                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                    className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                     title="Download PNG"
                 >
-                    <span className="material-symbols-outlined text-[15px]">download</span>
+                    <span className="material-symbols-outlined text-[14px]">download</span>
                 </button>
 
                 <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); handleTag(); }}
-                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                    className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                     title="Tag in Chat"
                 >
-                    <span className="material-symbols-outlined text-[15px]">add_comment</span>
+                    <span className="material-symbols-outlined text-[14px]">add_comment</span>
                 </button>
 
                 <button
                     type="button"
                     onClick={() => { setIsFullscreen(false); resetView(); }}
-                    className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
+                    className="p-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated-hover transition-colors border-0 bg-transparent cursor-pointer active:scale-95"
                     title="Exit Fullscreen"
                 >
-                    <span className="material-symbols-outlined text-[15px]">close_fullscreen</span>
+                    <span className="material-symbols-outlined text-[14px]">close_fullscreen</span>
                 </button>
             </div>
         );
@@ -531,7 +530,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
     const DiagramContent = (
         <div
             className={`overflow-hidden h-full w-full flex items-center justify-center ${
-                isFullscreen ? 'p-3 md:p-6' : 'p-2 sm:p-3'
+                isFullscreen ? 'p-2 md:p-3' : 'p-2 sm:p-3'
             }`}
             ref={containerRef}
             style={{
@@ -555,9 +554,9 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
                         align-items: center !important;
                     }
                     .mermaid-diagram svg {
-                        max-width: 100% !important;
-                        max-height: ${isFullscreen ? 'none' : '230px'} !important;
-                        width: auto !important;
+                        max-width: ${isFullscreen ? '92vw' : '100%'} !important;
+                        max-height: ${isFullscreen ? '88vh' : '230px'} !important;
+                        width: ${isFullscreen ? '100%' : 'auto'} !important;
                         height: auto !important;
                         display: block !important;
                     }
@@ -674,33 +673,6 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
         </div>
     );
 
-    if (isFullscreen) {
-        return (
-            <>
-                <div className="my-3.5 w-full h-[200px] rounded-xl bg-card flex items-center justify-center text-xs text-text-tertiary border-0 select-none" aria-hidden="true">
-                    <span className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-[16px]">account_tree</span>
-                        <span>Full Screen Active (Esc to exit)</span>
-                    </span>
-                </div>
-                <div className="fixed inset-2.5 z-[99990] flex flex-col bg-app rounded-2xl overflow-hidden shadow-panel-floating border-0 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between px-6 py-3 border-none bg-card shadow-card select-none">
-                        <div className="flex items-center gap-2">
-                            <span className="material-symbols-outlined text-[15px] text-text-secondary">account_tree</span>
-                            <span className="text-[12px] font-semibold text-text-primary tracking-tight">{chartTitle}</span>
-                        </div>
-                        <div className="flex items-center">
-                            {Controls(true)}
-                        </div>
-                    </div>
-                    <div className="flex-1 relative overflow-hidden w-full h-full bg-app">
-                        {DiagramContent}
-                    </div>
-                </div>
-            </>
-        );
-    }
-
     if (headless) {
         return (
             <div className={`mermaid-headless-container w-full ${className}`}>
@@ -713,7 +685,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
         );
     }
 
-    return (
+    const inlineCard = (
         <div className={`group/mermaid my-3.5 flex flex-col w-full bg-transparent border-0 shadow-none transition-all duration-300 ${className}`}>
             {/* Top Toolbar — Sits on chat background above the mermaid card */}
             <div className="flex items-center justify-between py-2 shrink-0 select-none px-1 bg-transparent">
@@ -730,12 +702,46 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className
                 </div>
             </div>
 
-            {/* Diagram Card Body — Compact and sleek in chat (140px-260px), full height in fullscreen */}
+            {/* Diagram Card Body — Compact and sleek in chat (140px-260px), stays visible even while fullscreen portal is open */}
             <div className="relative overflow-hidden w-full min-h-[140px] max-h-[260px] rounded-xl bg-card shadow-card border-0">
                 {DiagramContent}
             </div>
         </div>
     );
+
+    if (isFullscreen && typeof document !== 'undefined') {
+        return (
+            <>
+                {inlineCard}
+                {createPortal(
+                    <div
+                        className="fixed inset-0 z-[99990] flex flex-col bg-black/80 p-2 animate-in fade-in duration-150"
+                        onClick={(e) => {
+                            if (e.target === e.currentTarget) setIsFullscreen(false);
+                        }}
+                    >
+                        <div className="flex-1 flex flex-col bg-app rounded-xl overflow-hidden shadow-panel-floating border-0 min-h-0">
+                            <div className="flex items-center justify-between h-8 px-3 py-1 border-none bg-card select-none shrink-0" data-testid="mermaid-fs-header">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="material-symbols-outlined text-[13px] text-text-secondary">account_tree</span>
+                                    <span className="text-[11px] font-normal text-text-secondary truncate">{chartTitle}</span>
+                                </div>
+                                <div className="flex items-center shrink-0">
+                                    {Controls(true)}
+                                </div>
+                            </div>
+                            <div className="flex-1 relative overflow-hidden w-full min-h-0 bg-app">
+                                {DiagramContent}
+                            </div>
+                        </div>
+                    </div>,
+                    document.body
+                )}
+            </>
+        );
+    }
+
+    return inlineCard;
 };
 
 export default MermaidDiagram;

@@ -237,6 +237,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
         selectNet,
         setActiveTab,
         isRendering,
+        autoLayoutProgress,
         isDetectingProject,
         lastError,
         isSnipLocked,
@@ -272,6 +273,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
         selectNet: state.selectNet,
         setActiveTab: state.setActiveTab,
         isRendering: state.isRendering,
+        autoLayoutProgress: state.autoLayoutProgress,
         isDetectingProject: state.isDetectingProject,
         lastError: state.lastError,
         isSnipLocked: state.isSnipLocked,
@@ -542,7 +544,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         const tw = ctx.measureText(tagText).width + 12;
                         const th = 18;
                         const tx = Math.max(8, leftEdgePt.x - tw - 10);
-                        const ty = leftEdgePt.y - th * 0.5;
+                        const ty = Math.max(56, leftEdgePt.y - th * 0.5);
                         ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
                         ctx.strokeStyle = layerColor;
                         ctx.lineWidth = 1.1;
@@ -989,12 +991,13 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
         handlers,
     } = viewport;
 
+    const isAutoLayoutRunning = Boolean(autoLayoutProgress);
     const popupStyle = useMemo<React.CSSProperties>(() => ({
         position: 'absolute',
-        top: '12px',
+        top: isAutoLayoutRunning ? '54px' : '12px',
         right: '12px',
         zIndex: 20,
-    }), []);
+    }), [isAutoLayoutRunning]);
 
     useEffect(() => {
         const onPrepareCapture = (ev: Event) => {
@@ -1159,8 +1162,10 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         flippedRef.current,
                         rotationDegRef.current
                     );
-                    animateTo(worldPt.x, worldPt.y, targetScale, cmd.animate === false ? 0 : 280);
-                    if (cmd.animate === false) flushDraw();
+                    const dur = cmd.animate === false ? 0 : 240;
+                    animateTo(worldPt.x, worldPt.y, targetScale, dur);
+                    if (dur > 0) await new Promise((r) => setTimeout(r, dur + 24));
+                    flushDraw();
                     return getTelemetry();
                 }
 
@@ -1187,8 +1192,10 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                         const padMult = 3.6 * surr;
                         const tightScale = Math.min(cw / (boxW * padMult), ch / (boxH * padMult)) * zoomMult;
                         const targetScale = Math.max(vpRef.current.fittedScale * 1.5, tightScale);
-                        animateTo(worldPt.x, worldPt.y, targetScale, cmd.animate === false ? 0 : 320);
-                        if (cmd.animate === false) flushDraw();
+                        const dur = cmd.animate === false ? 0 : 240;
+                        animateTo(worldPt.x, worldPt.y, targetScale, dur);
+                        if (dur > 0) await new Promise((r) => setTimeout(r, dur + 24));
+                        flushDraw();
                         return getTelemetry();
                     }
                 }
@@ -1961,7 +1968,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
     );
 
     return (
-        <div className={`flex flex-1 h-full overflow-hidden bg-panel touch-none ${measureMode ? 'cursor-crosshair' : ''}`}>
+        <div className={`flex flex-1 min-w-0 h-full overflow-hidden bg-panel touch-none ${measureMode ? 'cursor-crosshair' : ''}`}>
             {isLayerPanelOpen && <LayerPanel />}
             <div
                 ref={containerRef}
@@ -2055,7 +2062,7 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                     if (pcb2dStack3d || pcb2dLayerMode === 'separate' || e.target !== canvasRef.current) return;
                     if (boardViewBoxRef.current) fitToContent(boardViewBoxRef.current, true);
                 }}
-                className={`relative flex-1 h-full overflow-hidden bg-[#0E1117] select-none ${
+                className={`relative flex-1 min-w-0 h-full overflow-hidden bg-[#0E1117] select-none ${
                     pcb2dStack3d || pcb2dLayerMode === 'separate' ? 'cursor-default' : dragging ? 'cursor-grabbing' : 'cursor-grab'
                 }`}
             >
@@ -2197,7 +2204,12 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                     </div>
                 )}
 
-                {!isLayerPanelOpen && (project?.pcb_layers?.length ?? 0) > 0 && (
+                {!isLayerPanelOpen &&
+                    hasVisibleContent &&
+                    !isAutoLayoutRunning &&
+                    !pcbRouting?.active &&
+                    !pcbPlacement?.active &&
+                    (project?.pcb_layers?.length ?? 0) > 0 && (
                     <div
                         onMouseDown={(e) => e.stopPropagation()}
                         className="absolute top-3 left-3 z-20 flex items-center gap-2"
@@ -2797,9 +2809,9 @@ export const Pcb2DViewer: React.FC<Pcb2DViewerProps> = ({ fitSignal, isActive = 
                     <EcadLoadingOverlay label="PCB Layout" kind="pcb" />
                 ) : !hasVisibleContent && !project?.pcb_path ? (
                     <PcbEmptyStateCard kind="pcb_2d" />
-                ) : isRendering && hasVisibleContent ? (
+                ) : isRendering && hasVisibleContent && !isAutoLayoutRunning ? (
                     <div
-                        className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 h-8 rounded-lg bg-card px-3 flex items-center gap-2 text-[11px] font-medium text-white border-0"
+                        className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 z-30 h-8 rounded-lg bg-card px-3 flex items-center gap-2 text-[11px] font-medium text-white border-0"
                         style={{ boxShadow: '0 8px 20px rgba(0, 0, 0, 0.5)' }}
                     >
                         <span className="material-symbols-outlined text-[14px] text-[#38BDF8] animate-spin">progress_activity</span>

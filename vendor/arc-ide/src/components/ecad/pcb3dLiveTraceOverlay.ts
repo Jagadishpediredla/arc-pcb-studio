@@ -5,6 +5,7 @@ import { normalizeNetName } from './ecadSchTypes';
 import type { PcbBoardToWorldTransform } from './pcb3dChoreography';
 import { computeLiveLocalTracePreview } from './pcb3dLocalTraceRouter';
 import type { Pcb3dNetCopperIndex } from './pcb3dNetCopperTrace';
+import { buildContinuousFlatTraceGeometry, chainCopperSegmentsToPolylines } from './pcb3dTraceRibbonBuilder';
 import {
     boardMmToWorld,
     getFootprintWorldBox,
@@ -79,46 +80,6 @@ export function createFlatSilkscreenRefDesMesh(
     return { mesh, widthWorld, heightWorld };
 }
 
-function addBoardSurfaceRibbonSegment(params: {
-    targetGroup: THREE.Group;
-    seg: PcbCopperSegment;
-    boardToWorld: PcbBoardToWorldTransform;
-    surfaceY: number;
-    widthMm: number;
-    material: THREE.Material;
-    renderOrder: number;
-}): void {
-    const { targetGroup, seg, boardToWorld, surfaceY, widthMm, material, renderOrder } = params;
-    const p1 = boardMmToWorld(seg.x1, seg.y1, boardToWorld);
-    const p2 = boardMmToWorld(seg.x2, seg.y2, boardToWorld);
-    const dx = p2.worldX - p1.worldX;
-    const dz = p2.worldZ - p1.worldZ;
-    const len = Math.hypot(dx, dz);
-    const absScale = Math.max(Math.abs(boardToWorld.scaleX), Math.abs(boardToWorld.scaleZ), 1e-4);
-    const wWorld = Math.max(0.12 * absScale, widthMm * absScale);
-
-    if (len > 1e-6) {
-        const planeGeo = new THREE.PlaneGeometry(len, wWorld);
-        planeGeo.rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(planeGeo, material.clone());
-        mesh.position.set((p1.worldX + p2.worldX) * 0.5, surfaceY, (p1.worldZ + p2.worldZ) * 0.5);
-        mesh.rotation.y = -Math.atan2(dz, dx);
-        mesh.renderOrder = renderOrder;
-        mesh.userData = { ownsGeometry: true };
-        targetGroup.add(mesh);
-    }
-
-    const capRadius = wWorld * 0.5;
-    for (const pt of [p1, p2]) {
-        const capGeo = new THREE.CircleGeometry(capRadius, 12);
-        capGeo.rotateX(-Math.PI / 2);
-        const capMesh = new THREE.Mesh(capGeo, material.clone());
-        capMesh.position.set(pt.worldX, surfaceY, pt.worldZ);
-        capMesh.renderOrder = renderOrder;
-        capMesh.userData = { ownsGeometry: true };
-        targetGroup.add(capMesh);
-    }
-}
 
 /**
  * Masks old baked SMD pads, old baked silkscreen RefDes text, and old peeled trace stubs
@@ -235,20 +196,27 @@ export function appendDisplacedOriginMasksAndLiveTraces(params: {
         poseMap,
     });
 
-    for (const peeled of preview.peeledSegments) {
+    for (const layer of new Set(preview.peeledSegments.map((seg) => seg.layer))) {
+        const layerSegs = preview.peeledSegments
+            .filter((seg) => seg.layer === layer)
+            .map((seg) => ({ ...seg, width: (seg.width || 0.2) + 0.16 }));
+        const polylines = chainCopperSegmentsToPolylines(layerSegs);
         const y =
-            peeled.layer === 'B.Cu'
+            layer === 'B.Cu'
                 ? boardToWorld.bottomY - absScale * 0.045
                 : boardToWorld.topY + absScale * 0.045;
-        addBoardSurfaceRibbonSegment({
-            targetGroup,
-            seg: peeled,
+        const geo = buildContinuousFlatTraceGeometry({
+            polylines,
             boardToWorld,
             surfaceY: y,
-            widthMm: (peeled.width || 0.2) + 0.16,
-            material: maskMat,
-            renderOrder: 5,
+            minWidthMm: 0.16,
         });
+        if (geo) {
+            const mesh = new THREE.Mesh(geo, maskMat.clone());
+            mesh.renderOrder = 5;
+            mesh.userData = { ownsGeometry: true };
+            targetGroup.add(mesh);
+        }
     }
 
     const layerColors: Record<string, number> = {
@@ -279,22 +247,29 @@ export function appendDisplacedOriginMasksAndLiveTraces(params: {
         if (routed.netName) {
             routedNetNames.add(normalizeNetName(routed.netName).toUpperCase());
         }
-        const isBot = routed.layer === 'B.Cu';
-        const isTop = routed.layer === 'F.Cu';
+    }
+    for (const layer of new Set(preview.routedSegments.map((seg) => seg.layer))) {
+        const layerSegs = preview.routedSegments.filter((seg) => seg.layer === layer);
+        const polylines = chainCopperSegmentsToPolylines(layerSegs);
+        const isBot = layer === 'B.Cu';
+        const isTop = layer === 'F.Cu';
         const y = isBot
             ? boardToWorld.bottomY - absScale * 0.075
             : isTop
               ? boardToWorld.topY + absScale * 0.075
               : boardToWorld.topY + absScale * 0.055;
-        addBoardSurfaceRibbonSegment({
-            targetGroup,
-            seg: routed,
+        const geo = buildContinuousFlatTraceGeometry({
+            polylines,
             boardToWorld,
             surfaceY: y,
-            widthMm: routed.width || 0.2,
-            material: getLayerMat(routed.layer),
-            renderOrder: isTop ? 16 : 15,
+            minWidthMm: 0.12,
         });
+        if (geo) {
+            const mesh = new THREE.Mesh(geo, getLayerMat(layer).clone());
+            mesh.renderOrder = isTop ? 16 : 15;
+            mesh.userData = { ownsGeometry: true };
+            targetGroup.add(mesh);
+        }
     }
 
     maskMat.dispose();

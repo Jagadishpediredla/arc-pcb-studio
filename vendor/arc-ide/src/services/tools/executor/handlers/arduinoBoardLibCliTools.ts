@@ -5,11 +5,13 @@ import {
   requireArg,
   getIDEConfig,
   formatShellOutput,
-  resolveWorkspacePath
+  resolveWorkspacePath,
+  safeInvoke
 } from '../toolExecutorContext';
 import { persistAndCapLog } from './arduinoHelpers';
 import { handleManageArduinoBoard } from './arduinoBoardToolHandler';
 import { handleManageArduinoLibrary } from './arduinoLibraryToolHandler';
+import { mergePersistedBoardOptions, syncExplicitFqbnOptionsToBoardConfig } from '../../../arduino/boardConfigSync';
 
 const ARDUINO_BOARD_LIB_CLI_TOOLS = new Set([
   'manage_arduino_library',
@@ -85,17 +87,55 @@ export async function handleArduinoBoardLibCliTool(toolName: string, args: any):
         }
         const activeProjectRoot = await resolveWorkspacePath('.');
 
-        if (typeof window !== 'undefined' && (window as any).__runCompilerProcess && (trimmed.startsWith('compile') || trimmed.startsWith('upload'))) {
-          const isUploadMode = trimmed.startsWith('upload');
+        const isHelpInvocation = /(?:^|\s)(?:--help|-h)(?:\s|$)/i.test(trimmed) || /^help\b/i.test(trimmed);
+
+        if (!isHelpInvocation && typeof window !== 'undefined' && (window as any).__runCompilerProcess && (/^(?:compile|upload)\b/i.test(trimmed))) {
+          const isUploadMode = /^upload\b/i.test(trimmed);
           const fqbnMatch = command.match(/(?:--fqbn|-b)\s+([^\s]+)/);
           const portMatch = command.match(/(?:--port|-p)\s+([^\s]+)/);
           const config = getIDEConfig();
-          const targetFqbn = fqbnMatch ? fqbnMatch[1] : (config.selectedBoardFQBN || config.selectedBoard);
+          const rawTargetFqbn = fqbnMatch ? fqbnMatch[1] : (config.selectedBoardFQBN || config.selectedBoard);
+          const targetFqbn = rawTargetFqbn ? mergePersistedBoardOptions(rawTargetFqbn, true, 'arduino_cli') : undefined;
           const targetPort = portMatch ? portMatch[1] : (config.selectedPort || undefined);
 
-          const tokens = command.split(/\s+/).filter((t: string) => !t.startsWith('-'));
-          const sketchToken = tokens.find((t: string) => t !== 'compile' && t !== 'upload' && (t.endsWith('.ino') || !t.includes('.')));
+          // Parse quoted tokens and skip flag-value pairs (--fqbn <val>, --warnings <val>, --build-path <val>, etc.)
+          const rawParts: string[] = [];
+          const argRe = /"([^"]*)"|'([^']*)'|(\S+)/g;
+          let m: RegExpExecArray | null;
+          while ((m = argRe.exec(trimmed)) !== null) {
+            rawParts.push(m[1] ?? m[2] ?? m[3]);
+          }
+          const FLAGS_WITH_VALUE = new Set([
+            '-b', '--fqbn', '-p', '--port', '-P', '--programmer', '-l', '--protocol',
+            '--warnings', '--build-path', '--build-cache-path', '--output-dir',
+            '--build-property', '--libraries', '--library', '--profile', '--config-file',
+            '--format', '--log-level', '--log-format', '--log-file', '--discovery-timeout',
+            '--input-dir', '--input-file', '--board-options', '--vid-pid'
+          ]);
+          const positional: string[] = [];
+          for (let i = 1; i < rawParts.length; i++) {
+            const tok = rawParts[i];
+            if (tok.startsWith('-')) {
+              if (!tok.includes('=') && FLAGS_WITH_VALUE.has(tok) && i + 1 < rawParts.length) {
+                i++; // skip flag value
+              }
+              continue;
+            }
+            positional.push(tok);
+          }
+          const sketchToken = positional.find((t: string) => t.endsWith('.ino')) || positional[0];
           const targetSketch = sketchToken ? (await resolveWorkspacePath(sketchToken)) : activeProjectRoot;
+
+          if (/(?:^|\s)--clean(?:\s|$)/i.test(trimmed)) {
+            const cleanDir = targetSketch.toLowerCase().endsWith('.ino')
+              ? targetSketch.replace(/[\\/][^\\/]+$/, '')
+              : targetSketch;
+            await safeInvoke('clean_build_cache', {
+              projectPath: cleanDir,
+              fqbn: targetFqbn || undefined,
+              cleanGlobal: false,
+            }).catch(() => {});
+          }
 
           const runRes = await (window as any).__runCompilerProcess(isUploadMode ? 'upload' : 'verify', false, {
             sketch: targetSketch,
@@ -127,7 +167,14 @@ export async function handleArduinoBoardLibCliTool(toolName: string, args: any):
           return capped;
         }
 
-        const isUpload = command.includes('upload');
+        if (!isHelpInvocation) {
+          const explicitFqbnMatch = command.match(/(?:--fqbn|-b)\s+([^\s]+)/);
+          if (explicitFqbnMatch?.[1]) {
+            syncExplicitFqbnOptionsToBoardConfig(explicitFqbnMatch[1], 'arduino_cli');
+          }
+        }
+
+        const isUpload = !isHelpInvocation && /^upload\b/i.test(trimmed);
         let wasMonitorActive = false;
         let activePort = '';
         let resolvedBaud = 115200;

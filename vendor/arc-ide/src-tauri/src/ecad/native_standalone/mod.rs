@@ -10,4 +10,4 @@ pub mod glb_render;
 pub mod netlist_erc;
 pub mod svg_render;
 
-pub const NATIVE_ENGINE_VERSION: &str = "arc-native-rust-1.0";
+pub const NATIVE_ENGINE_VERSION: &str = "arc-native-standalone-v3";

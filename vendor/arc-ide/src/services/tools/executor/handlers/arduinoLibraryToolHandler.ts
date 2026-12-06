@@ -156,20 +156,29 @@ export async function handleManageArduinoLibrary(args: any): Promise<string> {
 
     case 'list': {
       const now = Date.now();
-      if (cachedLibListOutput && !args?.force_refresh && (now - cachedLibListTimestamp < 30000)) {
+      const filterTerm = (queryArg || nameArg || libArg || '').trim().toLowerCase();
+      if (!filterTerm && cachedLibListOutput && !args?.force_refresh && (now - cachedLibListTimestamp < 30000)) {
         return cachedLibListOutput;
       }
       const detailed = await localADK.getInstalledLibrariesDetailed();
       if (Array.isArray(detailed) && detailed.length > 0) {
-        const minimal = detailed.map((l: any) => {
+        const formatItem = (l: any) => {
           const upd = l.availableVersion && l.installedVersion && l.availableVersion !== l.installedVersion
             ? ` -> v${l.availableVersion} [UPDATE AVAILABLE]`
             : '';
           return `- ${l.name} (v${l.installedVersion || l.version || '?'})${upd}`;
-        });
-        cachedLibListOutput = `Installed Libraries (${minimal.length}):\n${minimal.join('\n')}`;
-        cachedLibListTimestamp = now;
-        return cachedLibListOutput;
+        };
+        if (!filterTerm) {
+          const minimal = detailed.map(formatItem);
+          cachedLibListOutput = `Installed Libraries (${minimal.length}):\n${minimal.join('\n')}`;
+          cachedLibListTimestamp = now;
+          return cachedLibListOutput;
+        }
+        const matched = detailed.filter((l: any) => String(l?.name || '').toLowerCase().includes(filterTerm));
+        if (matched.length === 0) {
+          return `No installed libraries matching '${queryArg || nameArg || libArg}' (checked ${detailed.length} installed libraries).`;
+        }
+        return `Installed Libraries matching '${queryArg || nameArg || libArg}' (${matched.length} of ${detailed.length}):\n${matched.map(formatItem).join('\n')}`;
       }
       return 'No libraries are currently installed.';
     }

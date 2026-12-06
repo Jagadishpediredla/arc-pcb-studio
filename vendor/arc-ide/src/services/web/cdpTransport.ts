@@ -138,8 +138,23 @@ export async function getBackgroundBrowserPage(): Promise<{
   throw new Error('Could not locate the dedicated Arc Browser research tab.');
 }
 
-function sendCdp(wsUrl: string, method: string, params: object, timeoutMs: number): Promise<any> {
-  return new Promise((resolve, reject) => {
+async function sendCdp(wsUrl: string, method: string, params: object, timeoutMs: number): Promise<any> {
+  if (hasTauriRuntime()) {
+    try {
+      return await invokeNativeTauri<any>('cdp_send_command', {
+        wsUrl,
+        method,
+        params,
+        timeoutMs,
+      });
+    } catch (nativeErr: any) {
+      const msg = nativeErr?.message || String(nativeErr || '');
+      if (!/command .* not found|unavailable/i.test(msg)) {
+        throw nativeErr instanceof Error ? nativeErr : new Error(msg);
+      }
+    }
+  }
+  return await new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
     const finish = (error: Error | null, result?: unknown) => {
       clearTimeout(timer);

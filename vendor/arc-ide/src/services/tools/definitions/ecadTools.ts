@@ -104,7 +104,18 @@ registerEcadTool(
         queries: { type: 'array', items: { type: 'string' } },
         lib_id: { type: 'string' },
         lib_ids: { type: 'array', items: { type: 'string' } },
-        verify: { type: 'array', items: { type: 'object' } },
+        verify: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    ref: { type: 'string' },
+                    lib_id: { type: 'string' },
+                    footprint: { type: 'string' },
+                    pins: { type: 'array', items: { type: 'string' } },
+                },
+            },
+        },
         kind: { type: 'string', enum: ['both', 'symbol', 'footprint'] },
         type: { type: 'string', enum: ['both', 'symbol', 'footprint'] },
         include_pins: { type: 'boolean' },

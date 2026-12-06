@@ -385,9 +385,8 @@ export function extractEmbeddedToolCalls(
         return fullMatch;
     });
 
-    const dsmlBlockRegex = /<(?:｜DSML｜|\|DSML\|)?function_calls>([\s\S]*?)<\/(?:｜DSML｜|\|DSML\|)?function_calls>/gi;
-    cleaned = cleaned.replace(dsmlBlockRegex, (fullMatch, blockBody) => {
-        const invokeRegex = /<(?:｜DSML｜|\|DSML\|)?invoke\s+name=["']([^"']+)["']\s*>([\s\S]*?)<\/(?:｜DSML｜|\|DSML\|)?invoke>/gi;
+    const parseDsmlInvokes = (blockBody: string): boolean => {
+        const invokeRegex = /<\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?invoke\s+name=["']([^"']+)["'][^>]*>([\s\S]*?)<\/\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?invoke\s*>/gi;
         let invokeMatch: RegExpExecArray | null;
         let foundAny = false;
         while ((invokeMatch = invokeRegex.exec(blockBody)) !== null) {
@@ -396,26 +395,40 @@ export function extractEmbeddedToolCalls(
             if (!fnName) continue;
 
             const argsObj: Record<string, any> = {};
-            const paramRegex = /<(?:｜DSML｜|\|DSML\|)?parameter\s+name=["']([^"']+)["'][^>]*>([\s\S]*?)<\/(?:｜DSML｜|\|DSML\|)?parameter>/gi;
+            const paramRegex = /<\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?parameter\s+name=["']([^"']+)["']([^>]*)>([\s\S]*?)<\/\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?parameter\s*>/gi;
             let paramMatch: RegExpExecArray | null;
             while ((paramMatch = paramRegex.exec(paramBody)) !== null) {
                 const pName = paramMatch[1]?.trim();
-                const pValRaw = paramMatch[2]?.trim() ?? '';
+                const pAttrs = paramMatch[2] || '';
+                const pValRaw = paramMatch[3]?.trim() ?? '';
                 if (!pName) continue;
-                try {
-                    if ((pValRaw.startsWith('{') && pValRaw.endsWith('}')) ||
-                        (pValRaw.startsWith('[') && pValRaw.endsWith(']')) ||
-                        pValRaw === 'true' || pValRaw === 'false' ||
-                        (!Number.isNaN(Number(pValRaw)) && pValRaw !== '')) {
-                        argsObj[pName] = JSON.parse(pValRaw);
-                    } else {
-                        argsObj[pName] = pValRaw;
+                const forceString = /string\s*=\s*["']true["']/i.test(pAttrs);
+                let parsedVal: any = pValRaw;
+                if (!forceString) {
+                    try {
+                        if ((pValRaw.startsWith('{') && pValRaw.endsWith('}')) ||
+                            (pValRaw.startsWith('[') && pValRaw.endsWith(']')) ||
+                            pValRaw === 'true' || pValRaw === 'false' ||
+                            (!Number.isNaN(Number(pValRaw)) && pValRaw !== '')) {
+                            parsedVal = JSON.parse(pValRaw);
+                        }
+                    } catch {
+                        parsedVal = pValRaw;
                     }
-                } catch {
-                    argsObj[pName] = pValRaw;
                 }
+                // DeepSeek V4 occasionally emits duplicate command="powershell" followed by command="<actual cmd>"
+                if (
+                    pName === 'command' &&
+                    typeof argsObj.command === 'string' &&
+                    /^(powershell|pwsh|cmd|bash|sh)$/i.test(argsObj.command.trim()) &&
+                    !argsObj.shell &&
+                    typeof parsedVal === 'string' &&
+                    parsedVal.length > 0
+                ) {
+                    argsObj.shell = argsObj.command.trim().toLowerCase();
+                }
+                argsObj[pName] = parsedVal;
             }
-
             extractedCalls.push({
                 id: idGenerator(),
                 type: 'function',
@@ -423,8 +436,25 @@ export function extractEmbeddedToolCalls(
             });
             foundAny = true;
         }
-        return foundAny ? '' : fullMatch;
+        return foundAny;
+    };
+
+    // Match <function_calls>, <｜DSML｜function_calls>, <｜DSML｜ calls>, <|DSML| calls>, etc.
+    const dsmlBlockRegex = /<\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?(?:function_calls|calls)\s*>([\s\S]*?)<\/\s*(?:[｜|]\s*DSML\s*[｜|]\s*)?(?:function_calls|calls)\s*>/gi;
+    cleaned = cleaned.replace(dsmlBlockRegex, (fullMatch, blockBody) => {
+        return parseDsmlInvokes(blockBody) ? '' : fullMatch;
     });
+
+    // Also recover unwrapped or stop-token-truncated <｜DSML｜ invoke ...> blocks
+    const bareDsmlInvokeRegex = /<\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s+name=["'][^"']+["'][^>]*>[\s\S]*?<\/\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s*>/gi;
+    cleaned = cleaned.replace(bareDsmlInvokeRegex, (fullMatch) => {
+        return parseDsmlInvokes(fullMatch) ? '' : fullMatch;
+    });
+
+    // Strip any dangling DSML wrapper tags left behind if a stop token truncated the closing tag
+    if (extractedCalls.length > 0) {
+        cleaned = cleaned.replace(/<\/?\s*[｜|]\s*DSML\s*[｜|]\s*(?:function_calls|calls)\s*>/gi, '');
+    }
 
     return { cleanedContent: cleaned.trim(), extractedCalls };
 }

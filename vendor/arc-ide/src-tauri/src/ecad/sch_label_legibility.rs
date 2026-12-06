@@ -86,6 +86,26 @@ pub(super) fn normalize_and_audit_legibility(
                             pos_mm: [x, y],
                         });
                     }
+                    if super::sch_label_fields::net_label_has_spin_mismatch(item, ang) {
+                        issues.push(LegibilityIssue {
+                            code: "SCH_LABEL_SPIN_MISMATCH".to_string(),
+                            message: format!("Net label '{}' at ({:.1}, {:.1}) has mismatched KiCad SPIN_STYLE justify.", txt, x, y),
+                            pos_mm: [x, y],
+                        });
+                    }
+                    let ink = match (visual_a.round() as i32).rem_euclid(360) {
+                        90 => RectBox { max_y: (lb.max_y - 0.95).max(lb.min_y), ..lb },
+                        180 => RectBox { max_x: (lb.max_x - 0.95).max(lb.min_x), ..lb },
+                        270 => RectBox { min_y: (lb.min_y + 0.95).min(lb.max_y), ..lb },
+                        _ => RectBox { min_x: (lb.min_x + 0.95).min(lb.max_x), ..lb },
+                    };
+                    if obs.bodies.iter().any(|b| overlaps(ink, *b)) {
+                        issues.push(LegibilityIssue {
+                            code: "SCH_LABEL_ON_BODY".to_string(),
+                            message: format!("Net label '{}' at ({:.1}, {:.1}) overlaps a component symbol body.", txt, x, y),
+                            pos_mm: [x, y],
+                        });
+                    }
                     if seen_label_boxes.iter().any(|prev| overlaps(lb, *prev)) {
                         issues.push(LegibilityIssue {
                             code: "SCH_LABEL_OVERLAP".to_string(),

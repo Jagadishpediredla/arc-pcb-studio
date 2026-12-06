@@ -46,15 +46,19 @@ const LINK_INTERCEPT_SCRIPT: &str = r#"
 pub fn prepare_webview2_cdp_env() {
     #[cfg(target_os = "windows")]
     {
-        if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
-            std::env::set_var(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                format!(
-                    "--remote-debugging-port={} --remote-allow-origins=http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:1425,http://127.0.0.1:1425 --enable-features=SmoothScrolling --enable-viewport",
-                    DEFAULT_STUDIO_CDP_PORT
-                ),
-            );
+        let mut args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        if !args.contains("--remote-debugging-port=") {
+            if !args.is_empty() { args.push(' '); }
+            args.push_str(&format!("--remote-debugging-port={}", DEFAULT_STUDIO_CDP_PORT));
         }
+        if !args.contains("--remote-allow-origins=") {
+            if !args.is_empty() { args.push(' '); }
+            args.push_str("--remote-allow-origins=http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:1425,http://127.0.0.1:1425");
+        }
+        if !args.contains("--enable-features=") {
+            args.push_str(" --enable-features=SmoothScrolling --enable-viewport");
+        }
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
     }
 }
 

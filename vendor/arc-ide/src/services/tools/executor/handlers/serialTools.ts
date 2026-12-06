@@ -15,6 +15,7 @@ import {
   getRememberedBaudRate,
   rememberBaudRate
 } from './arduinoHelpers';
+import { getNativeUsbDiagnosticHint } from '../../../arduino/boardConfigSync';
 
 const AGENT_SERIAL_CONSUMER = 'agent-serial-tool';
 const serialAutoCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -134,14 +135,26 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
     }
     if (ports && ports.length > 0) {
       ports.forEach(p => {
-        portLines.push(`- ${p.path}: ${p.manufacturer || 'Serial Device'}${p.vendorId ? ` [VID:${p.vendorId} PID:${p.productId}]` : ''}`);
+        const vid = String(p.vendorId || '').toLowerCase().replace(/^0x/, '');
+        const pid = String(p.productId || '').toLowerCase().replace(/^0x/, '');
+        let usbNote = '';
+        if (vid === '303a' && pid === '4001') {
+          usbNote = ' | Note: Espressif TinyUSB OTG CDC (running USB-OTG firmware; flashing over this port requires BOOT+RESET or UploadMode matching active USBMode)';
+        } else if (vid === '303a' && pid === '1001') {
+          usbNote = ' | Note: Espressif Hardware USB-Serial/JTAG (enable CDCOnBoot=cdc via manage_arduino_board set_config for Serial output)';
+        }
+        portLines.push(`- ${p.path}: ${p.manufacturer || 'Serial Device'}${p.vendorId ? ` [VID:${p.vendorId} PID:${p.productId}]` : ''}${usbNote}`);
       });
     }
 
     if (portLines.length === 0) {
       return "No physical hardware or wireless serial ports detected. Connect your ESP32 via USB or pair via Wireless BLE.";
     }
-    return `Available Serial Ports (${portLines.length}):\n` + portLines.join('\n');
+    const activeTasks = backgroundTaskManager.listTasks("running").filter(t => t.taskType === 'hardware_serial');
+    const taskNote = activeTasks.length > 0
+      ? `\n\nActive Background Serial Tasks (${activeTasks.length}): ${activeTasks.map(t => `${t.taskId} (${t.port || 'auto'})`).join(', ')}`
+      : '';
+    return `Available Serial Ports (${portLines.length}):\n` + portLines.join('\n') + taskNote;
   }
 
   if (action === "status" || action === "task_status") {
@@ -154,7 +167,17 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
 
   if (action === "kill" || action === "task_kill" || action === "cancel") {
     const taskId = requireArg(args, "task_id") || requireArg(args, "taskId");
-    if (!taskId) return "Error: manage_serial action='kill' requires task_id.";
+    if (!taskId || taskId.toLowerCase() === 'all') {
+      const running = backgroundTaskManager.listTasks("running").filter(t => t.taskType === 'hardware_serial');
+      if (running.length === 0) {
+        return "Notice: No running hardware serial background tasks to cancel.";
+      }
+      let killed = 0;
+      for (const t of running) {
+        if (backgroundTaskManager.killTask(t.taskId)) killed++;
+      }
+      return `OK: Cancelled ${killed} running hardware serial task(s): ${running.map(t => t.taskId).join(', ')}.`;
+    }
     const ok = backgroundTaskManager.killTask(taskId);
     return ok ? `OK: Serial task '${taskId}' cancelled.` : `Notice: Task '${taskId}' was not running or not found.`;
   }
@@ -350,14 +373,39 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
     metaPrefix: string,
     emptyMessage: string
   ): Promise<string> => {
-    // Deduplicate consecutive identical lines (fixes BLE notification duplicate re-delivery)
+    // Strip ANSI escape sequences by default unless strip_ansi: false is requested, and deduplicate
+    const stripAnsi = args?.strip_ansi !== false;
     const allLines: string[] = [];
+    const usbpFrames: Record<string, string> = {};
+    let idfLogCount = 0;
+    let usbpFrameCount = 0;
     for (let i = 0; i < rawLines.length; i++) {
-      const line = rawLines[i].replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+      let line = rawLines[i];
+      if (stripAnsi) {
+        line = line.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\[[0-9;]+m/g, '');
+      }
+      line = line.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
       if (!line.trim() && allLines.length === 0) continue;
       if (i > 0 && rawLines[i] === rawLines[i - 1]) continue;
       allLines.push(line);
+      const trimmedLine = line.trim();
+      const usbpMatch = trimmedLine.match(/^>([A-Za-z0-9_.-]+):(.*)$/);
+      if (usbpMatch) {
+        usbpFrames[usbpMatch[1]] = usbpMatch[2].trim();
+        usbpFrameCount++;
+      } else if (/^[IWEVD]\s*\(\d+\)\s+[^:]+:/.test(trimmedLine)) {
+        idfLogCount++;
+      }
     }
+    const streamType = allLines.length === 0
+      ? 'empty'
+      : (usbpFrameCount > 0 && idfLogCount > 0
+          ? 'mixed'
+          : usbpFrameCount > 0
+            ? 'usbp_frames'
+            : idfLogCount > 0
+              ? 'esp_idf_log'
+              : 'raw_text');
 
     const totalCount = allLines.length;
     if (totalCount === 0) {
@@ -382,7 +430,8 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
     }
 
     const fileTag = captureFilePath ? ` | Log: ${captureFilePath}` : "";
-    const header = `${metaPrefix} | Lines: ${totalCount}${fileTag}]`;
+    const usbpSummary = usbpFrameCount > 0 ? ` | USBP: ${JSON.stringify(usbpFrames)}` : '';
+    const header = `${metaPrefix} | Lines: ${totalCount} | Stream: ${streamType}${usbpSummary}${fileTag}]`;
 
     if (totalCount <= 12) {
       return `${header}\n${allLines.join("\n")}`;
@@ -456,7 +505,7 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
     const hasWaitMs = typeof rawWaitMs === "number" || typeof rawWaitMs === "string";
     const waitMs = hasWaitMs ? Math.max(0, Number(rawWaitMs)) : (isBackground ? 0 : -1);
 
-    const defaultDelay = (wasAlreadyOpen || hasWaitMs || isBackground) ? 0 : 1000;
+    const defaultDelay = 0;
     const delayMs = args?.delay_ms !== undefined ? Math.max(0, Number(args.delay_ms)) : defaultDelay;
     const durationMs = Math.max(100, Math.min(Number(args?.duration_ms ?? args?.timeout_ms ?? DEFAULT_DURATION_MS), MAX_DURATION_MS));
 
@@ -492,10 +541,17 @@ export async function handleSerialTool(toolName: string, args: any, execOptions?
       }
 
       const metaPrefix = `[Port: ${resolvedPort}${autoPortLabel} | Baud: ${resolvedBaud}${autoBaudLabel} | Window: ${durationMs}ms (delay: ${delayMs}ms)`;
+      const ideCfg = getIDEConfig();
+      const usbHint = windowLines.length === 0
+        ? getNativeUsbDiagnosticHint(args?.board || args?.fqbn || ideCfg.selectedBoardFQBN)
+        : null;
+      const emptyMsg = usbHint
+        ? `(No serial data captured in this window)\n${usbHint}`
+        : "(No serial data captured in this window)";
       return await persistAndFormatSerialCapture(
         windowLines,
         metaPrefix,
-        "(No serial data captured in this window)"
+        emptyMsg
       );
     };
 

@@ -56,12 +56,37 @@ export const markdownComponents = (onApplyCode?: (code: string, language: string
         );
     },
 
-    p({ children }: any) {
+    p({ children, node }: any) {
         const text = extractText(children);
         const alertMatch = text.match(ALERT_TAG_REGEX);
         if (alertMatch) {
             const type = alertMatch[1].toUpperCase();
             return <AlertBox type={type}>{cleanAlertChildren(children)}</AlertBox>;
+        }
+        const hasBlockChild =
+            Boolean(
+                node?.children?.some((c: any) => {
+                    if (!c || c.type !== 'element') return false;
+                    const tag = c.tagName;
+                    if (['img', 'div', 'pre', 'table', 'blockquote', 'ul', 'ol', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag)) {
+                        return true;
+                    }
+                    if (tag === 'a' && String(c.properties?.href || '').startsWith('product:')) {
+                        return true;
+                    }
+                    if (tag === 'code' && String(c.properties?.className || '').includes('language-')) {
+                        return true;
+                    }
+                    return false;
+                })
+            ) ||
+            React.Children.toArray(children).some(
+                (child: any) =>
+                    React.isValidElement(child) &&
+                    (child.type === 'div' || child.type === MarkdownImage || child.type === AgentProduct || child.type === AlertBox)
+            );
+        if (hasBlockChild) {
+            return <div className="mb-3.5 last:mb-0 leading-[1.82] text-[13.5px] font-normal text-text-primary">{children}</div>;
         }
         return <p className="mb-3.5 last:mb-0 leading-[1.82] text-[13.5px] font-normal text-text-primary">{children}</p>;
     },

@@ -84,6 +84,18 @@ export function initDevHarness(): void {
                 clearLastSavedSessionDiskMarker(meta.sessionId);
                 resetEcadRasterCache(meta.sessionId);
                 await adkClient.clearChatHistory({ projectId: meta.projectId, clientType: 'desktop' }, meta.sessionId).catch(() => {});
+                if (normalized === 'pico') {
+                    try {
+                        const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-tooltip-below="Clear Chat"]'));
+                        for (const b of btns) b.click();
+                    } catch {}
+                    try {
+                        const { useEcadStore } = await import('../stores/ecadStore');
+                        useEcadStore.getState().closeProject?.();
+                    } catch {}
+                    (window as any).__arcEcadProjectRoot__ = '';
+                    (window as any).__arcActiveProjectPath__ = '';
+                }
                 return { cleared: true, target: normalized, sessionId };
             }
             if (normalized === 'main') {

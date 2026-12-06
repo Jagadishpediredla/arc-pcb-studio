@@ -8,6 +8,7 @@
  */
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { copyToClipboard } from '../../utils/clipboard';
 import { cleanUiSnippet, extractUiTitle } from '../../utils/generativeUiTokenizer';
 import { GenerativeUiFallback } from './GenerativeUiFallback';
@@ -339,24 +340,11 @@ export const HtmlRenderBlock: React.FC<HtmlRenderBlockProps> = ({
     );
   }
 
-  return (
-    <>
-      {isFullscreen && (
-        <div
-          style={{ height: `${contentHeight}px` }}
-          className="my-2 w-full rounded-[14px] bg-card border-0 flex items-center justify-center text-xs text-text-tertiary select-none"
-          aria-hidden="true"
-        >
-          <span className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[16px]">open_in_full</span>
-            <span>Full Screen Active (Esc to exit)</span>
-          </span>
-        </div>
-      )}
+  const widgetCard = (
       <div
         className={
           isFullscreen
-            ? "fixed inset-2.5 z-[99990] flex flex-col bg-app rounded-2xl overflow-hidden shadow-panel-floating border-0 animate-in fade-in duration-150"
+            ? "flex-1 flex flex-col bg-app rounded-2xl overflow-hidden shadow-panel-floating border-0 min-h-0"
             : `group relative my-2 w-full rounded-[14px] bg-card border-0 overflow-hidden shadow-card transition-all duration-200 ${className}`
         }
       >
@@ -480,8 +468,37 @@ export const HtmlRenderBlock: React.FC<HtmlRenderBlockProps> = ({
           )}
         </div>
       </div>
-    </>
   );
+
+  if (isFullscreen && typeof document !== 'undefined') {
+    return (
+      <>
+        <div
+          style={{ height: `${contentHeight}px` }}
+          className="my-2 w-full rounded-[14px] bg-card border-0 flex items-center justify-center text-xs text-text-tertiary select-none"
+          aria-hidden="true"
+        >
+          <span className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[16px]">open_in_full</span>
+            <span>Full Screen Active (Esc to exit)</span>
+          </span>
+        </div>
+        {createPortal(
+          <div
+            className="fixed inset-0 z-[99990] flex flex-col bg-black/80 p-3 animate-in fade-in duration-150"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsFullscreen(false);
+            }}
+          >
+            {widgetCard}
+          </div>,
+          document.body
+        )}
+      </>
+    );
+  }
+
+  return widgetCard;
 };
 
 export default HtmlRenderBlock;

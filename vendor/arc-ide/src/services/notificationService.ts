@@ -5,7 +5,7 @@
  * and coordinates with Sonner in-app toasts when focused.
  */
 
-import { toast } from 'sonner';
+import { toast, sanitizeToastText } from '../utils/toast';
 
 export interface NotificationOptions {
   title: string;
@@ -48,14 +48,16 @@ class NotificationService {
    * or triggers in-app toast if window is in focus.
    */
   public notify(options: NotificationOptions): void {
+    const cleanTitle = sanitizeToastText(options.title, 72) || options.title;
+    const cleanBody = sanitizeToastText(options.body, 100) || '';
     const isBackground =
       typeof document !== 'undefined' && (document.hidden || !document.hasFocus());
 
     // 1. Show native OS notification if backgrounded and permission granted
     if (isBackground && this.permissionGranted && typeof window !== 'undefined' && 'Notification' in window) {
       try {
-        const n = new Notification(options.title, {
-          body: options.body,
+        const n = new Notification(cleanTitle, {
+          body: cleanBody,
           icon: '/icon.png',
           tag: options.tag || 'arc-ide-notification',
         });
@@ -73,16 +75,16 @@ class NotificationService {
     // 2. Always show in-app toast for visual consistency
     switch (options.type) {
       case 'success':
-        toast.success(options.title, { description: options.body });
+        toast.success(cleanTitle, { description: cleanBody });
         break;
       case 'error':
-        toast.error(options.title, { description: options.body });
+        toast.error(cleanTitle, { description: cleanBody });
         break;
       case 'warning':
-        toast.warning(options.title, { description: options.body });
+        toast.warning(cleanTitle, { description: cleanBody });
         break;
       default:
-        toast.info(options.title, { description: options.body });
+        toast.info(cleanTitle, { description: cleanBody });
         break;
     }
   }

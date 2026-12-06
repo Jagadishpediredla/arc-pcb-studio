@@ -22,6 +22,7 @@ import { ComponentInspector } from './ComponentInspector';
 import { NetInspector } from './NetInspector';
 import { BomInspector } from './BomInspector';
 import { EcadGitHistoryPanel } from './EcadGitHistoryPanel';
+import { Pcb3dSimPanel } from './Pcb3dSimPanel';
 import { EcadValidationOverlay } from './EcadValidationOverlay';
 import { EcadStatusBar } from './EcadStatusBar';
 import { EcadLoadingOverlay } from './EcadLoadingOverlay';
@@ -75,6 +76,8 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
         syncRecentFiles,
         revealRecentFile,
         deleteRecentFile,
+        pcbSimLoading,
+        runPcbPowerThermalSim,
     } = useEcadStore(
         useShallow((state) => ({
         project: state.project,
@@ -106,6 +109,8 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
         syncRecentFiles: state.syncRecentFiles,
         revealRecentFile: state.revealRecentFile,
         deleteRecentFile: state.deleteRecentFile,
+        pcbSimLoading: state.pcbSimLoading,
+        runPcbPowerThermalSim: state.runPcbPowerThermalSim,
         }))
     );
 
@@ -561,6 +566,28 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
                                             : 'PCB 3D'}
                                     </span>
                                 </div>
+                            ) : inspectorTab === 'sim' ? (
+                                <div className="flex items-center justify-between gap-1.5 px-1 h-7 flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="material-symbols-outlined text-[16px] text-[#F59E0B] shrink-0">
+                                            bolt
+                                        </span>
+                                        <span className="text-[12px] font-semibold text-white truncate">
+                                            Power & Signals
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        title="Re-run Simulation"
+                                        disabled={pcbSimLoading}
+                                        onClick={() => void runPcbPowerThermalSim()}
+                                        className="w-7 h-7 rounded-lg bg-elevated hover:bg-elevated-hover flex items-center justify-center text-text-secondary hover:text-text-primary cursor-pointer border-0 disabled:opacity-40"
+                                    >
+                                        <span className={`material-symbols-outlined text-[15px] ${pcbSimLoading ? 'animate-spin' : ''}`}>
+                                            refresh
+                                        </span>
+                                    </button>
+                                </div>
                             ) : (
                                 <div className="flex items-center gap-1 bg-panel rounded-lg p-0.5 flex-1">
                                     {inspectorTabs.map((t) => (
@@ -593,6 +620,7 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
                             {inspectorTab === 'nets' && <NetInspector />}
                             {inspectorTab === 'bom' && <BomInspector />}
                             {inspectorTab === 'git' && <EcadGitHistoryPanel />}
+                            {inspectorTab === 'sim' && <Pcb3dSimPanel />}
                         </div>
                     </div>
                 )}

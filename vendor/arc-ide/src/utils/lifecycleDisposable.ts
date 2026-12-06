@@ -119,6 +119,21 @@ export function resolveUserHomeDirSync(): string {
             cachedUserHomeDir = fromWin.replace(/\\/g, '/').replace(/\/+$/, '');
             return cachedUserHomeDir;
         }
+        // Synchronous fallback: infer home directory from any known /.arc/ workspace path
+        // until the async Tauri `get_home_dir` warm-up finishes.
+        const candidates = [
+            typeof w.__arcActiveProjectPath__ === 'string' ? w.__arcActiveProjectPath__ : '',
+            (() => { try { return localStorage.getItem('arc_project_path') || ''; } catch { return ''; } })(),
+        ];
+        for (const raw of candidates) {
+            const norm = raw.trim().replace(/\\/g, '/');
+            const idx = norm.toLowerCase().indexOf('/.arc/');
+            if (idx > 0) {
+                cachedUserHomeDir = norm.slice(0, idx).replace(/\/+$/, '');
+                w.__ARC_USER_HOME__ = cachedUserHomeDir;
+                return cachedUserHomeDir;
+            }
+        }
     }
     return '';
 }
@@ -143,6 +158,10 @@ export async function resolveUserHomeDir(): Promise<string> {
         reportSoftError('resolveUserHomeDir', err);
     }
     return '';
+}
+
+if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    void resolveUserHomeDir();
 }
 
 export function toDisposable(fn: () => void): IDisposable {

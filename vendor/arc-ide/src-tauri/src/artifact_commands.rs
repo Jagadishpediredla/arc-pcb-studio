@@ -256,6 +256,7 @@ pub async fn artifact_create_session(session_id: Option<String>, project_root: O
         let scratch_dir = session_dir.join("scratch");
         let uploads_dir = session_dir.join("user_uploaded");
         let logs_dir = session_dir.join("logs");
+        let images_dir = session_dir.join("images");
 
         if !artifact_dir.exists() {
             fs::create_dir_all(&artifact_dir).map_err(|e| e.to_string())?;
@@ -268,6 +269,9 @@ pub async fn artifact_create_session(session_id: Option<String>, project_root: O
         }
         if !logs_dir.exists() {
             fs::create_dir_all(&logs_dir).map_err(|e| e.to_string())?;
+        }
+        if !images_dir.exists() {
+            fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
         }
 
         let info = SessionInfo {
@@ -761,6 +765,58 @@ pub async fn session_get_logs_dir(
         fs::create_dir_all(&logs_dir).map_err(|e| e.to_string())?;
     }
     Ok(logs_dir.to_string_lossy().to_string().replace("\\", "/"))
+}
+
+#[command]
+pub async fn session_save_image(
+    session_id: String,
+    project_root: Option<String>,
+    filename: String,
+    data_base64: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::{engine::general_purpose, Engine as _};
+        let session_dir = resolve_session_dir(project_root.as_deref(), &session_id, true)?;
+        let images_dir = session_dir.join("images");
+        if !images_dir.exists() {
+            fs::create_dir_all(&images_dir).map_err(|e| e.to_string())?;
+        }
+
+        let raw_name = Path::new(&filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("capture.png");
+        let sanitized: String = raw_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+            .collect();
+        let safe_name = if sanitized.trim_matches('.').is_empty() {
+            format!("snip_{}.png", Utc::now().timestamp_millis())
+        } else {
+            sanitized
+        };
+
+        let payload = data_base64
+            .split_once(",")
+            .map(|(_, b64)| b64)
+            .unwrap_or(data_base64.as_str())
+            .trim();
+        let bytes = general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|e| format!("Invalid base64 image data: {}", e))?;
+
+        let target_path = images_dir.join(&safe_name);
+        let tmp_path = images_dir.join(format!(".{}.{}.tmp", safe_name, Uuid::new_v4()));
+        fs::write(&tmp_path, &bytes).map_err(|e| format!("Failed writing image temp file: {}", e))?;
+        fs::rename(&tmp_path, &target_path).or_else(|_| {
+            let _ = fs::remove_file(&tmp_path);
+            fs::write(&target_path, &bytes)
+        }).map_err(|e| format!("Failed saving session image: {}", e))?;
+
+        Ok(target_path.to_string_lossy().to_string().replace("\\", "/"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[command]

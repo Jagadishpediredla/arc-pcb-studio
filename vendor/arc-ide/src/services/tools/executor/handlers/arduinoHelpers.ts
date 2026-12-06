@@ -114,6 +114,7 @@ export async function listWorkspaceInoFiles(rootDir: string): Promise<WorkspaceI
   try {
     const files = await safeInvoke<any[]>("list_files_parallel", {
       path: rootDir,
+      maxDepth: 5,
       max_depth: 5,
     });
     for (const f of files || []) {

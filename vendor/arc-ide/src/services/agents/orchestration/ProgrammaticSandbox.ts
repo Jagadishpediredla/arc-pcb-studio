@@ -366,13 +366,25 @@ export class ProgrammaticSandbox {
                             if (cleanName) entries.push({ name: cleanName, path: cleanName, is_dir: isDir, type: isDir ? 'directory' : 'file' });
                         }
                     }
-                    const strObj: any = new String(raw);
-                    strObj.content = raw;
-                    strObj.entries = entries;
-                    strObj.files = entries.map((e) => e.name);
-                    strObj.items = entries;
-                    steps.push({ step: toolCallCount, tool: toolName, status: /^error:/i.test(trimmed) ? 'error' : 'success', duration_ms: stepDuration, summary: `${entries.length} entries` });
-                    return strObj;
+                    const isErr = /^error:/i.test(trimmed);
+                    const dirResult: any = {
+                        content: raw,
+                        text: raw,
+                        entries,
+                        files: entries.map((e) => e.name),
+                        items: entries,
+                        total: entries.length,
+                        ...(isErr ? { error: trimmed } : {}),
+                    };
+                    Object.defineProperties(dirResult, {
+                        toString: { value: () => raw, enumerable: false },
+                        valueOf: { value: () => raw, enumerable: false },
+                        split: { value: (...a: any[]) => (raw as any).split(...a), enumerable: false },
+                        includes: { value: (s: string) => raw.includes(s) || entries.some((e) => e.name === s), enumerable: false },
+                        [Symbol.iterator]: { value: () => entries[Symbol.iterator](), enumerable: false },
+                    });
+                    steps.push({ step: toolCallCount, tool: toolName, status: isErr ? 'error' : 'success', duration_ms: stepDuration, summary: `${entries.length} entries` });
+                    return dirResult;
                 }
                 steps.push({ step: toolCallCount, tool: toolName, status: /^error:/i.test(trimmed) ? 'error' : 'success', duration_ms: stepDuration });
                 return raw;
