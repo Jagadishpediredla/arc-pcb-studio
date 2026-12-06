@@ -481,12 +481,78 @@ pub async fn ecad_get_schematic_ast(
     .map_err(|e| e.to_string())?
 }
 
+fn aggregate_hierarchical_root_summary(root_path: &Path, mut root: SchematicSummary) -> SchematicSummary {
+    if !root.components.is_empty() || root.wire_count > 0 {
+        return root;
+    }
+    let Some(parent) = root_path.parent() else {
+        return root;
+    };
+    let Ok(info) = super::project::discover_project(parent) else {
+        return root;
+    };
+    if info.sheets.len() <= 1 {
+        return root;
+    }
+    let is_root = info
+        .root_sch_path
+        .as_deref()
+        .is_some_and(|rp| Path::new(rp) == root_path)
+        || info.sheets.first().is_some_and(|first| Path::new(first) == root_path);
+    if !is_root {
+        return root;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for sheet_str in &info.sheets {
+        let sp = Path::new(sheet_str);
+        if sp == root_path || !sp.is_file() {
+            continue;
+        }
+        let Ok(child) = inspect_schematic(sp) else {
+            continue;
+        };
+        root.component_count += child.component_count;
+        root.wire_count += child.wire_count;
+        root.label_count += child.label_count;
+        root.junction_count += child.junction_count;
+        root.no_connect_count += child.no_connect_count;
+        root.components.extend(child.components);
+        let b = child.layout.bounds_mm;
+        if b[2] > b[0] || b[3] > b[1] {
+            min_x = min_x.min(b[0]);
+            min_y = min_y.min(b[1]);
+            max_x = max_x.max(b[2]);
+            max_y = max_y.max(b[3]);
+        }
+        root.health.unannotated_refs.extend(child.health.unannotated_refs);
+        root.health.floating_pins_count += child.health.floating_pins_count;
+        root.health.floating_pins.extend(child.health.floating_pins);
+        root.health.dangling_wires_count += child.health.dangling_wires_count;
+        root.health.dangling_wires.extend(child.health.dangling_wires);
+        root.health.single_pin_labels_count += child.health.single_pin_labels_count;
+        root.health.single_pin_labels.extend(child.health.single_pin_labels);
+        root.health.overlapping_components.extend(child.health.overlapping_components);
+        root.health.power_rail_shorts.extend(child.health.power_rail_shorts);
+        root.health.safety_and_rail_errors.extend(child.health.safety_and_rail_errors);
+        root.health.electrical_warnings.extend(child.health.electrical_warnings);
+    }
+    if min_x.is_finite() && max_x.is_finite() {
+        root.layout.bounds_mm = [min_x, min_y, max_x, max_y];
+    }
+    root
+}
+
 #[command]
 pub async fn ecad_inspect_schematic(
     sch_path: String,
 ) -> Result<SchematicSummary, String> {
     tokio::task::spawn_blocking(move || {
-        inspect_schematic(Path::new(&sch_path))
+        let p = Path::new(&sch_path);
+        let root = inspect_schematic(p)?;
+        Ok(aggregate_hierarchical_root_summary(p, root))
     })
     .await
     .map_err(|e| e.to_string())?

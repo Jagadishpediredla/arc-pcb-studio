@@ -748,3 +748,75 @@ pub async fn grep_search_v2(
     .await?;
     Ok(result.matches)
 }
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+pub struct ParallelFileEntry {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub extension: Option<String>,
+}
+
+fn should_traverse_parallel(entry: &walkdir::DirEntry) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    if entry.file_type().is_dir() {
+        let name_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if (name_lower.starts_with('.') && name_lower != ".")
+            || matches!(
+                name_lower.as_str(),
+                "node_modules" | "target" | "dist" | "build" | ".git" | "__pycache__" | ".venv" | "venv"
+            )
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[tauri::command]
+pub async fn list_files_parallel(
+    path: String,
+    max_depth: Option<usize>,
+) -> Result<Vec<ParallelFileEntry>, String> {
+    let target = PathBuf::from(&path);
+    let depth = max_depth.unwrap_or(1);
+    tokio::task::spawn_blocking(move || {
+        if !target.exists() {
+            return Err(format!("Path does not exist: {}", target.display()));
+        }
+        if target.is_file() {
+            return Err(format!("Path is a file, not a directory: {}", target.display()));
+        }
+        let entries: Vec<ParallelFileEntry> = walkdir::WalkDir::new(&target)
+            .max_depth(depth)
+            .into_iter()
+            .filter_entry(should_traverse_parallel)
+            .filter_map(|e| e.ok())
+            .skip(1)
+            .map(|entry| {
+                let is_dir = entry.file_type().is_dir();
+                let size = if is_dir {
+                    None
+                } else {
+                    entry.metadata().ok().map(|m| m.len())
+                };
+                ParallelFileEntry {
+                    path: entry.path().to_string_lossy().to_string(),
+                    name: entry.file_name().to_string_lossy().to_string(),
+                    is_dir,
+                    size,
+                    extension: if is_dir {
+                        None
+                    } else {
+                        entry.path().extension().map(|e| e.to_string_lossy().to_string())
+                    },
+                }
+            })
+            .collect();
+        Ok(entries)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}

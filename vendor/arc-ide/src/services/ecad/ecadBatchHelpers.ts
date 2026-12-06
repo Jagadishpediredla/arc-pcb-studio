@@ -97,8 +97,7 @@ export async function runBatchedPcbEdit(
             if (stopOnError) break;
             continue;
         }
-        const { action: _stepAct, params: _nestedStepParams, ...flatStepParams } = (step || {}) as Record<string, any>;
-        const stepParams = { ...flatStepParams, ...(_nestedStepParams || {}) };
+        const stepParams = { ...(step?.params || {}) };
         const res = await runSinglePcbEditAction(pcbPath, act, stepParams, callKicadMcp, args?.sch_path);
         results.push({
             index: i,
@@ -158,10 +157,15 @@ export async function runBatchedExport(
                 continue;
             }
         }
+        const inferredSch = args?.sch_path || args?.target_path || (
+            typeof args?.pcb_path === 'string' && /\.kicad_pcb$/i.test(args.pcb_path)
+                ? args.pcb_path.replace(/\.kicad_pcb$/i, '.kicad_sch')
+                : undefined
+        );
         const raw = await callKicadMcp('kicad_export_artifacts', {
             target,
             project_root: args?.project_root,
-            sch_path: args?.sch_path || args?.target_path,
+            sch_path: inferredSch,
             pcb_path: args?.pcb_path,
             output_dir: args?.output_dir,
             layers: args?.layers,

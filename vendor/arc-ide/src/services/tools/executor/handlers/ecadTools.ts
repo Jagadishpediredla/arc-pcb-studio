@@ -1438,10 +1438,15 @@ async function executeEcadToolInner(toolName: string, args: any): Promise<string
                 });
                 if (blocked) return blocked;
             }
+            const resolvedSchPath = args?.sch_path || args?.target_path || (
+                typeof args?.pcb_path === 'string' && /\.kicad_pcb$/i.test(args.pcb_path)
+                    ? args.pcb_path.replace(/\.kicad_pcb$/i, '.kicad_sch')
+                    : undefined
+            );
             return await callKicadMcp('kicad_export_artifacts', {
                 target: args?.target || args?.format,
                 project_root: args?.project_root,
-                sch_path: args?.sch_path || args?.target_path,
+                sch_path: resolvedSchPath,
                 pcb_path: args?.pcb_path,
                 output_dir: args?.output_dir,
                 layers: args?.layers,

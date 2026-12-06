@@ -401,6 +401,12 @@ export async function runEcadSnipView(
             bounds_mm: resolvedBounds || null,
             available_blocks: availableBlocks && availableBlocks.length > 0 ? availableBlocks : undefined,
             size: parsed.size || null,
+            ...(inferredView === 'schematic' && sheetIndex === undefined && !args.sheet_name && !args.block && !args.ref && proj && proj.sheets.length > 1
+                ? {
+                    available_sheets: proj.sheets.map((s, idx) => ({ sheet_index: idx, file: s.split(/[\\/]/).pop() || s })),
+                    note: 'Captured Sheet 0 (hierarchical root diagram). Pass sheet_index (1..N) or sheet_name to inspect detailed circuit sheets.',
+                }
+                : {}),
             ...(parsed.camera ? { camera: parsed.camera } : {}),
             ...(parsed.image_path ? { image_path: parsed.image_path } : {}),
             __arc_tool_image__: parsed.__arc_tool_image__,

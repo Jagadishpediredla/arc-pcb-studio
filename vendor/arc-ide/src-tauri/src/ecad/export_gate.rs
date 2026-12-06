@@ -97,9 +97,40 @@ pub async fn verified_export_args(cli: &str, args: &Value) -> Result<Option<Valu
     let board_export = matches!(target.as_str(), "gerbers" | "drill" | "pos_csv" | "step");
     if !board_export && target != "bom_csv" { return Ok(None); }
     let key = if board_export { "pcb_path" } else { "sch_path" };
-    let source = args[key].as_str().or_else(|| (!board_export).then(|| args["file"].as_str()).flatten())
+    let inferred_sch: Option<String> = if !board_export
+        && args[key].as_str().map(str::trim).filter(|s| !s.is_empty()).is_none()
+        && args["file"].as_str().map(str::trim).filter(|s| !s.is_empty()).is_none()
+    {
+        args["pcb_path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|pcb| {
+                let candidate = Path::new(pcb).with_extension("kicad_sch");
+                candidate.is_file().then(|| candidate.to_string_lossy().to_string())
+            })
+            .or_else(|| {
+                args["project_root"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .and_then(|pr| {
+                        super::project::discover_project(Path::new(pr))
+                            .ok()
+                            .and_then(|p| p.root_sch_path)
+                    })
+            })
+    } else {
+        None
+    };
+    let source_str = args[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!board_export).then(|| args["file"].as_str().map(str::trim).filter(|s| !s.is_empty())).flatten())
+        .or(inferred_sch.as_deref())
         .ok_or_else(|| format!("{target} requires {key}"))?;
-    let source = Path::new(source);
+    let source = Path::new(source_str);
     let root = source.parent().ok_or("Design parent unavailable")?;
     let snapshot = root.join(".arc-ecad/validated-exports").join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&snapshot).map_err(|e| e.to_string())?;
