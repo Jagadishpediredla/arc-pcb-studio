@@ -97,7 +97,8 @@ export async function runBatchedPcbEdit(
             if (stopOnError) break;
             continue;
         }
-        const stepParams = { ...(step?.params || {}) };
+        const { action: _stepAct, params: _nestedStepParams, ...flatStepParams } = (step || {}) as Record<string, any>;
+        const stepParams = { ...flatStepParams, ...(_nestedStepParams || {}) };
         const res = await runSinglePcbEditAction(pcbPath, act, stepParams, callKicadMcp, args?.sch_path);
         results.push({
             index: i,

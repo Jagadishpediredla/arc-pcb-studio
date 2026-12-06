@@ -181,6 +181,14 @@ impl<'a> ObstacleView<'a> {
         }
         true
     }
+
+    pub(crate) fn pad_crowding(&self, p: Point2D, radius: f64) -> usize {
+        let mut cnt = 0usize;
+        for pad in &self.pads {
+            if pad.center.dist(p) <= radius { cnt += 1; }
+        }
+        cnt
+    }
 }
 
 fn try_direct_dogleg(a: Point2D, b: Point2D, layer: &str, width: f64, clr: f64, obs: &ObstacleView<'_>) -> Option<Vec<Point2D>> {
@@ -202,6 +210,15 @@ fn try_direct_dogleg(a: Point2D, b: Point2D, layer: &str, width: f64, clr: f64, 
         if obs.seg_clear(a, e2, layer, width, clr) && obs.seg_clear(e2, b, layer, width, clr) {
             return Some(vec![a, e2, b]);
         }
+    }
+    // Orthogonal L-entry fallback: essential for 0.5mm-pitch QFN/USB-C pads where 45-deg clips neighbor pads
+    let l1 = Point2D { x: b.x, y: a.y };
+    if obs.seg_clear(a, l1, layer, width, clr) && obs.seg_clear(l1, b, layer, width, clr) {
+        return Some(vec![a, l1, b]);
+    }
+    let l2 = Point2D { x: a.x, y: b.y };
+    if obs.seg_clear(a, l2, layer, width, clr) && obs.seg_clear(l2, b, layer, width, clr) {
+        return Some(vec![a, l2, b]);
     }
     None
 }
@@ -233,6 +250,11 @@ pub(crate) fn route_astar_pair(
     cfg: AStarRouteConfig,
     obs: &ObstacleView<'_>,
 ) -> Option<(Vec<(Point2D, Point2D, String)>, Vec<Point2D>)> {
+    let (start, goal, start_layers, goal_layers) = if obs.pad_crowding(goal, 1.4) > obs.pad_crowding(start, 1.4) {
+        (goal, start, goal_layers, start_layers)
+    } else {
+        (start, goal, start_layers, goal_layers)
+    };
     let step_mm = cfg.step_mm;
     let allow_vias = cfg.allow_vias;
     let start_l_idx: Vec<usize> = start_layers.iter().filter_map(|l| board_layers.iter().position(|bl| bl == l)).collect();
@@ -289,10 +311,29 @@ pub(crate) fn route_astar_pair(
     let mut best_g: HashMap<(i32, i32, usize, u8), f64> = HashMap::with_capacity(2048);
 
     for &li in &start_l_idx {
-        let idx = nodes.len();
+        let root_idx = nodes.len();
         nodes.push(AStarNode { gx: 0, gy: 0, layer_idx: li, dir: 8, pos: start, parent: None });
         best_g.insert((0, 0, li, 8), 0.0);
-        heap.push(AStarEntry { f_mm: start.dist(goal), g_mm: 0.0, idx });
+        heap.push(AStarEntry { f_mm: start.dist(goal), g_mm: 0.0, idx: root_idx });
+        // Direct orthogonal pad-escape rays so fine-pitch 0.5mm QFN/USB-C pads clear their pad row immediately
+        let cur_l = &board_layers[li];
+        for &(dx, dy, du) in &[(1i32, 0i32, 0u8), (0, 1, 2), (-1, 0, 4), (0, -1, 6)] {
+            for &steps in &[2i32, 4, 7] {
+                let nx = dx * steps;
+                let ny = dy * steps;
+                let npos = Point2D { x: start.x + nx as f64 * step_mm, y: start.y + ny as f64 * step_mm };
+                if obs.seg_clear(start, npos, cur_l, width, clr) {
+                    let ng = (steps as f64) * step_mm;
+                    let key = (nx, ny, li, du);
+                    if ng + 1e-6 < *best_g.get(&key).unwrap_or(&f64::INFINITY) {
+                        best_g.insert(key, ng);
+                        let nidx = nodes.len();
+                        nodes.push(AStarNode { gx: nx, gy: ny, layer_idx: li, dir: du, pos: npos, parent: Some(root_idx) });
+                        heap.push(AStarEntry { f_mm: ng + npos.dist(goal) * 1.15, g_mm: ng, idx: nidx });
+                    }
+                }
+            }
+        }
     }
 
     let mut expansions = 0usize;

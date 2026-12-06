@@ -1117,13 +1117,33 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                 }
             }
         }
-        // Bounded 2-Tier ECO Congestion Relief:
-        // - In Explicit layer mode (e.g. user selected 2L or 4L), NEVER silently force more layers;
-        //   relieve congestion by proportionally widening channels within the user's layer count
-        //   and surface a recommendation warning to upgrade (e.g. 2L -> 4L).
-        // - In Auto mode, promote layers (4L -> 6L) before board expansion.
+        // Incremental Lock-and-Conquer Completion FIRST (before ever wiping copper or re-placing!):
+        // Preserve all already-routed clean nets and focus strictly on remaining unrouted airwires
+        // using multi-layer A* + local blocker rip-up.
+        if applied && route_unrouted > 0 && !preserve_existing_layout {
+            emit_pipeline_stage(
+                app,
+                4,
+                &format!("Incremental Finish ({} Left · Keeping Routed Nets)", route_unrouted),
+            );
+            if let Ok(Some(_)) = super::incremental_router::rescue_unrouted_airwires_on_board_file(&target, &target, 0.15) {
+                if let Ok(raw_after) = std::fs::read_to_string(&target) {
+                    if let Ok(ast_after) = crate::pcb::sexpr::parse_sexpr(&raw_after) {
+                        if let Ok(b_after) = crate::pcb::model::PcbBoard::from_ast(&ast_after) {
+                            let conn_after = crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(&b_after);
+                            route_unrouted = conn_after.unrouted_airwires.len() as u64;
+                        }
+                    }
+                }
+            }
+        }
+        // Smart Single-Shot ECO Relief (ONLY if incremental completion still left unrouted nets!):
+        // Never thrash through multiple full-board wipe-and-replace loops. In Explicit layer mode
+        // (e.g. 2L), perform at most 1 well-sized expansion when needed; in Auto mode, allow layer
+        // escalation (4L -> 6L) once and at most 1 expansion.
+        let max_eco_tiers: usize = if allow_layer_auto_escalation { 2 } else { 1 };
         let mut tried_6l_without_expand = false;
-        for eco_tier in 1..=2usize {
+        for eco_tier in 1..=max_eco_tiers {
             if (applied && route_unrouted == 0) || preserve_existing_layout {
                 break;
             }
@@ -1162,12 +1182,12 @@ pub fn run_full_pcb_auto_pipeline_with_options(
                 if let Ok(info) = super::mcp_pcb::pcb_get_board_info(&target) {
                     let bw = info.get("data").and_then(|d| d.get("width_mm")).and_then(|v| v.as_f64()).unwrap_or(60.0);
                     let bh = info.get("data").and_then(|d| d.get("height_mm")).and_then(|v| v.as_f64()).unwrap_or(45.0);
-                    let eco_scale = if eco_tier == 2 || prev_unrouted >= 20 {
-                        1.14
+                    let eco_scale = if prev_unrouted >= 18 {
+                        1.18
                     } else if prev_unrouted >= 8 {
-                        1.10
+                        1.14
                     } else {
-                        1.06
+                        1.09
                     };
                     let nw = (bw * eco_scale).ceil();
                     let nh = (bh * eco_scale).ceil();

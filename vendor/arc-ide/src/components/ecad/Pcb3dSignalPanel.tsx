@@ -6,28 +6,17 @@ import {
     type PowerThermalSimResult,
     type SimSignalRole,
 } from './pcb3dPowerThermalTypes';
+import { Pcb3dSelectMenu, type Pcb3dSelectOption } from './Pcb3dSelectMenu';
 import { Pcb3dSignalBreakdown } from './Pcb3dSignalBreakdown';
 
-const SIG_MODES: ReadonlyArray<{
-    id: 'sig_buses' | 'sig_impedance' | 'sig_crosstalk';
-    label: string;
-    icon: string;
-}> = [
-    { id: 'sig_buses', label: 'Buses', icon: 'hub' },
-    { id: 'sig_impedance', label: 'Z₀ / Delay', icon: 'timeline' },
-    { id: 'sig_crosstalk', label: 'Crosstalk', icon: 'compare_arrows' },
-];
+const CARD_SHADOW = { boxShadow: '0 8px 20px rgba(0, 0, 0, 0.45)' } as const;
 
-const ROLE_CHIPS: ReadonlyArray<{
-    id: SimSignalRole;
-    label: string;
-    dot?: string;
-}> = [
-    { id: 'all', label: 'All' },
-    { id: 'comm', label: 'Comm', dot: 'bg-[#06B6D4]' },
-    { id: 'digital', label: 'Digital', dot: 'bg-[#A855F7]' },
-    { id: 'analog', label: 'Analog', dot: 'bg-[#F59E0B]' },
-    { id: 'connector', label: 'Conn', dot: 'bg-[#10B981]' },
+type SigViewMode = 'sig_buses' | 'sig_impedance' | 'sig_crosstalk';
+
+const VIEW_OPTIONS: ReadonlyArray<Pcb3dSelectOption<SigViewMode>> = [
+    { value: 'sig_buses', label: 'Buses', icon: 'hub' },
+    { value: 'sig_impedance', label: 'Impedance', icon: 'timeline' },
+    { value: 'sig_crosstalk', label: 'Crosstalk', icon: 'compare_arrows' },
 ];
 
 export const Pcb3dSignalPanel: React.FC<{ result: PowerThermalSimResult }> = ({ result }) => {
@@ -51,7 +40,7 @@ export const Pcb3dSignalPanel: React.FC<{ result: PowerThermalSimResult }> = ({ 
         }))
     );
 
-    const sigMode: 'sig_buses' | 'sig_impedance' | 'sig_crosstalk' =
+    const sigMode: SigViewMode =
         mode === 'sig_impedance' || mode === 'sig_crosstalk' ? mode : 'sig_buses';
 
     const signals = result.signals ?? [];
@@ -69,19 +58,24 @@ export const Pcb3dSignalPanel: React.FC<{ result: PowerThermalSimResult }> = ({ 
         return counts;
     }, [signals]);
 
+    const categoryOptions = useMemo<ReadonlyArray<Pcb3dSelectOption<SimSignalRole>>>(
+        () => [
+            { value: 'all', label: 'All', icon: 'filter_list', meta: `${roleCounts.all}` },
+            { value: 'comm', label: 'Comm', dotColor: '#06B6D4', meta: `${roleCounts.comm}` },
+            { value: 'digital', label: 'Digital', dotColor: '#A855F7', meta: `${roleCounts.digital}` },
+            { value: 'analog', label: 'Analog', dotColor: '#F59E0B', meta: `${roleCounts.analog}` },
+            { value: 'connector', label: 'Conn', dotColor: '#10B981', meta: `${roleCounts.connector}` },
+        ],
+        [roleCounts]
+    );
+
     const filteredSignals = useMemo(
-        () =>
-            signalFilter === 'all' ? signals : signals.filter((s) => s.role === signalFilter),
+        () => (signalFilter === 'all' ? signals : signals.filter((s) => s.role === signalFilter)),
         [signals, signalFilter]
     );
 
-    const totalLenMm = useMemo(
-        () => filteredSignals.reduce((sum, s) => sum + s.lengthMm, 0),
-        [filteredSignals]
-    );
-
     const { avgZ0, minZ0, maxZ0 } = useMemo(() => {
-        const zVals = filteredSignals.map((s) => s.z0Ohm).filter((v): v is number => v !== null);
+        const zVals = filteredSignals.map((s) => s.z0Ohm).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
         if (zVals.length === 0) return { avgZ0: 0, minZ0: 40, maxZ0: 100 };
         return {
             avgZ0: zVals.reduce((a, b) => a + b, 0) / zVals.length,
@@ -90,215 +84,126 @@ export const Pcb3dSignalPanel: React.FC<{ result: PowerThermalSimResult }> = ({ 
         };
     }, [filteredSignals]);
 
-    const alertCount = useMemo(() => {
-        const checkCount = filteredSignals.reduce((n, s) => n + s.checks.length, 0);
-        return checkCount + crosstalkPairs.filter((c) => c.severity !== 'ok').length;
-    }, [filteredSignals, crosstalkPairs]);
-
     const singleFocused =
         selectedSignalNet && selectedSignalNet !== ALL_SIGNAL_NETS_KEY ? selectedSignalNet : null;
 
     if (signals.length === 0) {
         return (
-            <div className="rounded-xl bg-[#12161F] px-3 py-4 text-center text-[11px] text-[#94A3B8]">
-                No routed signal traces found
+            <div
+                className="rounded-xl bg-[#161B24] p-4 text-center text-[11.5px] text-[#94A3B8]"
+                style={CARD_SHADOW}
+            >
+                No routed signals
             </div>
         );
     }
 
-    return (
-        <>
-            <div className="flex flex-col gap-1.5 shrink-0">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8] px-0.5">
-                    Signal View
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                    {SIG_MODES.map((m) => {
-                        const active = sigMode === m.id;
-                        return (
-                            <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => setMode(m.id)}
-                                className={`rounded-xl px-2 py-2 border-0 flex flex-col items-center gap-1 cursor-pointer transition-colors ${
-                                    active
-                                        ? 'bg-[#2563EB] text-white'
-                                        : 'bg-[#12161F] hover:bg-[#222834] text-[#CBD5E1]'
-                                }`}
-                                style={{ boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)' }}
-                            >
-                                <span
-                                    className={`material-symbols-outlined text-[16px] ${
-                                        active ? 'text-white' : 'text-[#94A3B8]'
-                                    }`}
-                                >
-                                    {m.icon}
-                                </span>
-                                <span className="text-[11px] font-semibold truncate">{m.label}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
+    const total = Math.max(signals.length, 1);
+    const barSegments = [
+        { key: 'comm', label: 'Comm', count: roleCounts.comm, color: '#06B6D4' },
+        { key: 'digital', label: 'Digital', count: roleCounts.digital, color: '#A855F7' },
+        { key: 'analog', label: 'Analog', count: roleCounts.analog, color: '#F59E0B' },
+        { key: 'connector', label: 'Conn', count: roleCounts.connector, color: '#10B981' },
+    ].filter((s) => s.count > 0);
 
+    return (
+        <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+            {/* Pinned Compact Dropdown Bar (View + Category) */}
             <div
-                className="rounded-xl bg-[#12161F] px-3 py-2.5 flex flex-col gap-2 shrink-0"
-                style={{ boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)' }}
+                className="rounded-xl bg-[#161B24] p-2 flex items-center gap-1.5 shrink-0"
+                style={CARD_SHADOW}
             >
-                {sigMode === 'sig_buses' ? (
-                    <>
-                        <span className="text-[11px] font-medium text-[#E2E8F0]">
-                            Comm buses &amp; I/O animate packet flow
-                        </span>
-                        <div className="grid grid-cols-4 gap-1 text-[10px] text-[#CBD5E1]">
-                            <div className="flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-[#06B6D4] shrink-0" />
-                                <span className="truncate">Comm</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-[#A855F7] shrink-0" />
-                                <span className="truncate">Digital</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0" />
-                                <span className="truncate">Analog</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
-                                <span className="truncate">Conn</span>
-                            </div>
-                        </div>
-                    </>
-                ) : sigMode === 'sig_impedance' ? (
-                    <>
-                        <span className="text-[11px] font-medium text-[#E2E8F0]">
-                            Stackup microstrip &amp; stripline Z₀
-                        </span>
-                        <div className="flex items-center gap-2">
-                            <span className="font-mono tabular-nums text-[10px] text-[#94A3B8] shrink-0">
-                                {minZ0.toFixed(0)}Ω
-                            </span>
-                            <div
-                                className="flex-1 h-2 rounded-full"
-                                style={{
-                                    background:
-                                        'linear-gradient(90deg, #2563EB 0%, #06B6D4 40%, #F59E0B 74%, #F43F5E 100%)',
-                                }}
-                            />
-                            <span className="font-mono tabular-nums text-[10px] text-[#E2E8F0] font-semibold shrink-0">
-                                {maxZ0.toFixed(0)}Ω
-                            </span>
-                        </div>
-                    </>
-                ) : (
-                    <>
-                        <span className="text-[11px] font-medium text-[#E2E8F0]">
-                            Parallel copper &lt; 3W spacing coupling
-                        </span>
-                        <div className="flex items-center gap-2">
-                            <span className="font-mono text-[10px] text-[#94A3B8] shrink-0">Low</span>
-                            <div
-                                className="flex-1 h-2 rounded-full"
-                                style={{
-                                    background:
-                                        'linear-gradient(90deg, #06B6D4 0%, #F59E0B 55%, #EF4444 100%)',
-                                }}
-                            />
-                            <span className="font-mono text-[10px] text-[#E2E8F0] font-semibold shrink-0">
-                                High
-                            </span>
-                        </div>
-                    </>
+                <Pcb3dSelectMenu
+                    value={sigMode}
+                    options={VIEW_OPTIONS}
+                    onChange={(v) => setMode(v)}
+                    ariaLabel="Signal view"
+                    className="flex-1"
+                />
+                {sigMode !== 'sig_crosstalk' && (
+                    <Pcb3dSelectMenu
+                        value={signalFilter}
+                        options={categoryOptions}
+                        onChange={(v) => setSignalFilter(v)}
+                        ariaLabel="Signal category"
+                        className="flex-1"
+                    />
                 )}
             </div>
 
-            <div className="flex flex-col gap-1.5 shrink-0">
-                <div className="flex items-center justify-between px-0.5">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                        Pin &amp; Net Categories
-                    </span>
-                    {singleFocused && (
-                        <button
-                            type="button"
-                            onClick={() => setSignalNet(ALL_SIGNAL_NETS_KEY)}
-                            className="text-[10px] font-medium text-[#38BDF8] hover:text-white bg-transparent border-0 cursor-pointer"
-                        >
-                            Show All
-                        </button>
+            {/* Smooth Scrollable Floating Cards */}
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col gap-2.5 pr-0.5 pb-2">
+                {/* Compact Mini Visualization Strip */}
+                <div
+                    className="rounded-xl bg-[#161B24] px-3 py-2.5 flex flex-col gap-2 shrink-0"
+                    style={CARD_SHADOW}
+                >
+                    {sigMode === 'sig_buses' ? (
+                        <>
+                            <div className="h-1.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[#0F131A]">
+                                {barSegments.map((seg) => (
+                                    <div
+                                        key={seg.key}
+                                        style={{
+                                            width: `${(seg.count / total) * 100}%`,
+                                            backgroundColor: seg.color,
+                                        }}
+                                        className="h-full rounded-full"
+                                    />
+                                ))}
+                            </div>
+                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                {barSegments.map((seg) => (
+                                    <span
+                                        key={seg.key}
+                                        className="flex items-center gap-1 text-[10px] text-[#94A3B8]"
+                                    >
+                                        <span
+                                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                                            style={{ backgroundColor: seg.color }}
+                                        />
+                                        <span>{seg.label}</span>
+                                        <span className="font-mono tabular-nums text-[#CBD5E1]">
+                                            {seg.count}
+                                        </span>
+                                    </span>
+                                ))}
+                            </div>
+                        </>
+                    ) : (
+                        <div className="flex items-center gap-2">
+                            <span className="font-mono tabular-nums text-[10px] text-[#94A3B8] shrink-0">
+                                {sigMode === 'sig_impedance' ? `${minZ0.toFixed(0)}Ω` : 'Low'}
+                            </span>
+                            <div
+                                className="flex-1 h-1.5 rounded-full"
+                                style={{
+                                    background:
+                                        sigMode === 'sig_impedance'
+                                            ? 'linear-gradient(90deg, #2563EB 0%, #06B6D4 40%, #F59E0B 74%, #F43F5E 100%)'
+                                            : 'linear-gradient(90deg, #06B6D4 0%, #F59E0B 55%, #EF4444 100%)',
+                                }}
+                            />
+                            <span className="font-mono tabular-nums text-[10px] text-[#E2E8F0] font-medium shrink-0">
+                                {sigMode === 'sig_impedance'
+                                    ? `${maxZ0.toFixed(0)}Ω · Avg ${avgZ0.toFixed(0)}Ω`
+                                    : `${crosstalkPairs.length} pairs`}
+                            </span>
+                        </div>
                     )}
                 </div>
-                <div className="flex flex-wrap gap-1">
-                    {ROLE_CHIPS.map((c) => {
-                        const active = signalFilter === c.id;
-                        const cnt = roleCounts[c.id];
-                        return (
-                            <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => setSignalFilter(c.id)}
-                                className={`h-7 px-2 rounded-lg border-0 flex items-center gap-1.5 text-[10.5px] font-medium cursor-pointer transition-colors ${
-                                    active
-                                        ? 'bg-[#2563EB] text-white'
-                                        : 'bg-[#12161F] hover:bg-[#222834] text-[#CBD5E1]'
-                                }`}
-                            >
-                                {c.dot && <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />}
-                                <span>{c.label}</span>
-                                <span
-                                    className={`font-mono tabular-nums text-[9.5px] ${
-                                        active ? 'text-white/80' : 'text-[#64748B]'
-                                    }`}
-                                >
-                                    {cnt}
-                                </span>
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-1.5 shrink-0">
-                <div className="rounded-xl bg-[#12161F] px-2.5 py-2 flex flex-col gap-0.5">
-                    <span className="text-[10px] text-[#94A3B8]">Signal Nets</span>
-                    <span className="font-mono tabular-nums text-[13px] font-semibold text-[#E2E8F0]">
-                        {filteredSignals.length}
-                    </span>
-                </div>
-                <div className="rounded-xl bg-[#12161F] px-2.5 py-2 flex flex-col gap-0.5">
-                    <span className="text-[10px] text-[#94A3B8]">Copper Length</span>
-                    <span className="font-mono tabular-nums text-[13px] font-semibold text-[#CBD5E1]">
-                        {totalLenMm.toFixed(0)} mm
-                    </span>
-                </div>
-                <div className="rounded-xl bg-[#12161F] px-2.5 py-2 flex flex-col gap-0.5">
-                    <span className="text-[10px] text-[#94A3B8]">
-                        {diffPairs.length > 0 ? 'Diff Pairs' : 'Avg Z₀'}
-                    </span>
-                    <span className="font-mono tabular-nums text-[13px] font-semibold text-[#38BDF8]">
-                        {diffPairs.length > 0 ? diffPairs.length : `${avgZ0.toFixed(0)} Ω`}
-                    </span>
-                </div>
-                <div className="rounded-xl bg-[#12161F] px-2.5 py-2 flex flex-col gap-0.5">
-                    <span className="text-[10px] text-[#94A3B8]">Alerts &amp; Pairs</span>
-                    <span
-                        className={`font-mono tabular-nums text-[13px] font-semibold ${
-                            alertCount > 0 ? 'text-[#F59E0B]' : 'text-[#10B981]'
-                        }`}
-                    >
-                        {alertCount}
-                    </span>
-                </div>
+                {/* Signal Paths / Impedance / Coupled Pairs */}
+                <Pcb3dSignalBreakdown
+                    mode={sigMode}
+                    signals={filteredSignals}
+                    diffPairs={diffPairs}
+                    crosstalkPairs={crosstalkPairs}
+                    selectedSignalNet={singleFocused}
+                    onSelectSignalNet={setSignalNet}
+                    onClearRef={() => selectRef(null)}
+                />
             </div>
-
-            <Pcb3dSignalBreakdown
-                mode={sigMode}
-                signals={filteredSignals}
-                diffPairs={diffPairs}
-                crosstalkPairs={crosstalkPairs}
-                selectedSignalNet={selectedSignalNet}
-                onSelectSignalNet={setSignalNet}
-                onSelectRef={selectRef}
-            />
-        </>
+        </div>
     );
 };

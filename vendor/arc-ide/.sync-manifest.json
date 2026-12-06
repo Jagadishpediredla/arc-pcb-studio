@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-06T05:18:11.846Z",
-  "sourceCommit": "25a2490f4",
-  "sourceSummary": "[cloud-vm-1] fix(ecad): flag KiCad SPIN_STYLE justify mismatches and body overlaps in TS schematic linter",
+  "syncedAt": "2026-12-06T15:10:05.111Z",
+  "sourceCommit": "ce8c0241d",
+  "sourceSummary": "[cloud-vm-3] fix(ecad): constrained fine-pitch pad-first A* escape, orthogonal L-entry, surgical local-segment rip-and-bridge",
   "sourceMode": "local"
 }

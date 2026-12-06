@@ -228,16 +228,21 @@ pub fn run_fastroute_inprocess(
     } else {
         settings.fanout.enabled = Some(false);
     }
-    // Unlock B.Cu & inner signal layers: remove the excessive +0.8..+1.2 outer_add_costs penalty
-    // from B.Cu (solder side) and cap against-preferred direction cost so all signal layers route freely.
+    // Unlock B.Cu & inner signal layers on ALL multi-layer boards (including 2L!):
+    // remove the excessive outer/solder-side penalty on B.Cu, balance preferred/undesired costs,
+    // and cap via costs so dense 2L boards freely route across both F.Cu and B.Cu instead of
+    // gridlocking on F.Cu alone.
     if layers_count > 1 {
         if let (Some(pref), Some(undesired)) = (
             settings.scoring.preferred_direction_trace_cost.as_mut(),
             settings.scoring.undesired_direction_trace_cost.as_mut(),
         ) {
             let n = pref.len().min(undesired.len());
-            if n > 2 {
-                pref[0] = 1.15;
+            if n == 2 {
+                pref[0] = 1.0;
+                pref[1] = 1.0;
+            } else if n > 2 {
+                pref[0] = 1.12;
                 pref[n - 1] = 1.0;
                 for i in 1..(n - 1) {
                     pref[i] = 1.0;
@@ -246,6 +251,10 @@ pub fn run_fastroute_inprocess(
             for i in 0..n {
                 undesired[i] = (pref[i] + 0.35).min(undesired[i]);
             }
+        }
+        let max_via = if layers_count == 2 { 22 } else { 28 };
+        if settings.get_via_costs() > max_via {
+            settings.set_via_costs(max_via);
         }
         settings.populate_effective_layer_costs();
     }
@@ -273,9 +282,9 @@ pub fn run_fastroute_inprocess(
             // Reserve tail seconds for post-loop atomic pin-escape repair so global passes
             // never starve surgical repair when hitting the wall budget.
             let repair_reserve = if max_time_sec >= 24 {
-                8
+                10
             } else if max_time_sec >= 14 {
-                6
+                7
             } else if max_time_sec >= 8 {
                 4
             } else {

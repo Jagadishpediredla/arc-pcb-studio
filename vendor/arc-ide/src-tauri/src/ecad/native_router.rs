@@ -1434,7 +1434,8 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             (0u64, 0u64, inc_res.elapsed_ms, 0u64, stats, imp)
         } else {
             let t_exp_dsn = std::time::Instant::now();
-            run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn}))?;
+            match run_worker_sync("export_specctra", json!({"pcb_path": input, "dsn_path": dsn})) {
+                Ok(_) => {
             let export_dsn_ms = t_exp_dsn.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_export_specctra", "python_pcbnew", false, t_exp_dsn, None);
             let t_dsn_patch = std::time::Instant::now();
@@ -1484,6 +1485,68 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             let import_ses_ms = t_imp_ses.elapsed().as_millis() as u64;
             super::pipeline_profiler::record_span(4, "router_import_specctra", "python_pcbnew", false, t_imp_ses, None);
             (export_dsn_ms, dsn_patch_ms, fastroute_ms, import_ses_ms, fastroute_stats, imported)
+                }
+                Err(_) => {
+                    engine_used = "rust-standalone-astar";
+                    let eff_clr_base = resolve_effective_clearance_mm(&input, params);
+                    fs::copy(&input, &candidate)
+                        .map_err(|e| format!("Failed copying board candidate: {e}"))?;
+                    let mut total_segs = 0usize;
+                    let mut total_vias = 0usize;
+                    let mut routed_nets: Vec<String> = Vec::new();
+                    for pass in 0..2 {
+                        let clr = if pass == 0 { eff_clr_base } else { (eff_clr_base * 0.85).max(0.15) };
+                        if let Some(resc) = super::incremental_router::rescue_unrouted_airwires_on_board_file(
+                            &candidate,
+                            &source,
+                            clr,
+                        )? {
+                            total_segs += resc.routed_segments;
+                            total_vias += resc.routed_vias;
+                            for n in resc.routed_nets {
+                                if !routed_nets.contains(&n) {
+                                    routed_nets.push(n);
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let astar_ms = t_exp_dsn.elapsed().as_millis() as u64;
+                    let b_cand_r = fs::read_to_string(&candidate)
+                        .ok()
+                        .and_then(|raw| parse_sexpr(&raw).ok())
+                        .and_then(|ast| PcbBoard::from_ast(&ast).ok());
+                    let unr = b_cand_r
+                        .as_ref()
+                        .map(|b| crate::pcb::validator_connectivity::IndependentConnectivityValidator::validate(b).unrouted_airwires.len())
+                        .unwrap_or(0);
+                    super::pipeline_profiler::record_span(
+                        4,
+                        "router_standalone_astar",
+                        "rust_native",
+                        false,
+                        t_exp_dsn,
+                        Some(format!("segs={} vias={} unrouted={}", total_segs, total_vias, unr)),
+                    );
+                    let stats = super::fastroute_bridge::FastRouteRunStats {
+                        elapsed_ms: astar_ms as u128,
+                        layers: b_cand_r.as_ref().map(|b| b.layers.iter().filter(|l| l.canonical_name.ends_with(".Cu")).count()).unwrap_or(2),
+                        components: b_cand_r.as_ref().map(|b| b.footprints.len()).unwrap_or(0),
+                        nets: b_cand_r.as_ref().map(|b| b.nets.len()).unwrap_or(0),
+                        unrouted: unr,
+                        violations: 0,
+                        multi_start_requested: 1,
+                    };
+                    let imp = json!({
+                        "engine": "rust-standalone-astar",
+                        "routed_segments": total_segs,
+                        "routed_vias": total_vias,
+                        "routed_nets": routed_nets,
+                    });
+                    (0u64, 0u64, astar_ms, 0u64, stats, imp)
+                }
+            }
         };
     let pre_postproc_bytes = fs::read(&candidate).ok();
     let t_postproc = std::time::Instant::now();
@@ -1830,9 +1893,10 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
             if is_incremental_run {
                 has_hard_copper_fault(a)
             } else {
-                // On full-board runs with 0 shorts/clearance faults, let the sub-3s pure-Rust A*
-                // airwire rescue handle leftover open nets directly instead of a 24-38s DSN heal pass.
-                has_short_or_fab_fault(a)
+                // Keep all cleanly routed nets locked and run targeted corridor rip-up & shove
+                // whenever shorts/fab faults OR 1..=28 unrouted nets remain (instead of scrapping
+                // the entire board in ECO!).
+                has_short_or_fab_fault(a) || (a.unrouted_count > 0 && a.unrouted_count <= 52)
             }
         })
         .unwrap_or(false);
@@ -1926,14 +1990,14 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                                 hotspots.push(((uaw.from_pos.x + uaw.to_pos.x) * 0.5, (uaw.from_pos.y + uaw.to_pos.y) * 0.5));
                             }
                             let max_corridor = if is_incremental_run {
-                                if heal_pass == 1 { 2usize } else { 5usize }
+                                if heal_pass == 1 { 3usize } else { 6usize }
                             } else {
-                                match heal_pass { 1 => 2usize, 2 => 5usize, _ => 10usize }
+                                match heal_pass { 1 => 4usize, 2 => 8usize, _ => 14usize }
                             };
                             let corridor_r = if is_incremental_run {
-                                if heal_pass == 1 { 0.8_f64 } else { 1.5_f64 }
+                                if heal_pass == 1 { 1.1_f64 } else { 2.0_f64 }
                             } else {
-                                match heal_pass { 1 => 0.8_f64, 2 => 1.6_f64, _ => 2.8_f64 }
+                                match heal_pass { 1 => 1.4_f64, 2 => 2.6_f64, _ => 4.2_f64 }
                             };
                             let mut net_seg_counts: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
                             for s in &b_cand_h.segments {
@@ -2086,7 +2150,8 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 && audit_cur.pad_short_count == 0
                 && audit_cur.clearance_error_count == 0
                 && audit_cur.unrouted_count > 0
-                && audit_cur.unrouted_count <= 4;
+                && audit_cur.unrouted_count <= 10
+                && heal_pass >= 2;
             let heal_passes_fr = if shove_finish_mode {
                 8
             } else if is_incremental_run {
@@ -2097,13 +2162,13 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 10
             };
             let heal_timeout = if shove_finish_mode {
-                6
+                10
             } else if is_incremental_run {
-                timeout.saturating_sub(1).clamp(4, 7)
+                timeout.saturating_sub(1).clamp(5, 8)
             } else if heal_pass == 1 {
-                6
-            } else {
                 8
+            } else {
+                10
             };
             let heal_optimize = false;
             let t_hfr = std::time::Instant::now();
@@ -2189,7 +2254,7 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 a.short_count == 0
                     && a.pad_short_count == 0
                     && a.unrouted_count > 0
-                    && (is_incremental_run || a.unrouted_count <= 32)
+                    && (is_incremental_run || a.unrouted_count <= 64)
             })
             .unwrap_or(false)
     {

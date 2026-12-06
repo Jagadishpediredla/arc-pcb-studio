@@ -486,7 +486,7 @@ export interface EcadStoreState {
         preferredTab?: EcadActiveTab;
     }) => Promise<EcadProjectInfo | null>;
     openGlbFile: (path: string, options?: { silent?: boolean }) => Promise<EcadProjectInfo | null>;
-    loadSampleProject: (sampleName?: string) => Promise<EcadProjectInfo | null>;
+    loadSampleProject: (sampleName?: string, options?: { preferredTab?: EcadActiveTab }) => Promise<EcadProjectInfo | null>;
     setDetectingProject: (detecting: boolean) => void;
     setSnipLocked: (locked: boolean) => void;
     refreshActiveProject: (force?: boolean, changedFiles?: string[], options?: { skipChoreography?: boolean }) => Promise<void>;

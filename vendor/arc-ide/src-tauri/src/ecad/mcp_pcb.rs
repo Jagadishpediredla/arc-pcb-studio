@@ -255,6 +255,7 @@ pub(super) fn resolve_python_and_worker() -> Option<(String, PathBuf)> {
         }
     }
     worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("ecad").join("pcbnew_worker.py"));
+    worker_candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("arc-ide").join("src-tauri").join("resources").join("ecad").join("pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("src-tauri/resources/ecad/pcbnew_worker.py"));
     worker_candidates.push(PathBuf::from("resources/ecad/pcbnew_worker.py"));
 
@@ -1390,6 +1391,77 @@ pub fn pcb_edit(pcb_path: &Path, action: &str, params: &Value) -> Result<Value, 
                     obj.insert("op".into(), json!(mapped_op));
                 }
                 super::mcp_pcb_sexpr_ops::execute_edit_pcb_sexpr(pcb_path, &fp)
+            } else if action == "fill_zones" {
+                Ok(json!({
+                    "ok": true,
+                    "engine": "rust_standalone_noop",
+                    "filled": false,
+                    "warning": worker_err
+                }))
+            } else if action == "set_copper_layers" {
+                let count = params
+                    .get("layers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2) as usize;
+                if count < 2 || count > 16 || count % 2 != 0 {
+                    return Err(format!("Copper layer count must be an even number between 2 and 16, got {}", count));
+                }
+                let raw = fs::read_to_string(pcb_path)
+                    .map_err(|e| format!("Failed reading PCB for set_copper_layers: {e}"))?;
+                let mut ast = parse_sexpr(&raw)?;
+                use crate::pcb::sexpr::SExprNode;
+                let mut cu_nodes: Vec<SExprNode> = Vec::with_capacity(count);
+                cu_nodes.push(SExprNode::List(vec![
+                    SExprNode::Atom("0".to_string()),
+                    SExprNode::Quoted("F.Cu".to_string()),
+                    SExprNode::Atom("signal".to_string()),
+                ]));
+                for idx in 1..=(count.saturating_sub(2)) {
+                    let lid = 2 + idx * 2;
+                    cu_nodes.push(SExprNode::List(vec![
+                        SExprNode::Atom(lid.to_string()),
+                        SExprNode::Quoted(format!("In{}.Cu", idx)),
+                        SExprNode::Atom("signal".to_string()),
+                    ]));
+                }
+                cu_nodes.push(SExprNode::List(vec![
+                    SExprNode::Atom("2".to_string()),
+                    SExprNode::Quoted("B.Cu".to_string()),
+                    SExprNode::Atom("signal".to_string()),
+                ]));
+                if let SExprNode::List(ref mut root_items) = ast {
+                    for child in root_items.iter_mut() {
+                        if child.tag_name() == Some("layers") {
+                            if let SExprNode::List(ref mut litems) = child {
+                                let non_cu: Vec<SExprNode> = litems
+                                    .iter()
+                                    .skip(1)
+                                    .filter(|node| {
+                                        if let SExprNode::List(parts) = node {
+                                            if let Some(SExprNode::Quoted(name)) = parts.get(1) {
+                                                return !name.ends_with(".Cu");
+                                            }
+                                        }
+                                        true
+                                    })
+                                    .cloned()
+                                    .collect();
+                                let mut updated = vec![SExprNode::Atom("layers".to_string())];
+                                updated.extend(cu_nodes.clone());
+                                updated.extend(non_cu);
+                                *litems = updated;
+                            }
+                            break;
+                        }
+                    }
+                }
+                fs::write(pcb_path, ast.serialize_pretty(0))
+                    .map_err(|e| format!("Failed writing PCB after set_copper_layers: {e}"))?;
+                Ok(json!({
+                    "ok": true,
+                    "engine": "rust_native_layers",
+                    "layers": count
+                }))
             } else {
                 Err(worker_err)
             }

@@ -320,30 +320,38 @@ fn route_single_net_adaptive(
     let via_size = rule.map(|r| r.via_diameter_mm).unwrap_or(0.60).clamp(0.55, 0.70);
     let via_drill = rule.map(|r| r.via_drill_mm).unwrap_or(0.30).clamp(0.30, 0.35);
 
-    let tiers: [(f64, f64, f64, f64, f64, AStarRouteConfig); 3] = [
+    let tiers: [(f64, f64, f64, f64, f64, AStarRouteConfig); 4] = [
         (
             trace_width,
             via_size,
             via_drill,
             clearance,
-            10.0,
-            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 10_000, allow_90_turns: false, via_cost_mm: 2.4, deadline },
+            12.0,
+            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 10_000, allow_90_turns: false, via_cost_mm: 1.8, deadline },
         ),
         (
             neck_width.min(0.20).max(0.15),
             0.55,
             0.30,
             clearance.min(0.158).max(0.154),
-            24.0,
-            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 25_000, allow_90_turns: true, via_cost_mm: 1.5, deadline },
+            28.0,
+            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 28_000, allow_90_turns: true, via_cost_mm: 1.1, deadline },
         ),
         (
             0.15,
             0.55,
             0.30,
             0.152,
-            1_000.0, // full board
-            AStarRouteConfig { step_mm: 0.10, allow_vias: board_layers.len() > 1, max_expansions: 55_000, allow_90_turns: true, via_cost_mm: 1.2, deadline },
+            1_000.0, // full board multi-layer detour
+            AStarRouteConfig { step_mm: 0.12, allow_vias: board_layers.len() > 1, max_expansions: 65_000, allow_90_turns: true, via_cost_mm: 0.75, deadline },
+        ),
+        (
+            0.135,
+            0.45,
+            0.25,
+            0.132,
+            1_000.0, // full board fine-pitch QFN/USB-C neck-down + outer-corner & micro-via escape
+            AStarRouteConfig { step_mm: 0.10, allow_vias: board_layers.len() > 1, max_expansions: 95_000, allow_90_turns: true, via_cost_mm: 0.50, deadline },
         ),
     ];
 
@@ -498,7 +506,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
             let nu = canonical_net_upper(name);
             // Before Stage 6 copper flood on 4L+ boards, GND will be flooded by solid plane pours;
             // skip A*-routing 40+ GND pads pre-flood so rescue budget focuses on signal & power nets.
-            if !has_filled_zones && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {
+            if board_cu_count >= 4 && !has_filled_zones && (nu == "GND" || nu == "DGND" || nu == "AGND" || nu == "PGND") {
                 return false;
             }
             true
@@ -539,7 +547,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
     let mut committed_vias: Vec<ViaSemantic> = Vec::new();
     let mut routed_net_names: Vec<String> = Vec::new();
     let mut ripped_any_existing = false;
-    let budget = std::time::Duration::from_secs(9);
+    let budget = std::time::Duration::from_millis(((target_nets.len() as u64) * 2400).clamp(18_000, 38_000));
     let global_deadline = t0 + budget;
 
     let net_has_hard_fault = |b: &PcbBoard, nu: &str| -> bool {
@@ -554,7 +562,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
 
     for (_, net_id, net_name) in target_nets {
         if Instant::now() >= global_deadline { break; }
-        let per_net_deadline = Some((Instant::now() + std::time::Duration::from_millis(1400)).min(global_deadline));
+        let per_net_deadline = Some((Instant::now() + std::time::Duration::from_millis(2200)).min(global_deadline));
         let segs_mark = board.segments.len();
         let vias_mark = board.vias.len();
         let nu = canonical_net_upper(&net_name);
@@ -596,46 +604,61 @@ pub fn rescue_unrouted_airwires_on_board_file(
                 for s in &board.segments {
                     *net_seg_counts.entry(s.net_id).or_insert(0) += 1;
                 }
-                let mut blocker_dists: HashMap<u32, f64> = HashMap::new();
-                let is_skip_blocker = |bid: u32| -> bool {
-                    if bid == 0 || bid == net_id { return true; }
-                    if net_seg_counts.get(&bid).copied().unwrap_or(0) > 28 { return true; }
-                    let Some(bn) = board.nets.get(&bid) else { return true };
-                    let bnu = canonical_net_upper(&bn.name);
-                    bnu == "GND" || bnu == "DGND" || bnu == "AGND" || bnu == "PGND"
-                };
+                // Collect closest blocking foreign nets near target pads (INCLUDING GND/power on 2L boards!)
+                let mut local_blocker_dists: HashMap<u32, f64> = HashMap::new();
                 for s in &board.segments {
-                    if is_skip_blocker(s.net_id) { continue; }
-                    let layer_bias = if s.layer == "F.Cu" { 0.0 } else { 0.35 };
+                    if s.net_id == 0 || s.net_id == net_id { continue; }
+                    if board_cu_count >= 4 {
+                        if let Some(bn) = board.nets.get(&s.net_id) {
+                            let bnu = canonical_net_upper(&bn.name);
+                            if bnu == "GND" || bnu == "DGND" || bnu == "AGND" || bnu == "PGND" { continue; }
+                        }
+                    }
+                    let layer_bias = if s.layer == "F.Cu" { 0.0 } else { 0.40 };
                     for &tp in &target_pads {
                         let d = BoardGeometryEngine::point_to_segment_distance(tp, s.start, s.end) + layer_bias;
-                        if d <= 2.25 {
-                            let e = blocker_dists.entry(s.net_id).or_insert(d);
+                        if d <= 3.20 {
+                            let e = local_blocker_dists.entry(s.net_id).or_insert(d);
                             if d < *e { *e = d; }
                         }
                     }
                 }
                 for v in &board.vias {
-                    if is_skip_blocker(v.net_id) { continue; }
+                    if v.net_id == 0 || v.net_id == net_id { continue; }
                     for &tp in &target_pads {
                         let d = tp.dist(v.pos);
-                        if d <= 2.25 {
-                            let e = blocker_dists.entry(v.net_id).or_insert(d);
+                        if d <= 3.20 {
+                            let e = local_blocker_dists.entry(v.net_id).or_insert(d);
                             if d < *e { *e = d; }
                         }
                     }
                 }
-                let mut blockers: Vec<(f64, u32)> = blocker_dists.into_iter().map(|(id, d)| (d, id)).collect();
-                blockers.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                blockers.truncate(3);
-                if !blockers.is_empty() {
-                    let blocker_ids: HashSet<u32> = blockers.iter().map(|(_, id)| *id).collect();
+                let mut ranked_blockers: Vec<(f64, u32)> = local_blocker_dists.into_iter().map(|(id, d)| (d, id)).collect();
+                ranked_blockers.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                ranked_blockers.truncate(4);
+                let pre_unr = IndependentConnectivityValidator::validate(&board).unrouted_airwires.len();
+                let mut rescued_by_rip = false;
+                // Phase A: TRUE Surgical Local-Segment Clip & Bridge (keeps 95%+ of blocking net intact!)
+                // Clips ONLY segments/vias within 3.2mm of target_pads for k=1..=3 closest blockers,
+                // routes target net out via B.Cu/escape, then bridges just the tiny local gap in each blocker.
+                for &k in &[1usize, 2, 3] {
+                    if rescued_by_rip || ranked_blockers.len() < k || Instant::now() + std::time::Duration::from_millis(250) >= global_deadline {
+                        break;
+                    }
+                    let chosen: Vec<u32> = ranked_blockers.iter().take(k).map(|(_, id)| *id).collect();
+                    let chosen_set: HashSet<u32> = chosen.iter().copied().collect();
                     let snap_segs = board.segments.clone();
                     let snap_vias = board.vias.clone();
-                    let pre_unr = IndependentConnectivityValidator::validate(&board).unrouted_airwires.len();
-                    board.segments.retain(|s| !blocker_ids.contains(&s.net_id));
-                    board.vias.retain(|v| !blocker_ids.contains(&v.net_id));
-                    let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(2400)).min(global_deadline));
+                    let clip_r = 3.20_f64;
+                    board.segments.retain(|s| {
+                        if !chosen_set.contains(&s.net_id) { return true; }
+                        !target_pads.iter().any(|&tp| BoardGeometryEngine::point_to_segment_distance(tp, s.start, s.end) <= clip_r)
+                    });
+                    board.vias.retain(|v| {
+                        if !chosen_set.contains(&v.net_id) { return true; }
+                        !target_pads.iter().any(|&tp| tp.dist(v.pos) <= clip_r)
+                    });
+                    let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(2800)).min(global_deadline));
                     let mut all_ok = false;
                     if let Some((t_segs, t_vias)) = route_single_net_adaptive(
                         &mut board,
@@ -650,7 +673,7 @@ pub fn rescue_unrouted_airwires_on_board_file(
                     ) {
                         if !t_segs.is_empty() || !t_vias.is_empty() {
                             all_ok = true;
-                            for &(_, bid) in &blockers {
+                            for &bid in &chosen {
                                 if route_single_net_adaptive(
                                     &mut board,
                                     bid,
@@ -675,10 +698,78 @@ pub fn rescue_unrouted_airwires_on_board_file(
                     };
                     if all_ok && post_unr < pre_unr && !net_has_hard_fault(&board, &nu) {
                         ripped_any_existing = true;
-                        routed_net_names.push(net_name);
+                        routed_net_names.push(net_name.clone());
+                        rescued_by_rip = true;
+                        break;
                     } else {
                         board.segments = snap_segs;
                         board.vias = snap_vias;
+                    }
+                }
+                // Phase B: Progressive Whole-Net Rip-Up for small signal blockers (<= 45 segments, k=1..=3)
+                if !rescued_by_rip {
+                    let small_blockers: Vec<u32> = ranked_blockers
+                        .iter()
+                        .map(|(_, id)| *id)
+                        .filter(|id| net_seg_counts.get(id).copied().unwrap_or(0) <= 45)
+                        .take(3)
+                        .collect();
+                    for &k in &[1usize, 2, 3] {
+                        if small_blockers.len() < k || Instant::now() + std::time::Duration::from_millis(250) >= global_deadline {
+                            break;
+                        }
+                        let chosen: Vec<u32> = small_blockers.iter().take(k).copied().collect();
+                        let chosen_set: HashSet<u32> = chosen.iter().copied().collect();
+                        let snap_segs = board.segments.clone();
+                        let snap_vias = board.vias.clone();
+                        board.segments.retain(|s| !chosen_set.contains(&s.net_id));
+                        board.vias.retain(|v| !chosen_set.contains(&v.net_id));
+                        let rip_dl = Some((Instant::now() + std::time::Duration::from_millis(3200)).min(global_deadline));
+                        let mut all_ok = false;
+                        if let Some((t_segs, t_vias)) = route_single_net_adaptive(
+                            &mut board,
+                            net_id,
+                            &board_layers,
+                            board_bounds,
+                            &all_foreign_pads,
+                            net_rules.get(&net_id),
+                            net_clr_map.get(&net_id).copied().unwrap_or(eff_clearance_mm),
+                            false,
+                            rip_dl,
+                        ) {
+                            if !t_segs.is_empty() || !t_vias.is_empty() {
+                                all_ok = true;
+                                for &bid in &chosen {
+                                    if route_single_net_adaptive(
+                                        &mut board,
+                                        bid,
+                                        &board_layers,
+                                        board_bounds,
+                                        &all_foreign_pads,
+                                        net_rules.get(&bid),
+                                        net_clr_map.get(&bid).copied().unwrap_or(eff_clearance_mm),
+                                        false,
+                                        rip_dl,
+                                    ).is_none() {
+                                        all_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let post_unr = if all_ok {
+                            IndependentConnectivityValidator::validate(&board).unrouted_airwires.len()
+                        } else {
+                            usize::MAX
+                        };
+                        if all_ok && post_unr < pre_unr && !net_has_hard_fault(&board, &nu) {
+                            ripped_any_existing = true;
+                            routed_net_names.push(net_name.clone());
+                            break;
+                        } else {
+                            board.segments = snap_segs;
+                            board.vias = snap_vias;
+                        }
                     }
                 }
             }

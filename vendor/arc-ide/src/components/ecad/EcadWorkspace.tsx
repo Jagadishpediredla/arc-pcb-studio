@@ -549,7 +549,9 @@ export const EcadWorkspace: React.FC<EcadWorkspaceProps> = ({ initialPath, isAct
 
                 {isInspectorOpen && project && (
                     <div
-                        className="w-72 shrink-0 bg-card shadow-card p-3 flex flex-col gap-2.5 overflow-hidden"
+                        className={`w-72 shrink-0 p-3 flex flex-col gap-3 overflow-hidden ${
+                            inspectorTab === 'sim' ? 'bg-[#0A0D13]' : 'bg-card shadow-card'
+                        }`}
                         style={{ boxShadow: '-8px 0 24px rgba(0, 0, 0, 0.4)' }}
                     >
                         <div className="flex items-center justify-between gap-1">

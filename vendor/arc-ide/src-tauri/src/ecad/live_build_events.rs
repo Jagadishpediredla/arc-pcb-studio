@@ -442,7 +442,7 @@ pub fn current_fastroute_observer() -> Option<Observer> {
             let scene_due = last_scene_emit
                 .lock()
                 .map(|mut prev| {
-                    if prev.elapsed() >= Duration::from_millis(1200) {
+                    if prev.elapsed() >= Duration::from_millis(350) {
                         *prev = Instant::now();
                         true
                     } else {

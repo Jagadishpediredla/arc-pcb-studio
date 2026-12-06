@@ -124,6 +124,7 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
     hideParts?: boolean;
     scene?: THREE.Scene | null;
     placementAnimator?: Pcb3dLivePlacementAnimator | null;
+    traceAnimator?: Pcb3dLiveTraceAnimator | null;
 }): LiveAutoLayoutOverlayResult {
     const {
         snapshot,
@@ -139,10 +140,12 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
         hideParts = false,
         scene = null,
         placementAnimator = null,
+        traceAnimator = null,
     } = params;
     clearGroupDeep(targetGroup);
     if (!snapshot) {
         placementAnimator?.snapAllToFinal(true);
+        traceAnimator?.reset();
         return { liveBounds: null, animating: false };
     }
     let animating = false;
@@ -186,7 +189,17 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
 
     let liveBounds: { center: THREE.Vector3; radius: number; substrateMidY: number } | null = null;
 
-    // 0. Always draw a live-sized opaque FR4 green PCB slab + crisp outline matching `snapshot.board`
+    const isPlacementPhase =
+        hideRoutes ||
+        snapshot.phase === 'outline' ||
+        snapshot.phase === 'placement_init' ||
+        snapshot.phase === 'placement_refine';
+    if (isPlacementPhase) {
+        traceAnimator?.reset();
+    }
+
+    // 0. Draw live-sized PCB slab: rich solid green during placement, translucent dark X-ray glass
+    // during routing so bottom B.Cu (blue) and inner layers shine cleanly through the board!
     if (boardRect) {
         const pMin = boardMmToWorld(boardRect.minX, boardRect.minY, effTransform);
         const pMax = boardMmToWorld(boardRect.maxX, boardRect.maxY, effTransform);
@@ -196,11 +209,20 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
         const czW = (pMin.worldZ + pMax.worldZ) * 0.5;
 
         const slabGeo = new THREE.BoxGeometry(bw, slabThickness, bh);
-        const slabMat = new THREE.MeshStandardMaterial({
-            color: 0x1d4d38,
-            roughness: 0.58,
-            metalness: 0.08,
-        });
+        const slabMat = isPlacementPhase
+            ? new THREE.MeshStandardMaterial({
+                  color: 0x1d4d38,
+                  roughness: 0.58,
+                  metalness: 0.08,
+              })
+            : new THREE.MeshStandardMaterial({
+                  color: 0x0f2a20,
+                  roughness: 0.65,
+                  metalness: 0.05,
+                  transparent: true,
+                  opacity: 0.34,
+                  depthWrite: false,
+              });
         const slabMesh = new THREE.Mesh(slabGeo, slabMat);
         slabMesh.position.set(cxW, midY, czW);
         slabMesh.renderOrder = 1;
@@ -210,7 +232,7 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
         const edgesMat = new THREE.LineBasicMaterial({
             color: 0x34d399,
             transparent: true,
-            opacity: 0.55,
+            opacity: isPlacementPhase ? 0.55 : 0.68,
         });
         const edgesLine = new THREE.LineSegments(edgesGeo, edgesMat);
         edgesLine.position.set(cxW, midY, czW);
@@ -223,12 +245,6 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
             substrateMidY: midY,
         };
     }
-
-    const isPlacementPhase =
-        hideRoutes ||
-        snapshot.phase === 'outline' ||
-        snapshot.phase === 'placement_init' ||
-        snapshot.phase === 'placement_refine';
 
     // 1. Live-animate real 3D KiCad GLB component models (or crisp procedural boxes if no GLB yet)
     if (snapshot.footprints && snapshot.footprints.length > 0) {
@@ -335,9 +351,9 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
             const fpGeo = new THREE.PlaneGeometry(1, 1);
             fpGeo.rotateX(-Math.PI / 2);
             const fpMat = new THREE.MeshBasicMaterial({
-                color: 0x0f2920,
+                color: 0x132620,
                 transparent: true,
-                opacity: 0.72,
+                opacity: 0.42,
                 side: THREE.DoubleSide,
                 depthWrite: false,
             });
@@ -373,36 +389,50 @@ export function applyAutoLayoutSnapshotToReal3dScene(params: {
     const topY = baseTopY + lift;
     const botY = baseBotY - lift;
 
+    if (isPlacementPhase) {
+        traceAnimator?.reset();
+    }
     if (!isPlacementPhase && snapshot.traces && snapshot.traces.length > 0) {
         // Distinct per-layer copper palette matching 2D PCB viewer (never green for inner layers).
         // Inner layers step just above baseTopY (under F.Cu) so every signal layer is visible & unmistakable in Top View.
         const stepY = lift * 0.14;
         const knownLayers = new Set(['F.Cu', 'Top', 'B.Cu', 'Bottom', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu']);
-        const layers: Array<{ match: (l: string) => boolean; y: number; color: number; opacity: number; order: number }> = [
-            { match: (l) => l === 'B.Cu' || l === 'Bottom', y: botY, color: 0x3b82f6, opacity: 0.94, order: 41 },
-            { match: (l) => l === 'In6.Cu', y: baseTopY + stepY * 1, color: 0xeab308, opacity: 0.88, order: 42 },
-            { match: (l) => l === 'In5.Cu', y: baseTopY + stepY * 2, color: 0xf97316, opacity: 0.88, order: 42 },
-            { match: (l) => l === 'In4.Cu', y: baseTopY + stepY * 3, color: 0xec4899, opacity: 0.90, order: 42 },
-            { match: (l) => l === 'In3.Cu', y: baseTopY + stepY * 4, color: 0x06b6d4, opacity: 0.90, order: 42 },
-            { match: (l) => l === 'In2.Cu', y: baseTopY + stepY * 5, color: 0xa855f7, opacity: 0.92, order: 43 },
-            { match: (l) => l === 'In1.Cu', y: baseTopY + stepY * 6, color: 0xf59e0b, opacity: 0.92, order: 43 },
-            { match: (l) => !knownLayers.has(l), y: baseTopY + stepY * 3.5, color: 0x06b6d4, opacity: 0.86, order: 42 },
-            { match: (l) => l === 'F.Cu' || l === 'Top', y: topY + stepY * 2, color: 0xef4444, opacity: 0.98, order: 44 },
+        const layers: LiveLayerStyle[] = [
+            { key: 'b_cu', match: (l) => l === 'B.Cu' || l === 'Bottom', y: botY, colorHex: 0x3b82f6, opacity: 0.94, order: 41 },
+            { key: 'in6', match: (l) => l === 'In6.Cu', y: baseTopY + stepY * 1, colorHex: 0xeab308, opacity: 0.90, order: 42 },
+            { key: 'in5', match: (l) => l === 'In5.Cu', y: baseTopY + stepY * 2, colorHex: 0xf97316, opacity: 0.90, order: 42 },
+            { key: 'in4', match: (l) => l === 'In4.Cu', y: baseTopY + stepY * 3, colorHex: 0xec4899, opacity: 0.92, order: 42 },
+            { key: 'in3', match: (l) => l === 'In3.Cu', y: baseTopY + stepY * 4, colorHex: 0x06b6d4, opacity: 0.92, order: 42 },
+            { key: 'in2', match: (l) => l === 'In2.Cu', y: baseTopY + stepY * 5, colorHex: 0xa855f7, opacity: 0.94, order: 43 },
+            { key: 'in1', match: (l) => l === 'In1.Cu', y: baseTopY + stepY * 6, colorHex: 0xf59e0b, opacity: 0.94, order: 43 },
+            { key: 'other', match: (l) => !knownLayers.has(l), y: baseTopY + stepY * 3.5, colorHex: 0x06b6d4, opacity: 0.88, order: 42 },
+            { key: 'f_cu', match: (l) => l === 'F.Cu' || l === 'Top', y: topY + stepY * 2, colorHex: 0xef4444, opacity: 0.98, order: 44 },
         ];
 
-        for (const layerSpec of layers) {
-            const geo = buildTraceBufferGeometry(snapshot.traces, effTransform, layerSpec.y, layerSpec.match);
-            if (!geo) continue;
-            const mat = new THREE.MeshBasicMaterial({
-                color: layerSpec.color,
-                transparent: layerSpec.opacity < 0.99,
-                opacity: layerSpec.opacity,
-                side: THREE.DoubleSide,
-                depthWrite: false,
+        if (traceAnimator) {
+            const traceAnim = traceAnimator.buildAnimatedLayerMeshes({
+                traces: snapshot.traces,
+                transform: effTransform,
+                layers,
+                targetGroup,
             });
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.renderOrder = layerSpec.order;
-            targetGroup.add(mesh);
+            if (traceAnim) animating = true;
+        } else {
+            for (const layerSpec of layers) {
+                const geo = buildTraceBufferGeometry(snapshot.traces, effTransform, layerSpec.y, layerSpec.match);
+                if (!geo) continue;
+                const mat = new THREE.MeshBasicMaterial({
+                    color: layerSpec.colorHex,
+                    transparent: true,
+                    opacity: layerSpec.opacity,
+                    side: THREE.DoubleSide,
+                    depthTest: false,
+                    depthWrite: false,
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.renderOrder = layerSpec.order;
+                targetGroup.add(mesh);
+            }
         }
     }
 

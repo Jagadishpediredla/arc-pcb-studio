@@ -14,6 +14,7 @@ import { EcadLoadingOverlay } from './EcadLoadingOverlay';
 import { PcbEmptyStateCard } from './PcbEmptyStateCard';
 import { applyAutoLayoutSnapshotToReal3dScene } from './pcb3dLiveAutoLayoutOverlay';
 import { Pcb3dLivePlacementAnimator } from './pcb3dLivePlacementAnimator';
+import { Pcb3dLiveTraceAnimator } from './pcb3dLiveTraceAnimator';
 import { batchStaticPcbMeshes, disposeObject3D } from './pcb3dMeshBatcher';
 import { syncDynamicPcbClipPlanes } from './pcb3dCopperEnhancer';
 import { useEcadChoreographyStore } from '../../stores/ecad/ecadChoreographyStore';
@@ -356,18 +357,47 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const powerThermalOverlayRef = useRef<Pcb3dPowerThermalOverlay | null>(null);
     const simOpen = Boolean(isInspectorOpen && inspectorTab === 'sim');
     const visibleRefsForSelectedNetRef = useRef<ReadonlySet<string> | null>(null);
+
     const [loadError, setLoadError] = useState<string | null>(null);
     const [isLoadingModel, setIsLoadingModel] = useState<boolean>(false);
     const isLoadingModelRef = useRef<boolean>(false);
     isLoadingModelRef.current = isLoadingModel;
     const [modelReadyToken, setModelReadyToken] = useState(0);
+
     useEffect(() => {
         const overlay = powerThermalOverlayRef.current;
         if (!overlay) return;
-        overlay.update({ result: pcbSimResult, mode: pcbSimMode, selectedRailNet: pcbSimRailNet, signalFilter: pcbSimSignalFilter, selectedSignalNet: pcbSimSignalNet, boardToWorld: boardToWorldRef.current, enabled: simOpen });
+        overlay.update({
+            result: pcbSimResult,
+            mode: pcbSimMode,
+            selectedRailNet: pcbSimRailNet,
+            signalFilter: pcbSimSignalFilter,
+            selectedSignalNet: pcbSimSignalNet,
+            selectedNet,
+            copperIndex: pcbCopperIndexRef.current,
+            stackupLayers: (project?.pcb_layers || []).map((l) => l.canonical_name),
+            footprints: project?.pcb_footprints,
+            boardToWorld: boardToWorldRef.current,
+            enabled: simOpen,
+        });
         requestRenderRef.current?.(overlay.isAnimating());
-    }, [simOpen, pcbSimMode, pcbSimResult, pcbSimRailNet, pcbSimSignalFilter, pcbSimSignalNet, modelReadyToken]);
-    useEffect(() => { resetPcbSimState(); }, [project?.pcb_path, resetPcbSimState]);
+    }, [
+        simOpen,
+        pcbSimMode,
+        pcbSimResult,
+        pcbSimRailNet,
+        pcbSimSignalFilter,
+        pcbSimSignalNet,
+        selectedNet,
+        copperIndexVersion,
+        project?.pcb_layers,
+        project?.pcb_footprints,
+        modelReadyToken,
+    ]);
+
+    useEffect(() => {
+        resetPcbSimState();
+    }, [project?.pcb_path, resetPcbSimState]);
     const [activePreset, setActivePreset] = useState<'iso' | 'top' | 'bottom' | null>('iso');
     const activePresetRef = useRef<'iso' | 'top' | 'bottom' | null>('iso');
     activePresetRef.current = activePreset;
@@ -572,7 +602,8 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     const syncBoardVisualModes = useCallback(() => {
         const root = batchedRootRef.current;
         if (!root) return;
-        const isIsolatingNet = Boolean(selectedNet);
+        const isIsolatingNet = Boolean(selectedNet && !simOpen);
+        const isSimTraceMode = Boolean(simOpen && pcbSimMode !== 'thermal');
         const selectedRefUpper = selectedRef ? selectedRef.trim().toUpperCase() : '';
         const connectedNetRefs = isIsolatingNet
             ? resolveConnectedRefsForNet(selectedNet, netlist, pcbCopperIndexRef.current)
@@ -636,21 +667,21 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
 
             const hasLiveBoardReplacement = Boolean(liveBuildSnapshot?.board);
             if (role === 'part') {
-                obj.visible = isEffectiveShowParts && (!isIsolatingNet || isConnectedPart || !pcb3dDimOthers);
+                obj.visible = !isSimTraceMode && isEffectiveShowParts && (!isIsolatingNet || isConnectedPart || !pcb3dDimOthers);
             } else if (hasLiveBoardReplacement) {
                 // Hide stale pre-Auto-Layout board substrate/pads/traces while the dynamically resized
                 // live FR4 slab + live FastRoute copper overlay renders exact live board geometry.
                 obj.visible = false;
             } else if (isPartSilk) {
-                obj.visible = !isIsolatingNet || isConnectedPart || !pcb3dDimOthers;
+                obj.visible = isSimTraceMode || !isIsolatingNet || isConnectedPart || !pcb3dDimOthers;
             } else if (role === 'substrate') {
                 // Keep PCB substrate, soldermask & silkscreen visible as a translucent ghost in
-                // Transparent Mesh & Net Isolation modes so traces/pads always keep full 3D board context.
+                // Transparent Mesh, Net Isolation & Trace Analysis modes so traces keep clean 3D context.
                 obj.visible = true;
             } else if (ud.isCopperTrace) {
-                obj.visible = !isAutoPlacementStage && pcb3dShowCopper && (!isIsolatingNet || !pcb3dDimOthers);
+                obj.visible = !isSimTraceMode && !isAutoPlacementStage && pcb3dShowCopper && (!isIsolatingNet || !pcb3dDimOthers);
             } else {
-                obj.visible = !isIsolatingNet || !pcb3dDimOthers;
+                obj.visible = !isSimTraceMode && (!isIsolatingNet || !pcb3dDimOthers);
             }
 
             const baseColorHex = ud.baseColorHex ?? 0xffffff;
@@ -690,9 +721,17 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             const prevTransparent = Boolean(mat.transparent);
             const prevWireframe = Boolean(mat.wireframe);
             if (role === 'substrate') {
-                if (pcb3dXray || isIsolatingNet) {
+                if (isSimTraceMode) {
+                    if (mat.color && !ud.isSilkscreen) {
+                        mat.color.setHex(0x101822);
+                    }
                     mat.transparent = true;
-                    mat.opacity = ud.isSilkscreen ? 0.34 : ud.isSoldermask ? 0.15 : 0.12;
+                    mat.opacity = ud.isSilkscreen ? 0.62 : ud.isSoldermask ? 0.24 : 0.18;
+                    mat.depthWrite = false;
+                    obj.renderOrder = ud.isSilkscreen ? 3 : ud.isSoldermask ? 2 : 0;
+                } else if (pcb3dXray || isIsolatingNet) {
+                    mat.transparent = true;
+                    mat.opacity = ud.isSilkscreen ? 0.36 : ud.isSoldermask ? 0.15 : 0.12;
                     mat.depthWrite = false;
                     obj.renderOrder = ud.isSilkscreen ? 3 : ud.isSoldermask ? 2 : 0;
                 } else if (isLiveRoutingStage) {
@@ -717,6 +756,11 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     mat.opacity = isConnectedPart ? (pcb3dXray ? 0.34 : 0.52) : 0.14;
                     mat.depthWrite = false;
                     obj.renderOrder = 4;
+                } else if (isSimTraceMode) {
+                    mat.transparent = true;
+                    mat.opacity = 0.42;
+                    mat.depthWrite = false;
+                    obj.renderOrder = 4;
                 } else if (pcb3dXray) {
                     mat.transparent = true;
                     mat.opacity = isSelectedPart ? 0.62 : dimThisMesh ? 0.26 : 0.38;
@@ -734,7 +778,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     obj.renderOrder = baseRenderOrder;
                 }
             } else {
-                if (isIsolatingNet) {
+                if (isIsolatingNet || isSimTraceMode) {
                     if (pcb3dXray) {
                         mat.transparent = true;
                         mat.opacity = 0.18;
@@ -771,7 +815,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             }
         };
         visitActive(root);
-    }, [pcb3dXray, pcb3dShowParts, pcb3dShowCopper, pcb3dDimOthers, selectedRef, selectedNet, netlist, copperIndexVersion, isEffectiveShowParts, isAutoPlacementStage, isEditMode, pcbPlacementDirty, Boolean(liveBuildSnapshot?.board), Boolean(liveBuildSnapshot || autoLayoutProgress)]);
+    }, [pcb3dXray, pcb3dShowParts, pcb3dShowCopper, pcb3dDimOthers, selectedRef, selectedNet, simOpen, pcbSimMode, netlist, copperIndexVersion, isEffectiveShowParts, isAutoPlacementStage, isEditMode, pcbPlacementDirty, Boolean(liveBuildSnapshot?.board), Boolean(liveBuildSnapshot || autoLayoutProgress)]);
 
     /**
      * Smoothly glides the camera from its current pose to `(targetEnd, posEnd)`.
@@ -986,6 +1030,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
     placementCtrlRef.current = placementCtrl;
     const liveAutoLayoutGroupRef = useRef<THREE.Group | null>(null);
     const livePlacementAnimRef = useRef<Pcb3dLivePlacementAnimator | null>(null);
+    const liveTraceAnimRef = useRef<Pcb3dLiveTraceAnimator | null>(null);
     const liveOverlayBoundsRef = useRef<{ center: THREE.Vector3; radius: number; substrateMidY: number } | null>(null);
     const pendingPostAutoLayoutIsoRef = useRef<boolean>(false);
     const prevAutoLayoutStageRef = useRef<number>(0);
@@ -1003,6 +1048,9 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         if (!livePlacementAnimRef.current) {
             livePlacementAnimRef.current = new Pcb3dLivePlacementAnimator();
         }
+        if (!liveTraceAnimRef.current) {
+            liveTraceAnimRef.current = new Pcb3dLiveTraceAnimator();
+        }
         const { liveBounds, animating } = applyAutoLayoutSnapshotToReal3dScene({
             snapshot: liveBuildSnapshot,
             targetGroup: group,
@@ -1017,12 +1065,13 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             hideParts: !isEffectiveShowParts,
             scene,
             placementAnimator: livePlacementAnimRef.current,
+            traceAnimator: liveTraceAnimRef.current,
         });
         liveOverlayBoundsRef.current = liveBounds;
         if (liveBounds) {
             boundsRef.current = liveBounds;
         }
-        requestRenderRef.current?.(animating || Boolean(livePlacementAnimRef.current?.isActive()));
+        requestRenderRef.current?.(animating || Boolean(livePlacementAnimRef.current?.isActive()) || Boolean(liveTraceAnimRef.current?.isActive()));
     }, [liveBuildSnapshot, modelReadyToken, project?.pcb_footprints, isAutoPlacementStage, isEffectiveShowParts]);
 
     // Auto Layout Camera Choreography:
@@ -1399,6 +1448,12 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     const pNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
                     if (powerThermalOverlayRef.current.tick(isSnipLockedRef.current ? 0 : pNow)) {
                         choreoAnimating = !isSnipLockedRef.current;
+                    }
+                }
+                if (liveTraceAnimRef.current && !isSnipLockedRef.current) {
+                    const trNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                    if (liveTraceAnimRef.current.tick(trNowMs)) {
+                        choreoAnimating = true;
                     }
                 }
                 if (livePlacementAnimRef.current) {
@@ -2233,15 +2288,26 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         let lastObservedH = host.clientHeight;
         const resizeObserver = new ResizeObserver(() => {
             if (!host || disposed) return;
-            const w = host.clientWidth, h = host.clientHeight;
+            const w = host.clientWidth;
+            const h = host.clientHeight;
             if (w <= 0 || h <= 0) return;
             if (w === lastObservedW && h === lastObservedH) return;
-            lastObservedW = w; lastObservedH = h;
-            camera.aspect = w / h; camera.updateProjectionMatrix();
+            lastObservedW = w;
+            lastObservedH = h;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
             renderer.setSize(w, h, false);
-            if (boundsRef.current) syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
-            if (compare3dOpenRef.current) applySharedVpTo3dRef.current?.(false);
-            if (!contextLost && isActiveRef.current) { renderer.render(scene, camera); } else { requestRender(false); }
+            if (boundsRef.current) {
+                syncDynamicPcbClipPlanes(camera, controls.target, boundsRef.current.radius);
+            }
+            if (compare3dOpenRef.current) {
+                applySharedVpTo3dRef.current?.(false);
+            }
+            if (!contextLost && isActiveRef.current) {
+                renderer.render(scene, camera);
+            } else {
+                requestRender(false);
+            }
         });
         resizeObserver.observe(host);
 
@@ -3225,7 +3291,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         };
 
         // Build actual 3D routed copper traces, multi-level vias & connected soldering pads for `selectedNet`
-        if (selectedNet) {
+        if (selectedNet && !simOpen) {
             const builtNet = buildPcb3dNetCopperHighlightGroup({
                 netName: selectedNet,
                 mode: 'selected',
@@ -3239,7 +3305,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
             }
         }
 
-        if (!selectedRef) {
+        if (!selectedRef || (simOpen && pcbSimMode !== 'thermal')) {
             requestRenderRef.current?.(false);
             return;
         }
@@ -3315,7 +3381,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
         } else {
             requestRenderRef.current?.(false);
         }
-    }, [selectedRef, selectedNet, netlist, project?.pcb_footprints, copperIndexVersion, modelReadyToken, animateCameraTo, clearHighlightGroup]);
+    }, [selectedRef, selectedNet, simOpen, pcbSimMode, netlist, project?.pcb_footprints, copperIndexVersion, modelReadyToken, animateCameraTo, clearHighlightGroup]);
 
 
     const getCompareTransform = useCallback(() => {
@@ -3777,6 +3843,44 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                     {loadError || lastError}
                 </div>
             ) : (liveBuildSnapshot || autoLayoutProgress) && (modelReadyToken > 0 || (liveBuildSnapshot?.footprints?.length ?? 0) > 0 || (liveBuildSnapshot?.traces?.length ?? 0) > 0) ? (
+                <>
+                {/* Top-Left Animated Live Placement & Routing Indicator + Multi-Layer Color Legend */}
+                <div
+                    className="pointer-events-none absolute top-14 left-3 z-30 rounded-xl bg-[#161B24] border-0 px-3 py-2 flex items-center gap-2.5 text-[11px] text-[#E2E8F0]"
+                    style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)' }}
+                >
+                    <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#38BDF8] opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#38BDF8]" />
+                    </span>
+                    <span className="font-medium text-white truncate max-w-[210px]">
+                        {liveBuildSnapshot?.label || autoLayoutProgress?.label || 'Routing'}
+                    </span>
+                    {(isAutoRoutingStage || (liveBuildSnapshot?.traces?.length ?? 0) > 0) && (
+                        <div className="flex items-center gap-2 pl-2 border-l border-white/10 text-[10px] font-mono text-[#CBD5E1]">
+                            <span className="flex items-center gap-1">
+                                <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                                F.Cu
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <span className="w-2 h-2 rounded-full bg-[#3B82F6]" />
+                                B.Cu
+                            </span>
+                            {liveBuildSnapshot?.traces?.some((t) => t.layer === 'In1.Cu') && (
+                                <span className="flex items-center gap-1">
+                                    <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
+                                    In1
+                                </span>
+                            )}
+                            {liveBuildSnapshot?.traces?.some((t) => t.layer === 'In2.Cu') && (
+                                <span className="flex items-center gap-1">
+                                    <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
+                                    In2
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </div>
                 <div
                     className="pointer-events-none absolute bottom-4 left-4 z-30 rounded-xl bg-[#161B24] border-0 px-3.5 py-2 flex items-center gap-3 text-[11px] text-[#CBD5E1]"
                     style={{ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)' }}
@@ -3806,6 +3910,7 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                         </span>
                     )}
                 </div>
+                </>
             ) : (liveBuildSnapshot || autoLayoutProgress) && !modelReadyToken ? (
                 <EcadLoadingOverlay label={autoLayoutProgress?.label || 'Building PCB'} kind="3d" />
             ) : (isLoadingModel || isRendering || Boolean(pcb3dGlbPath) || Boolean(project?.pcb_path)) && !modelReadyToken && !loadError ? (
@@ -4286,7 +4391,16 @@ export const Pcb3DViewer = forwardRef<Pcb2dLayerStack3DHandle, Pcb3DViewerProps>
                                 active={simOpen}
                                 activeTone="amber"
                                 aria-label="Power and Thermal Simulation"
-                                onClick={() => { if (simOpen) { setInspectorOpen(false); } else { setInspectorTab('sim'); if (!pcbSimResult && !pcbSimLoading) void runPcbPowerThermalSim(); } }}
+                                onClick={() => {
+                                    if (simOpen) {
+                                        setInspectorOpen(false);
+                                    } else {
+                                        setInspectorTab('sim');
+                                        if (!pcbSimResult && !pcbSimLoading) {
+                                            void runPcbPowerThermalSim();
+                                        }
+                                    }
+                                }}
                                 className={`w-7 h-7 ${!simOpen ? 'bg-elevated' : ''}`}
                             >
                                 <span className="material-symbols-outlined text-[15px]">bolt</span>
