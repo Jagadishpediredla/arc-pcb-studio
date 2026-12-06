@@ -735,30 +735,7 @@ fn render_single_schematic_svg(
                         }
                     }
                 }
-                if kind == "global_label" || kind == "hierarchical_label" {
-                    let bw = (text.len() as f64 * 1.15 + 2.4).max(5.0);
-                    let bh = 2.4;
-                    let left = (angle - 180.0).abs() < 45.0;
-                    let rx = if left { x - bw } else { x };
-                    let _ = writeln!(
-                        g_labels,
-                        r#"<rect x="{rx:.3}" y="{:.3}" width="{bw:.3}" height="{bh:.3}" rx="0.4" fill="{body_fill}" stroke="{label_color}" stroke-width="0.22"/>
-<text x="{:.3}" y="{:.3}" fill="{label_color}" font-family="sans-serif" font-size="1.65" font-weight="600">{}</text>"#,
-                        y - bh * 0.5,
-                        rx + 1.0,
-                        y + 0.6,
-                        xml_escape(text)
-                    );
-                } else {
-                    let anchor = if (angle - 180.0).abs() < 45.0 { "end" } else { "start" };
-                    let tx = if anchor == "end" { x - 0.6 } else { x + 0.6 };
-                    let _ = writeln!(
-                        g_labels,
-                        r#"<text x="{tx:.3}" y="{:.3}" text-anchor="{anchor}" fill="{label_color}" font-family="sans-serif" font-size="1.65">{}</text>"#,
-                        y - 0.55,
-                        xml_escape(text)
-                    );
-                }
+
             }
             Some("symbol") => {
                 let mut lib_id = String::new();

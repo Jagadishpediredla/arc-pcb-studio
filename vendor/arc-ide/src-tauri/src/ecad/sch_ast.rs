@@ -964,8 +964,10 @@ pub fn wire_sexpr(x1: f64, y1: f64, x2: f64, y2: f64) -> String {
 
 pub fn label_sexpr(label_type: &str, text: &str, x: f64, y: f64, angle: f64) -> String {
     let norm_ang = (angle.round() as i32).rem_euclid(360);
-    // KiCad's vertical global-label glyph uses justification to choose up versus down.
-    let justify_right = matches!(norm_ang, 90 | 180);
+    // KiCad SPIN_STYLE maps (at x y angle) + (justify ...):
+    //   0 deg (right/+X) and 90 deg (up/-Y) -> (justify left)
+    //   180 deg (left/-X) and 270 deg (down/+Y) -> (justify right)
+    let justify_right = matches!(norm_ang, 180 | 270);
     match label_type {
         "global" => {
             let just = if justify_right { "(justify right)" } else { "(justify left)" };
@@ -982,7 +984,7 @@ pub fn label_sexpr(label_type: &str, text: &str, x: f64, y: f64, angle: f64) -> 
             )
         }
         _ => {
-            let just = if norm_ang == 180 { "(justify right bottom)" } else { "(justify left bottom)" };
+            let just = if justify_right { "(justify right bottom)" } else { "(justify left bottom)" };
             format!(
                 "(label \"{}\" (at {} {} {}) (fields_autoplaced yes) (effects (font (size 1.27 1.27)) {}) (uuid \"{}\"))",
                 escape_str(text), fmt_f(x), fmt_f(y), fmt_f(angle), just, new_uuid()
@@ -992,17 +994,51 @@ pub fn label_sexpr(label_type: &str, text: &str, x: f64, y: f64, angle: f64) -> 
 }
 
 pub(super) fn net_label_visual_angle(node: &Value, angle: f64) -> f64 {
-    if !matches!((angle.round() as i32).rem_euclid(360), 90 | 270)
-        || !matches!(head_name(node), Some("global_label" | "hierarchical_label"))
-    {
+    if !matches!(head_name(node), Some("label" | "global_label" | "hierarchical_label")) {
         return angle;
     }
-    let right = node.list_iter().into_iter().flatten()
+    let norm = (angle.round() as i32).rem_euclid(360);
+    let mut has_left = false;
+    let mut has_right = false;
+    for effects in node
+        .list_iter()
+        .into_iter()
+        .flatten()
         .filter(|item| head_name(item) == Some("effects"))
-        .flat_map(|effects| effects.list_iter().into_iter().flatten())
-        .any(|item| head_name(item) == Some("justify")
-            && nth_val(item, 1).and_then(Value::as_symbol) == Some("right"));
-    if right { 90.0 } else { 270.0 }
+    {
+        for item in effects
+            .list_iter()
+            .into_iter()
+            .flatten()
+            .filter(|item| head_name(item) == Some("justify"))
+        {
+            for sym in item
+                .list_iter()
+                .into_iter()
+                .flatten()
+                .skip(1)
+                .filter_map(Value::as_symbol)
+            {
+                if sym == "left" {
+                    has_left = true;
+                } else if sym == "right" {
+                    has_right = true;
+                }
+            }
+        }
+    }
+    match norm {
+        // KiCad KeepUpright folds 270->90 and 180->0; H-justify selects projection direction:
+        // vertical (90/270): left = UP (-Y -> 90), right = DOWN (+Y -> 270)
+        // horizontal (0/180): left = RIGHT (+X -> 0), right = LEFT (-X -> 180)
+        90 | 270 => {
+            if has_right { 270.0 } else if has_left { 90.0 } else { norm as f64 }
+        }
+        0 | 180 => {
+            if has_right { 180.0 } else if has_left { 0.0 } else { norm as f64 }
+        }
+        _ => angle,
+    }
 }
 
 pub fn junction_sexpr(x: f64, y: f64) -> String {
