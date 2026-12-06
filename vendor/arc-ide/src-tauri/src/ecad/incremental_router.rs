@@ -326,24 +326,24 @@ fn route_single_net_adaptive(
             via_size,
             via_drill,
             clearance,
-            12.0,
-            AStarRouteConfig { step_mm: 0.25, allow_vias: board_layers.len() > 1, max_expansions: 10_000, allow_90_turns: false, via_cost_mm: 1.8, deadline },
+            16.0,
+            AStarRouteConfig { step_mm: 0.35, allow_vias: board_layers.len() > 1, max_expansions: 12_000, allow_90_turns: false, via_cost_mm: 1.4, deadline },
         ),
         (
-            neck_width.min(0.20).max(0.15),
+            neck_width.min(0.18).max(0.15),
             0.55,
             0.30,
-            clearance.min(0.158).max(0.154),
-            28.0,
-            AStarRouteConfig { step_mm: 0.15, allow_vias: board_layers.len() > 1, max_expansions: 28_000, allow_90_turns: true, via_cost_mm: 1.1, deadline },
+            clearance.min(0.150).max(0.140),
+            32.0,
+            AStarRouteConfig { step_mm: 0.20, allow_vias: board_layers.len() > 1, max_expansions: 25_000, allow_90_turns: true, via_cost_mm: 0.95, deadline },
         ),
         (
             0.15,
-            0.55,
-            0.30,
-            0.152,
-            1_000.0, // full board multi-layer detour
-            AStarRouteConfig { step_mm: 0.12, allow_vias: board_layers.len() > 1, max_expansions: 65_000, allow_90_turns: true, via_cost_mm: 0.75, deadline },
+            0.50,
+            0.25,
+            0.140,
+            1_000.0, // full board multi-layer detour aligned to 0.50mm/4 = 0.125mm QFN/USB-C pitch
+            AStarRouteConfig { step_mm: 0.125, allow_vias: board_layers.len() > 1, max_expansions: 60_000, allow_90_turns: true, via_cost_mm: 0.65, deadline },
         ),
         (
             0.135,
@@ -351,7 +351,7 @@ fn route_single_net_adaptive(
             0.25,
             0.132,
             1_000.0, // full board fine-pitch QFN/USB-C neck-down + outer-corner & micro-via escape
-            AStarRouteConfig { step_mm: 0.10, allow_vias: board_layers.len() > 1, max_expansions: 95_000, allow_90_turns: true, via_cost_mm: 0.50, deadline },
+            AStarRouteConfig { step_mm: 0.10, allow_vias: board_layers.len() > 1, max_expansions: 95_000, allow_90_turns: true, via_cost_mm: 0.45, deadline },
         ),
     ];
 
@@ -406,7 +406,14 @@ fn route_single_net_adaptive(
             alt_pairs[1..].sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             alt_pairs.truncate(3);
 
-            for &(tw, vs, vd, clr, pad_win, cfg) in &tiers {
+            for (tier_i, &(tw, vs, vd, clr, pad_win, mut cfg)) in tiers.iter().enumerate() {
+                if let Some(dl) = deadline {
+                    let now = Instant::now();
+                    if now >= dl { break 'cand_loop; }
+                    let rem_tiers = (tiers.len() - tier_i) as u32;
+                    let slice = dl.saturating_duration_since(now) / rem_tiers.max(1);
+                    cfg.deadline = Some((now + slice.max(std::time::Duration::from_millis(120))).min(dl));
+                }
                 if let Some(dl) = deadline {
                     if Instant::now() >= dl { break 'cand_loop; }
                 }

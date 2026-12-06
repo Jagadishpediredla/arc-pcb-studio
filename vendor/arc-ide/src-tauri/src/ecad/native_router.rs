@@ -2150,7 +2150,7 @@ pub fn autoroute(pcb_path: &Path, params: &Value) -> Result<Value, String> {
                 && audit_cur.pad_short_count == 0
                 && audit_cur.clearance_error_count == 0
                 && audit_cur.unrouted_count > 0
-                && audit_cur.unrouted_count <= 10
+                && audit_cur.unrouted_count <= 6
                 && heal_pass >= 2;
             let heal_passes_fr = if shove_finish_mode {
                 8

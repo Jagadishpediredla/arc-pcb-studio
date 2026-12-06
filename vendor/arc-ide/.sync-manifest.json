@@ -1,6 +1,6 @@
 {
-  "syncedAt": "2026-12-06T15:10:05.111Z",
-  "sourceCommit": "ce8c0241d",
-  "sourceSummary": "[cloud-vm-3] fix(ecad): constrained fine-pitch pad-first A* escape, orthogonal L-entry, surgical local-segment rip-and-bridge",
+  "syncedAt": "2026-12-06T15:57:44.885Z",
+  "sourceCommit": "a09a13b54",
+  "sourceSummary": "perf(ecad): 2D spatial grid A* obstacle index + QFN-aligned 0.125mm tier",
   "sourceMode": "local"
 }

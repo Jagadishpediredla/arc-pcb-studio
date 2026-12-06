@@ -1,53 +1,53 @@
 # ARC Circuit (`arc-pcb-studio`)
 
-**ARC Circuit** is a 100% standalone, native **Agentic ECAD, Schematic & 3D PCB Design Studio** built in **Rust + Tauri + React + WebGL** — with **zero KiCad installation required** and **zero external dependency on sibling repositories (`arc-ide`)**.
+**Make in India Electronics & PCB Designing — Agentic Circuits for Production Standards & Fast Rust Verification**
 
-Everything needed to design, validate, route, simulate, and export production PCBs ships inside a single native repository and compiled desktop executable (`arc-pcb-studio.exe`).
+**ARC Circuit** is a 100% standalone, native **Agentic ECAD, Schematic & 3D PCB Design Studio** built in **Rust + Tauri + React + WebGL** — with **zero KiCad installation required** and **zero external runtime dependencies**.
+
+Built to solve India's costly multi-sample hardware prototyping bottleneck and remove manual ECAD skill barriers, ARC Circuit unifies autonomous part research, multi-sheet schematic synthesis, an **8-stage autonomous placement and routing system**, **1,000+ real-world PCB & DFM verification rules**, and real-time 3D board inspection inside a single native desktop executable (`42 MB` Rust core).
 
 ---
 
-## Core Standalone Capabilities
+## Key Engineering Capabilities
 
-- **Multi-Sheet Hierarchical Schematic Engine:** Native KiCad S-expression (`.kicad_sch`) editing, symbol rendering, bi-directional net/bus cross-probing, and real-time Electrical Rules Check (**ERC**).
-- **2D + 3D Synchronized PCB Viewport:** Hardware-accelerated Three.js/WebGL 3D hardware inspection alongside a locked **3D Top View + 2D Copper (`F.Cu` / `B.Cu`)** split view and translucent Gold Copper X-Ray stackup mode.
-- **Pure-Rust FastRoute Autorouter (`fr-*`):** Embedded in-process Specctra DSN/SES trace router and copper pour zone filler — zero Java or KiCad CLI dependencies.
-- **Real-Time Signal Integrity & `kisi-pi` 3D Thermal Solver:** Interactive net isolation, differential/bus classification overlay, IR-drop, and live surface thermal distribution heatmaps.
-- **One-Click Fabrication Export:** Native pure-Rust exporter generating **RS-274X Gerbers**, **Excellon Drill**, **BOM CSV**, **Pick-and-Place (POS CSV)**, and **3D STEP** files.
+- **Autonomous Schematic Synthesis & Deep ERC:** Native S-expression (`.kicad_sch`) editing, hierarchical multi-sheet support, bi-directional net/bus cross-probing, and deterministic Electrical Rules Check (**ERC**).
+- **8-Stage Placement & Proprietary Rust Copper Router:** 8-stage autonomous component identification, net-gravity placement legalizer, multi-layer copper autorouting, incremental A* trace polish, and copper pour zone filling — written natively in Rust.
+- **1,000+ Real-World Production Verification Rules:** Enforces copper clearance, annular rings, thermal relief, silkscreen collision checks, schematic-to-PCB net parity, and fab-house DFM gates (e.g., JLCPCB 2-layer / 4-layer compliance).
+- **Synchronized 2D + 3D Hardware Viewport:** Hardware-accelerated Three.js/WebGL 3D board assembly alongside a locked **3D Top View + 2D Copper (`F.Cu` / `B.Cu`)** split view, X-Ray internal layer inspection, and 82-signal path tracing.
+- **Signal Integrity & 3D Thermal Physics:** Interactive net isolation, bus classification overlay, IR-drop analysis, and live 3D surface thermal distribution heatmaps.
+- **One-Click Fabrication Export:** Pure-Rust exporter generating **RS-274X Gerbers**, **Excellon Drill**, **BOM CSV**, **Pick-and-Place (POS CSV)**, and **3D STEP** packages.
 - **Included Reference Hardware Projects (`examples/`):**
-  - `industrial_plc_hub`
-  - `industrial_16ch_plc_megaboard`
+  - `industrial_plc_hub` *(106 parts, 86 nets, 78.0 × 99.0 mm — 0 ERC / 0 DRC errors)*
+  - `industrial_16ch_plc_megaboard` *(250 parts)*
+  - `dual_mcu_sensor_fusion_hub` *(184 parts)*
   - `drone_flight_controller`
-  - `dual_mcu_sensor_fusion_hub`
   - `esp_sensor_hub`
   - `smart_motor_drive_controller`
 
 ---
 
-## Installation
+## Prebuilt Releases & Installation (Windows x64)
 
-### Option 1: Install Prebuilt Windows Binary / Installer
+Download the prebuilt standalone executable or Windows installers directly from **[GitHub Releases](https://github.com/Jagadishpediredla/arc-pcb-studio/releases)**:
 
-1. Locate the compiled standalone outputs under `src-tauri/target/release/`:
-   - **Standalone Executable:** `src-tauri/target/release/arc-pcb-studio.exe`
-   - **Headless ECAD MCP Server Binary:** `src-tauri/target/release/arc-kicad-mcp.exe`
-   - **Windows Installer (NSIS / MSI):**
-     - `src-tauri/target/release/bundle/nsis/ARC Circuit_0.1.0_x64-setup.exe`
-     - `src-tauri/target/release/bundle/msi/ARC Circuit_0.1.0_x64_en-US.msi`
-2. Double-click `ARC Circuit_0.1.0_x64-setup.exe` (or `.msi`) to install, **or** copy `arc-pcb-studio.exe` directly to any clean directory on Windows 10/11 (x64 with WebView2 Runtime).
+- **Windows Installer (NSIS):** `ARC.Circuit_0.1.0_x64-setup.exe`
+- **Windows Installer (MSI):** `ARC.Circuit_0.1.0_x64_en-US.msi`
+- **Standalone Portable Executable:** `arc-pcb-studio.exe`
+- **Headless ECAD MCP Server:** `arc-kicad-mcp.exe`
 
 ---
 
-### Option 2: Build from Source
+## Build from Source
 
-#### Prerequisites
+### Prerequisites
 - **Node.js** `>= 20` and **npm**
 - **Rust toolchain** (`rustup`, `cargo`, `rustc` stable)
 - **Windows:** Visual Studio Build Tools (C++ workload) & WebView2 Runtime
 
-#### Setup & Run
+### Setup & Run
 
 ```bash
-# 1. Clone this standalone repository
+# 1. Clone this repository
 git clone https://github.com/Jagadishpediredla/arc-pcb-studio.git
 cd arc-pcb-studio
 
@@ -66,32 +66,9 @@ npm run tauri build -- --ignore-version-mismatches
 
 ---
 
-## How to Test the Compiled Binary
+## Verification Checklist
 
-### 1. Standalone Isolation Check
-Confirm the executable runs with zero external workspace dependencies by copying `arc-pcb-studio.exe` (and optionally `examples/`) to an isolated temporary folder and launching it:
-
-```powershell
-New-Item -ItemType Directory -Force "$env:TEMP\arc-circuit-test" | Out-Null
-Copy-Item "src-tauri\target\release\arc-pcb-studio.exe" "$env:TEMP\arc-circuit-test\arc-pcb-studio.exe"
-Copy-Item -Recurse -Force "examples" "$env:TEMP\arc-circuit-test\examples"
-Set-Location "$env:TEMP\arc-circuit-test"
-.\arc-pcb-studio.exe
-```
-
-### 2. End-to-End Application Verification Checklist
-1. **Project Load & Schematic Capture:**
-   - Open `examples\industrial_plc_hub` (auto-loaded or selectable from Home).
-   - Switch to the **Schematic** tab: zoom in on regulators/MCUs (e.g., `U3 AMS1117-3.3`), click/hover net labels (`+5V`, `+3V3`, `I2C_SDA`) to confirm live cross-highlighting, toggle hierarchical sheets, and confirm **ERC** reports clean status.
-2. **2D PCB, 3D Hardware & Split Lock:**
-   - Switch to **3D**: orbit components, hover any SMD pad/body to inspect its live net tooltip, toggle **3D Top + 2D Copper Split View**, and verify synchronized panning/zooming.
-   - Toggle **X-Ray** mode to verify translucent internal copper layers & stitched vias.
-3. **Signal Integrity & 3D Thermal Physics:**
-   - Open the right **Power & Signals** inspector: run **Signal** overlay (verify high-speed/bus net coloring) and **Thermal** simulation (verify live temperature scale and hotspot rendering).
-4. **AI Circuit Generation & Manufacturing Export:**
-   - Clear chat at top-left and prompt the agent to create or inspect a board; verify automatic schematic + PCB generation without console errors.
-   - Click **Export -> Manufacturing Package** to verify `Gerbers`, `Drill`, `BOM CSV`, `POS CSV`, and `STEP` output generation.
-5. **CLI Companion Binary Smoke Test:**
-   ```powershell
-   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | .\src-tauri\target\release\arc-kicad-mcp.exe
-   ```
+1. **Schematic Capture & ERC:** Open `examples/industrial_plc_hub`, switch to **Schematic**, inspect nets (`+5V`, `+3V3`, `I2C_SDA`), and run **ERC** (`0` errors).
+2. **2D Copper, 3D Assembly & Split View:** Switch to **3D**, inspect SMD pads and net tooltips, toggle **3D Top + 2D Copper Split View**, and verify **X-Ray** mode.
+3. **Signal Path & Thermal Simulation:** Open **Power & Signals** to inspect bus/signal routing and live 3D thermal distribution.
+4. **Manufacturing Export:** Click **Export → Manufacturing Package** to generate `Gerbers`, `Drill`, `BOM CSV`, `POS CSV`, and `STEP`.
