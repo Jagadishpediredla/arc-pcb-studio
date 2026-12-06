@@ -9,7 +9,7 @@ This document provides reproducible verification evidence and benchmark outputs 
 | Category | Weight | Verification Proof in Repository |
 | :--- | :---: | :--- |
 | **Working Implementation** | **25%** | Complete standalone Rust + Tauri v2 + React 19 application; prebuilt Windows binaries & MSI/NSIS installers published at [Release v0.1.0](https://github.com/Jagadishpediredla/arc-pcb-studio/releases/tag/v0.1.0). |
-| **Accuracy & Validation** | **25%** | Deterministic Rust ERC, DRC, and DFM validators (`1,000+` rules) verified on `examples/industrial_plc_hub` (`0` ERC errors, `0` DRC errors, `59/59` schematic-to-PCB part parity, `169/169` pin parity). |
+| **Accuracy & Validation** | **25%** | Deterministic Rust ERC, DRC, and DFM validators (ERC, DRC, connectivity, geometry & DFM) verified on `examples/industrial_plc_hub` (`0` ERC errors, `0` DRC errors, `59/59` schematic-to-PCB part parity, `169/169` pin parity). |
 | **Meaningful Variation** | **20%** | `6` distinct multi-domain hardware reference designs included under `examples/` spanning industrial PLCs, drone flight controllers, dual-MCU sensor fusion, IoT nodes, and motor drives. |
 | **Originality & Engineering** | **15%** | `42 MB` RAM / `0.38s` cold-boot native Rust core, **8-stage autonomous placement & proprietary Rust copper routing**, Three.js 3D GLB assembly + 3D thermal physics solver, and `PicoAgent` self-repair loop. |
 | **Practical Impact & Clarity** | **15%** | **Make in India Electronics & PCB Designing** — removes manual ECAD barriers for coders/students, eliminates costly physical sample re-spins, and includes complete setup, demo video, and architecture docs. |

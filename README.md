@@ -4,7 +4,7 @@
 
 **ARC Circuit** is a 100% standalone, native **Agentic ECAD, Schematic & 3D PCB Design Studio** built in **Rust + Tauri + React + WebGL** — with **zero KiCad installation required** and **zero external runtime dependencies**.
 
-Built to solve India's costly multi-sample hardware prototyping bottleneck and remove manual ECAD skill barriers, ARC Circuit unifies autonomous part research, multi-sheet schematic synthesis, an **8-stage autonomous placement and routing system**, **1,000+ real-world PCB & DFM verification rules**, and real-time 3D board inspection inside a single native desktop executable (`42 MB` Rust core).
+Built to solve India's costly multi-sample hardware prototyping bottleneck and remove manual ECAD skill barriers, ARC Circuit unifies autonomous part research, multi-sheet schematic synthesis, an **8-stage autonomous placement and routing system**, **deterministic real-world PCB & DFM verification rules**, and real-time 3D board inspection inside a single native desktop executable (`42 MB` Rust core).
 
 ---
 
@@ -12,7 +12,7 @@ Built to solve India's costly multi-sample hardware prototyping bottleneck and r
 
 - **Autonomous Schematic Synthesis & Deep ERC:** Native S-expression (`.kicad_sch`) editing, hierarchical multi-sheet support, bi-directional net/bus cross-probing, and deterministic Electrical Rules Check (**ERC**).
 - **8-Stage Placement & Proprietary Rust Copper Router:** 8-stage autonomous component identification, net-gravity placement legalizer, multi-layer copper autorouting, incremental A* trace polish, and copper pour zone filling — written natively in Rust.
-- **1,000+ Real-World Production Verification Rules:** Enforces copper clearance, annular rings, thermal relief, silkscreen collision checks, schematic-to-PCB net parity, and fab-house DFM gates (e.g., JLCPCB 2-layer / 4-layer compliance).
+- **Deterministic Production PCB & DFM Verification Rules:** Enforces copper clearance, annular rings, thermal relief, silkscreen collision checks, schematic-to-PCB net parity, and fab-house DFM gates (e.g., JLCPCB 2-layer / 4-layer compliance).
 - **Synchronized 2D + 3D Hardware Viewport:** Hardware-accelerated Three.js/WebGL 3D board assembly alongside a locked **3D Top View + 2D Copper (`F.Cu` / `B.Cu`)** split view, X-Ray internal layer inspection, and 82-signal path tracing.
 - **Signal Integrity & 3D Thermal Physics:** Interactive net isolation, bus classification overlay, IR-drop analysis, and live 3D surface thermal distribution heatmaps.
 - **One-Click Fabrication Export:** Pure-Rust exporter generating **RS-274X Gerbers**, **Excellon Drill**, **BOM CSV**, **Pick-and-Place (POS CSV)**, and **3D STEP** packages.
@@ -73,7 +73,7 @@ Full reproducible proof, benchmark outputs, and smoke-test commands are document
 | Dimension | Weight | Verified Evidence |
 | :--- | :---: | :--- |
 | **Working Implementation** | **25%** | Standalone Rust + Tauri v2 app + prebuilt Win x64 binaries/installers in [Release v0.1.0](https://github.com/Jagadishpediredla/arc-pcb-studio/releases/tag/v0.1.0) |
-| **Accuracy & Validation** | **25%** | `1,000+` deterministic PCB/DFM rules; `industrial_plc_hub` passes with `0` ERC, `0` DRC, `59/59` part parity, `169/169` pin parity |
+| **Accuracy & Validation** | **25%** | `Production` deterministic PCB/DFM rules; `industrial_plc_hub` passes with `0` ERC, `0` DRC, `59/59` part parity, `169/169` pin parity |
 | **Meaningful Variation** | **20%** | `6` distinct multi-domain reference boards in `examples/` (PLC, Drone FC, Dual-MCU Fusion, Motor Drive, ESP Sensor) |
 | **Originality & Engineering** | **15%** | `42 MB` Rust core (`0.38s` boot), **8-stage placement & proprietary Rust copper router**, 3D thermal physics, `PicoAgent` RSI loop |
 | **Practical Impact & Clarity** | **15%** | **Make in India Electronics & PCB Designing** — removes manual ECAD skill barriers & multi-sample prototyping bottlenecks |
