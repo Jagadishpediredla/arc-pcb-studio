@@ -222,7 +222,6 @@ fn convert_block(
             || part.dy_grid.is_some()
             || part.dx_mm.is_some()
             || part.dy_mm.is_some()
-            || part.angle.is_some()
     });
     let preserve_layout = blk.bounds.is_some() || has_explicit_layout
         || (had_any_existing && inherited_bounds.is_some() && has_explicit_layout);

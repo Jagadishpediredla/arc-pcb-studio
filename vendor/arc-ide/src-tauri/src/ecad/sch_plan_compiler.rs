@@ -410,6 +410,8 @@ fn compile_single_sheet_plan(
                 && block.row.is_some()
                 && (error.starts_with("No clear wire and label lane")
                     || error.starts_with("Passive bank needs more vertical routing space")
+                    || error.contains("does not fit within")
+                    || error.contains("has no clear rail track")
                     || error.starts_with("Block '") && error.contains("too little space"))
                 && blocks.iter().all(|block| {
                     block.bounds.is_none()

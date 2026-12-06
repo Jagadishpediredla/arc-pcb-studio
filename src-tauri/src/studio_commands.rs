@@ -365,3 +365,386 @@ pub async fn copy_file_to_downloads(
     .await
     .map_err(|e| format!("Copy task join error: {}", e))?
 }
+
+#[derive(Debug, Serialize, Clone)]
+pub struct SearchMatch {
+    pub file: String,
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchCount {
+    pub file: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GrepSearchResult {
+    pub mode: String,
+    pub query: String,
+    pub searched_path: String,
+    pub num_files: usize,
+    pub num_matches: usize,
+    pub files: Vec<String>,
+    pub matches: Vec<SearchMatch>,
+    pub counts: Vec<SearchCount>,
+    pub truncated: bool,
+    pub applied_limit: Option<usize>,
+    pub applied_offset: usize,
+    pub case_insensitive: bool,
+    pub file_type: Option<String>,
+    pub interpreted_as_literal: bool,
+    pub message: String,
+}
+
+const SEARCH_DEFAULT_LIMIT: usize = 60;
+const SEARCH_MAX_LIMIT: usize = 250;
+const SEARCH_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const SEARCH_MAX_LINE_CHARS: usize = 240;
+
+fn is_searchable_studio_file(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "json"
+            | "kicad_sch"
+            | "kicad_pcb"
+            | "kicad_pro"
+            | "kicad_sym"
+            | "kicad_mod"
+            | "kicad_dru"
+            | "txt"
+            | "md"
+            | "csv"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "rs"
+            | "py"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "ino"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "html"
+            | "css"
+            | "sh"
+            | "bat"
+            | "sql"
+    )
+}
+
+fn matches_studio_file_type(path: &Path, file_type: Option<&str>) -> bool {
+    let Some(raw) = file_type else {
+        return is_searchable_studio_file(path);
+    };
+    let norm = raw.trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return is_searchable_studio_file(path);
+    }
+    let norm = norm.strip_prefix('.').unwrap_or(&norm);
+    let ext = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match norm {
+        "js" | "javascript" => matches!(ext.as_str(), "js" | "jsx" | "mjs" | "cjs"),
+        "ts" | "typescript" => matches!(ext.as_str(), "ts" | "tsx" | "mts" | "cts"),
+        "py" | "python" => ext == "py",
+        "rust" | "rs" => ext == "rs",
+        "json" => ext == "json",
+        "md" | "markdown" => ext == "md",
+        "yaml" | "yml" => matches!(ext.as_str(), "yaml" | "yml"),
+        other => ext == other,
+    }
+}
+
+fn should_skip_studio_search_dir(entry: &walkdir::DirEntry) -> bool {
+    if !entry.file_type().is_dir() {
+        return false;
+    }
+    let name = entry.file_name().to_string_lossy();
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".git"
+            | ".svn"
+            | ".hg"
+            | "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | "out"
+            | ".cache"
+            | ".arc-ecad"
+    )
+}
+
+fn truncate_studio_search_line(line: &str, max_chars: usize) -> String {
+    if line.chars().count() <= max_chars {
+        return line.to_string();
+    }
+    let truncated: String = line.chars().take(max_chars).collect();
+    format!("{}...", truncated)
+}
+
+#[tauri::command]
+pub async fn grep_search_structured(
+    path: String,
+    query: String,
+    case_insensitive: Option<bool>,
+    file_type: Option<String>,
+    output_mode: Option<String>,
+    head_limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<GrepSearchResult, String> {
+    let trimmed_query = query.trim();
+    if trimmed_query.is_empty() {
+        return Err("Search failed: query cannot be empty.".to_string());
+    }
+    let path_buf = PathBuf::from(&path);
+    if !path_buf.exists() {
+        return Err(format!("Search failed: path '{}' does not exist.", path));
+    }
+
+    let ignore_case = case_insensitive.unwrap_or(false);
+    let mode = match output_mode
+        .as_deref()
+        .unwrap_or("content")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "files_with_matches" | "files" => "files_with_matches".to_string(),
+        "count" | "counts" => "count".to_string(),
+        _ => "content".to_string(),
+    };
+    let limit = head_limit
+        .unwrap_or(SEARCH_DEFAULT_LIMIT)
+        .clamp(1, SEARCH_MAX_LIMIT);
+    let applied_offset = offset.unwrap_or(0);
+    let requested_file_type = file_type
+        .as_ref()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty());
+
+    let (regex, interpreted_as_literal) = {
+        let pattern = trimmed_query.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut builder = regex::RegexBuilder::new(&pattern);
+            builder.case_insensitive(ignore_case);
+            match builder.build() {
+                Ok(re) => Ok((re, false)),
+                Err(_) => {
+                    let mut fallback = regex::RegexBuilder::new(&regex::escape(&pattern));
+                    fallback.case_insensitive(ignore_case);
+                    fallback
+                        .build()
+                        .map(|re| (re, true))
+                        .map_err(|err| format!("Search pattern could not be compiled: {}", err))
+                }
+            }
+        })
+        .await
+        .map_err(|err| format!("Search engine build failed: {}", err))??
+    };
+
+    let files = if path_buf.is_file() {
+        let metadata = std::fs::metadata(&path_buf)
+            .map_err(|err| format!("Search failed: could not inspect '{}': {}", path, err))?;
+        if metadata.len() > SEARCH_MAX_FILE_BYTES
+            || (requested_file_type.is_some()
+                && !matches_studio_file_type(&path_buf, requested_file_type.as_deref()))
+        {
+            Vec::new()
+        } else {
+            vec![path_buf.clone()]
+        }
+    } else {
+        let root = path_buf.clone();
+        let file_type_filter = requested_file_type.clone();
+        tokio::task::spawn_blocking(move || {
+            walkdir::WalkDir::new(&root)
+                .into_iter()
+                .filter_entry(|entry| !should_skip_studio_search_dir(entry))
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_type().is_file())
+                .filter(|entry| {
+                    entry
+                        .metadata()
+                        .map(|m| m.len() <= SEARCH_MAX_FILE_BYTES)
+                        .unwrap_or(false)
+                })
+                .filter(|entry| matches_studio_file_type(entry.path(), file_type_filter.as_deref()))
+                .map(|entry| entry.path().to_path_buf())
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|err| format!("File discovery failed: {}", err))?
+    };
+
+    if files.is_empty() {
+        return Ok(GrepSearchResult {
+            mode,
+            query: trimmed_query.to_string(),
+            searched_path: path,
+            num_files: 0,
+            num_matches: 0,
+            files: Vec::new(),
+            matches: Vec::new(),
+            counts: Vec::new(),
+            truncated: false,
+            applied_limit: None,
+            applied_offset,
+            case_insensitive: ignore_case,
+            file_type: requested_file_type,
+            interpreted_as_literal,
+            message: "No searchable files found in the requested path.".to_string(),
+        });
+    }
+
+    use futures::{stream, StreamExt};
+    use std::sync::Arc;
+
+    let regex = Arc::new(regex);
+    let per_file: Vec<(String, Vec<SearchMatch>, usize)> = stream::iter(files)
+        .map(|file_path| {
+            let regex = regex.clone();
+            async move {
+                let file_str = file_path.to_string_lossy().to_string();
+                let content = match tokio::fs::read_to_string(&file_path).await {
+                    Ok(c) => c,
+                    Err(_) => return (file_str, Vec::new(), 0usize),
+                };
+                tokio::task::spawn_blocking(move || {
+                    let mut matches = Vec::new();
+                    let mut count = 0usize;
+                    for (index, line) in content.lines().enumerate() {
+                        if regex.is_match(line) {
+                            count += 1;
+                            matches.push(SearchMatch {
+                                file: file_str.clone(),
+                                line: index + 1,
+                                text: truncate_studio_search_line(line.trim(), SEARCH_MAX_LINE_CHARS),
+                            });
+                        }
+                    }
+                    (file_str, matches, count)
+                })
+                .await
+                .unwrap_or_else(|_| (String::new(), Vec::new(), 0usize))
+            }
+        })
+        .buffer_unordered(20)
+        .collect()
+        .await;
+
+    let mut all_matches = Vec::new();
+    let mut counts = Vec::new();
+    let mut matched_files = Vec::new();
+    for (file, matches, count) in per_file {
+        if count == 0 || file.is_empty() {
+            continue;
+        }
+        matched_files.push(file.clone());
+        counts.push(SearchCount { file, count });
+        all_matches.extend(matches);
+    }
+    matched_files.sort();
+    counts.sort_by(|a, b| a.file.cmp(&b.file));
+    all_matches.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
+
+    let total_files = matched_files.len();
+    let total_matches = all_matches.len();
+    let (files, matches, counts, truncated, applied_limit, message) = match mode.as_str() {
+        "files_with_matches" => {
+            let total = matched_files.len();
+            let files: Vec<String> = matched_files.into_iter().skip(applied_offset).take(limit).collect();
+            let truncated = total > applied_offset + files.len();
+            let applied_limit = if truncated { Some(limit) } else { None };
+            let message = if total == 0 {
+                format!("No matches found for '{}'", trimmed_query)
+            } else {
+                format!("Found {} matching file(s) for '{}'", total, trimmed_query)
+            };
+            (files, Vec::new(), Vec::new(), truncated, applied_limit, message)
+        }
+        "count" => {
+            let total = counts.len();
+            let counts: Vec<SearchCount> = counts.into_iter().skip(applied_offset).take(limit).collect();
+            let truncated = total > applied_offset + counts.len();
+            let applied_limit = if truncated { Some(limit) } else { None };
+            let message = if total == 0 {
+                format!("No matches found for '{}'", trimmed_query)
+            } else {
+                format!(
+                    "Found {} matching file(s) with {} total match(es) for '{}'",
+                    total_files, total_matches, trimmed_query
+                )
+            };
+            (Vec::new(), Vec::new(), counts, truncated, applied_limit, message)
+        }
+        _ => {
+            let total = all_matches.len();
+            let matches: Vec<SearchMatch> = all_matches.into_iter().skip(applied_offset).take(limit).collect();
+            let truncated = total > applied_offset + matches.len();
+            let applied_limit = if truncated { Some(limit) } else { None };
+            let message = if total == 0 {
+                format!("No matches found for '{}'", trimmed_query)
+            } else {
+                format!(
+                    "Found {} match(es) across {} file(s) for '{}'",
+                    total_matches, total_files, trimmed_query
+                )
+            };
+            (Vec::new(), matches, Vec::new(), truncated, applied_limit, message)
+        }
+    };
+
+    Ok(GrepSearchResult {
+        mode,
+        query: trimmed_query.to_string(),
+        searched_path: path,
+        num_files: total_files,
+        num_matches: total_matches,
+        files,
+        matches,
+        counts,
+        truncated,
+        applied_limit,
+        applied_offset,
+        case_insensitive: ignore_case,
+        file_type: requested_file_type,
+        interpreted_as_literal,
+        message,
+    })
+}
+
+#[tauri::command]
+pub async fn grep_search_v2(
+    path: String,
+    query: String,
+    case_insensitive: Option<bool>,
+) -> Result<Vec<SearchMatch>, String> {
+    let result = grep_search_structured(
+        path,
+        query,
+        case_insensitive,
+        None,
+        Some("content".to_string()),
+        Some(SEARCH_DEFAULT_LIMIT),
+        Some(0),
+    )
+    .await?;
+    Ok(result.matches)
+}

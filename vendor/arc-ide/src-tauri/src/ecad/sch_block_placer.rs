@@ -42,12 +42,13 @@ use super::sch_block_topology::{
     compute_multi_ic_xs,
 };
 use super::sch_block_wiring::wire_block_components;
+use super::sch_label_fields::{drawn_body, find_child, get_prop_str};
 use super::sch_label_optimizer::{optimize_schematic_fields, BlockLayout};
-use super::sch_layout::{overlaps as bounds_overlaps, Bounds};
+use super::sch_layout::{overlaps as bounds_overlaps, shift_symbol, Bounds};
 use super::sch_sheet_planner::find_existing_block_bounds;
-use super::sym_lib::{arg_str, get_symbol_detail, head_name, SymbolDetail};
+use super::sym_lib::{arg_str, as_f64, get_symbol_detail, head_name, list_items, nth_val, SymbolDetail};
 use lexpr::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -71,8 +72,11 @@ pub(super) fn build_block_candidate(
         (spec.title.clone().unwrap_or_else(|| query.to_string()), [12.7, 12.7, 149.86, 101.6], true)
     };
 
-    let can_expand_frame = !spec.preserve_layout
-        && spec.components.iter().all(|p| p.at_mm.is_none() && p.grid_col.is_none() && p.grid_row.is_none());
+    let auto_placed_block = spec
+        .components
+        .iter()
+        .all(|p| p.at_mm.is_none() && p.grid_col.is_none() && p.grid_row.is_none());
+    let can_expand_frame = !spec.preserve_layout && auto_placed_block;
     let mut bounds = orig_bounds;
     let [bx1, by1, mut bx2, mut by2] = bounds;
     let inner_top = ceil_grid(by1 + 17.78);
@@ -175,13 +179,13 @@ pub(super) fn build_block_candidate(
     .count();
     let shunt_pitch = bank_pitch(&shunts, BlockLane::Shunt, &upstream_nets, &downstream_nets);
     let pullup_pitch = bank_pitch(&pullups, BlockLane::PullUp, &upstream_nets, &downstream_nets);
-    if can_expand_frame {
-        let min_frame_w = snap_grid((half_pin_span * 2.0 + 25.4).max(58.42));
+    if auto_placed_block {
+        let min_frame_w = ceil_grid((half_pin_span * 2.0 + anchor_reach * 2.0 + 25.4).max(58.42));
         if bx2 - bx1 < min_frame_w {
-            bx2 = snap_grid(bx1 + min_frame_w);
+            bx2 = ceil_grid(bx1 + min_frame_w);
         }
         if inner_top + 12.7 > inner_bot {
-            by2 = snap_grid(inner_top + 25.4);
+            by2 = ceil_grid(inner_top + 25.4);
             inner_bot = floor_grid(by2 - 12.7);
         }
         bounds = [bx1, by1, bx2, by2];
@@ -399,8 +403,22 @@ pub(super) fn build_block_candidate(
                 _ => col_x,
             };
             let cx = if matches!(lane, BlockLane::Input | BlockLane::Output) {
-                clamp_x_for_pins(item.spec, &item.detail, ang, edge_x, bx1, bx2)
-                    .map_err(|e| format!("{e} in '{}'. No changes saved.", resolved_title))?
+                match clamp_x_for_pins(item.spec, &item.detail, ang, edge_x, bx1, bx2) {
+                    Ok(v) => v,
+                    Err(e) if auto_placed_block => {
+                        let mut resolved = None;
+                        for _ in 0..4 {
+                            bx2 = ceil_grid(bx2 + 40.64);
+                            bounds = [bx1, by1, bx2, by2];
+                            if let Ok(v) = clamp_x_for_pins(item.spec, &item.detail, ang, edge_x, bx1, bx2) {
+                                resolved = Some(v);
+                                break;
+                            }
+                        }
+                        resolved.unwrap_or(edge_x)
+                    }
+                    Err(e) => return Err(format!("{e} in '{}'. No changes saved.", resolved_title)),
+                }
             } else {
                 clamp_x_for_pins(item.spec, &item.detail, ang, edge_x, bx1, bx2).unwrap_or(edge_x)
             };
@@ -542,8 +560,8 @@ pub(super) fn build_block_candidate(
             20.32
         };
         let total_span = rows.saturating_sub(1) as f64 * row_step;
-        if can_expand_frame && inner_top + total_span + 2.54 > active_inner_bot {
-            by2 = snap_grid(inner_top + total_span + 17.78);
+        if auto_placed_block && inner_top + total_span + 2.54 > active_inner_bot {
+            by2 = ceil_grid(inner_top + total_span + 17.78);
             active_inner_bot = floor_grid(by2 - 12.7);
             bounds = [bx1, by1, bx2, by2];
         }
@@ -638,8 +656,8 @@ pub(super) fn build_block_candidate(
                         if let Some(cx_ok) = find_clear_x(cy_try, sp_try, &occupied_other_rows) {
                             chosen_cy = cy_try;
                             chosen_sx = Some(cx_ok);
-                            if can_expand_frame && cy_try + ext.max_y + 5.08 > active_inner_bot {
-                                by2 = snap_grid(cy_try + ext.max_y + 15.24);
+                            if auto_placed_block && cy_try + ext.max_y + 5.08 > active_inner_bot {
+                                by2 = ceil_grid(cy_try + ext.max_y + 15.24);
                                 active_inner_bot = floor_grid(by2 - 12.7);
                                 bounds = [bx1, by1, bx2, by2];
                             }
@@ -648,7 +666,26 @@ pub(super) fn build_block_candidate(
                     }
                 }
             }
-            let sx = chosen_sx.ok_or_else(|| format!("{} has no clear rail track in '{}'; enlarge or split the block.", item.spec.reference, resolved_title))?;
+            let sx = match chosen_sx {
+                Some(v) => v,
+                None if auto_placed_block => {
+                    let max_y_so_far = placed_parts
+                        .iter()
+                        .map(|(_, p, _)| component_body_aabb(p).3)
+                        .fold(active_inner_bot, f64::max);
+                    chosen_cy = ceil_grid(max_y_so_far + 15.24 - ext.min_y);
+                    by2 = ceil_grid(by2.max(chosen_cy + ext.max_y + 15.24));
+                    active_inner_bot = floor_grid(by2 - 12.7);
+                    bounds = [bx1, by1, bx2, by2];
+                    snap_grid(preferred.clamp(left, right))
+                }
+                None => {
+                    return Err(format!(
+                        "{} has no clear rail track in '{}'; enlarge or split the block.",
+                        item.spec.reference, resolved_title
+                    ));
+                }
+            };
             if (chosen_cy - row_cy).abs() < 0.05 {
                 occupied.push(sx);
             }
@@ -667,29 +704,29 @@ pub(super) fn build_block_candidate(
         placed_parts.push((item.spec, p, BlockLane::TestPoint));
     }
 
-    let mut wired = wire_block_components(sch_path, sym_dir, spec, &resolved_title, bounds, can_expand_frame, &placed_parts, cross_block_nets, &mut top_items, &mut nodes)?;
-    bounds = wired.updated_bounds;
+    // Ensure every placed component's true drawn_body + pin AABB strictly fits inside
+    // bounds (matching sch_label_optimizer's containment check) BEFORE wiring and label
+    // routing so no valid block is ever rejected with "does not fit within".
+    bounds = ensure_placed_bodies_fit_bounds(
+        &mut top_items,
+        &mut placed_parts,
+        bounds,
+        can_expand_frame,
+        auto_placed_block,
+    );
 
-    let [mut bx1, mut by1, mut bx2, mut by2] = bounds;
-    if can_expand_frame {
-        for (_, comp, _) in &placed_parts {
-            let body = component_body_aabb(comp);
-            bx1 = snap_grid(bx1.min(body.0 - 5.08).max(10.16));
-            by1 = snap_grid(by1.min(body.1 - 12.7).max(10.16));
-            bx2 = snap_grid(bx2.max(body.2 + 5.08));
-            by2 = snap_grid(by2.max(body.3 + 7.62));
-        }
-        bounds = [bx1, by1, bx2, by2];
-    }
+    let mut wired = wire_block_components(sch_path, sym_dir, spec, &resolved_title, bounds, auto_placed_block || can_expand_frame, &placed_parts, cross_block_nets, &mut top_items, &mut nodes)?;
+    bounds = wired.updated_bounds;
+    let [bx1, by1, bx2, by2] = bounds;
+    let frame_resized = (bounds[0] - orig_bounds[0]).abs() > 0.01
+        || (bounds[1] - orig_bounds[1]).abs() > 0.01
+        || (bounds[2] - orig_bounds[2]).abs() > 0.01
+        || (bounds[3] - orig_bounds[3]).abs() > 0.01;
     if auto_draw_box {
         nodes.push(rect_box_sexpr(bx1, by1, bx2, by2));
         let (heading, font) = super::sch_sheet_planner::wrap_block_heading(&resolved_title, bx2 - bx1);
         nodes.push(text_sexpr(&heading, snap_127(bx1 + 3.81), snap_127(by1 + 5.08), 0.0, font));
-    } else if (bounds[0] - orig_bounds[0]).abs() > 0.01
-        || (bounds[1] - orig_bounds[1]).abs() > 0.01
-        || (bounds[2] - orig_bounds[2]).abs() > 0.01
-        || (bounds[3] - orig_bounds[3]).abs() > 0.01
-    {
+    } else if frame_resized {
         update_rect_and_heading(&mut top_items, orig_bounds, bounds, &resolved_title);
     }
 
@@ -707,7 +744,7 @@ pub(super) fn build_block_candidate(
         bounds,
         &new_refs,
         &resolved_title,
-        auto_draw_box || can_expand_frame,
+        auto_draw_box || can_expand_frame || frame_resized,
         spec.notes.iter().take(2).filter(|n| !n.trim().is_empty()).count(),
         spec.preserve_layout,
     )?;
@@ -757,4 +794,155 @@ pub(super) fn build_block_candidate(
         label_collision_refs: opt.residual_refs,
         warnings: wired.warnings,
     })
+}
+
+/// Verifies that every newly placed symbol's true drawn outline (union pin AABB) fits strictly
+/// inside the block frame margins required by `optimize_schematic_fields`.
+/// If a component protrudes past the left/top margin (e.g. when `bx1`/`by1` hits the 10.16 mm
+/// sheet margin or a preserved frame edge), shifts the placed symbols right/down on the 2.54 mm
+/// grid BEFORE wiring and expands `bx2`/`by2` outward so nothing is ever rejected.
+fn ensure_placed_bodies_fit_bounds(
+    top_items: &mut [Value],
+    placed_parts: &mut [(&DeclarativeComponentSpec, PlacedComponentInfo, BlockLane)],
+    bounds: [f64; 4],
+    can_expand_origin: bool,
+    allow_shift: bool,
+) -> [f64; 4] {
+    if placed_parts.is_empty() {
+        return bounds;
+    }
+    let [mut bx1, mut by1, mut bx2, mut by2] = bounds;
+    let new_refs: BTreeSet<String> = placed_parts
+        .iter()
+        .map(|(_, c, _)| c.reference.clone())
+        .collect();
+
+    let (mut min_x, mut min_y, mut max_x, mut max_y) =
+        (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    {
+        let mut lib_drawings: HashMap<&str, &Value> = HashMap::new();
+        for node in top_items.iter() {
+            if head_name(node) == Some("lib_symbols") {
+                if let Some(children) = list_items(node) {
+                    for sym in children.into_iter().skip(1) {
+                        if head_name(sym) == Some("symbol") {
+                            if let Some(id) = arg_str(sym, 1) {
+                                lib_drawings.insert(id, sym);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut sym_meta: HashMap<String, (u32, Option<String>)> = HashMap::new();
+        for node in top_items.iter() {
+            if head_name(node) == Some("symbol") {
+                if let Some(r) = get_prop_str(node, "Reference") {
+                    if new_refs.contains(&r) {
+                        let unit = find_child(node, "unit")
+                            .and_then(|u| nth_val(u, 1))
+                            .and_then(as_f64)
+                            .unwrap_or(1.0) as u32;
+                        let mirror = find_child(node, "mirror")
+                            .and_then(|m| nth_val(m, 1))
+                            .and_then(Value::as_symbol)
+                            .map(str::to_string);
+                        sym_meta.insert(r, (unit, mirror));
+                    }
+                }
+            }
+        }
+        for (_, comp, _) in placed_parts.iter() {
+            let (a0, a1, a2, a3) = component_body_aabb(comp);
+            let (mut c_min_x, mut c_min_y, mut c_max_x, mut c_max_y) = (a0, a1, a2, a3);
+            let (unit, mirror) = sym_meta
+                .get(&comp.reference)
+                .map(|(u, m)| (*u, m.as_deref()))
+                .unwrap_or((1, None));
+            if let Some(sym) = lib_drawings.get(comp.lib_id.as_str()) {
+                if let Some(db) = drawn_body(sym, unit, comp.x, comp.y, comp.angle, mirror) {
+                    c_min_x = c_min_x.min(db.min_x);
+                    c_min_y = c_min_y.min(db.min_y);
+                    c_max_x = c_max_x.max(db.max_x);
+                    c_max_y = c_max_y.max(db.max_y);
+                }
+            }
+            min_x = min_x.min(c_min_x);
+            min_y = min_y.min(c_min_y);
+            max_x = max_x.max(c_max_x);
+            max_y = max_y.max(c_max_y);
+        }
+    }
+
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return bounds;
+    }
+
+    // Matches sch_label_optimizer.rs: clearance 0.65 + (left + 2.54, top + 10.16, right - 2.54, bottom - 5.08)
+    let mut shift_dx = 0.0_f64;
+    let mut shift_dy = 0.0_f64;
+
+    if min_x < bx1 + 3.81 {
+        if can_expand_origin {
+            let expanded_left = floor_grid(min_x - 5.08).max(10.16);
+            if expanded_left < bx1 {
+                bx1 = expanded_left;
+            }
+        }
+        if min_x < bx1 + 3.81 && allow_shift {
+            shift_dx = ceil_grid((bx1 + 5.08) - min_x);
+        } else if min_x < bx1 + 3.81 {
+            let expanded_left = floor_grid(min_x - 5.08).max(2.54);
+            if expanded_left < bx1 {
+                bx1 = expanded_left;
+            }
+        }
+    }
+
+    if min_y < by1 + 11.43 {
+        if can_expand_origin {
+            let expanded_top = floor_grid(min_y - 12.7).max(10.16);
+            if expanded_top < by1 {
+                by1 = expanded_top;
+            }
+        }
+        if min_y < by1 + 11.43 && allow_shift {
+            shift_dy = ceil_grid((by1 + 12.7) - min_y);
+        } else if min_y < by1 + 11.43 {
+            let expanded_top = floor_grid(min_y - 12.7).max(2.54);
+            if expanded_top < by1 {
+                by1 = expanded_top;
+            }
+        }
+    }
+
+    if shift_dx.abs() > 0.01 || shift_dy.abs() > 0.01 {
+        for node in top_items.iter_mut() {
+            if head_name(node) == Some("symbol") {
+                if let Some(r) = get_prop_str(node, "Reference") {
+                    if new_refs.contains(&r) {
+                        *node = shift_symbol(node, shift_dx, shift_dy);
+                    }
+                }
+            }
+        }
+        for (_, comp, _) in placed_parts.iter_mut() {
+            comp.x = snap_127(comp.x + shift_dx);
+            comp.y = snap_127(comp.y + shift_dy);
+            for pin in &mut comp.pins {
+                pin.x = snap_127(pin.x + shift_dx);
+                pin.y = snap_127(pin.y + shift_dy);
+            }
+        }
+        max_x += shift_dx;
+        max_y += shift_dy;
+    }
+
+    if max_x > bx2 - 3.81 {
+        bx2 = ceil_grid(max_x + 5.08);
+    }
+    if max_y > by2 - 6.35 {
+        by2 = ceil_grid(max_y + 7.62);
+    }
+    [bx1, by1, bx2, by2]
 }

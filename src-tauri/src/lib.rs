@@ -282,6 +282,8 @@ pub fn run() {
             studio_commands::join_paths,
             studio_commands::read_file_smart,
             studio_commands::get_file_read_metadata,
+            studio_commands::grep_search_structured,
+            studio_commands::grep_search_v2,
             studio_commands::open_file_external,
             studio_commands::ping,
             studio_commands::get_system_info,
