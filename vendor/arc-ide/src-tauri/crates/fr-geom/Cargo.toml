@@ -1,0 +1,13 @@
+[package]
+name = "fr-geom"
+description = "Faithful Rust port of the Freerouting planar geometry package (app.freerouting.geometry.planar)"
+edition = "2021"
+license = "GPL-3.0-or-later"
+version = "0.1.14"
+
+[dependencies]
+libm = "0.2"
+log = "0.4"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"

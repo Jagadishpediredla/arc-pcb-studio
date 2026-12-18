@@ -3,10 +3,15 @@ export default {
     content: [
         "./index.html",
         "./src/**/*.{js,ts,jsx,tsx}",
-        "../arc-ide/src/components/ecad/**/*.{js,ts,jsx,tsx}",
-        "../arc-ide/src/components/CircuitRenderer/**/*.{js,ts,jsx,tsx}",
-        "../arc-ide/src/components/Chat/**/*.{js,ts,jsx,tsx}",
-        "../arc-ide/src/components/Common/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/ecad/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/CircuitRenderer/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/Chat/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/SplashScreen.tsx",
+        "./vendor/arc-ide/src/components/Modals/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/Tools/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/Header/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/Editor/**/*.{js,ts,jsx,tsx}",
+        "./vendor/arc-ide/src/components/Common/**/*.{js,ts,jsx,tsx}",
     ],
     darkMode: 'class',
     theme: {
@@ -84,6 +89,7 @@ export default {
             },
             fontFamily: {
                 spacex: [
+                    "SpaceX",
                     "Inter",
                     "-apple-system",
                     "BlinkMacSystemFont",

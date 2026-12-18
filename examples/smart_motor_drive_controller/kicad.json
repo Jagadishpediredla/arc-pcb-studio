@@ -1,0 +1,1512 @@
+{
+  "$schema": "arc-kicad-v2",
+  "project": "smart_motor_drive_controller",
+  "title": "6-Channel Smart Motor & Actuator Drive Controller",
+  "paper": "A2",
+  "sch_file": "smart_motor_drive_controller.kicad_sch",
+  "blocks": [
+    {
+      "id": "blk_1_pwr_in",
+      "title": "1. 24V Power Entry & Current Monitor",
+      "row": 1,
+      "weight": 1.2,
+      "power_flags": [
+        "+24V",
+        "GND"
+      ],
+      "components": [
+        {
+          "ref": "J1",
+          "id": "6cb9ef61-58d8-44d9-a15f-4c8493a80217",
+          "lib": "Connector_Generic:Conn_01x02",
+          "val": "PWR_24V_IN",
+          "fp": "TerminalBlock:TerminalBlock_bornier-2_P5.08mm",
+          "role": "input",
+          "pins": {
+            "1": "+24V_RAW",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "F1",
+          "id": "f6e2cead-e5ca-425b-b95f-88814700a3cf",
+          "lib": "Device:Fuse",
+          "val": "10A",
+          "fp": "Fuse:Fuse_1206_3216Metric",
+          "role": "input_series",
+          "pins": {
+            "1": "+24V_RAW",
+            "2": "+24V_FUSED"
+          }
+        },
+        {
+          "ref": "D1",
+          "id": "ef7031fd-b6d6-4f7a-909b-cfb746856524",
+          "lib": "Device:D_TVS",
+          "val": "SMBJ24A",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V_FUSED",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C1",
+          "id": "9eb963f9-eb25-42c4-b279-cabcd88072e6",
+          "lib": "Device:C",
+          "val": "22uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V_FUSED",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R1",
+          "id": "4e0fd8b6-f644-4170-a2a9-9769bcde16c7",
+          "lib": "Device:R",
+          "val": "0.01",
+          "fp": "Resistor_SMD:R_1206_3216Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V_FUSED",
+            "2": "+24V"
+          }
+        },
+        {
+          "ref": "U1",
+          "id": "9dd8c6c4-b131-43ba-ba7c-82415bd0de4d",
+          "lib": "Sensor_Energy:INA219AxD",
+          "val": "INA219",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "I2C1_SDA",
+            "2": "I2C1_SCL",
+            "3": "GND",
+            "4": "+3V3",
+            "5": "+3V3",
+            "6": "+24V_FUSED",
+            "7": "+24V",
+            "8": "GND"
+          }
+        },
+        {
+          "ref": "C2",
+          "id": "2d1fe94a-3918-4d5f-877d-04c4ee48c01a",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_2_buck5v",
+      "title": "2. 24V-to-5V Switching Buck",
+      "row": 1,
+      "weight": 1.3,
+      "components": [
+        {
+          "ref": "U2",
+          "id": "7dbb2452-c03a-4074-b1fb-2c424036d020",
+          "lib": "Regulator_Switching:TPS5430DDA",
+          "val": "TPS5430",
+          "fp": "Package_SO:TI_SO-PowerPAD-8_ThermalVias",
+          "role": "main_ic",
+          "pins": {
+            "1": "BUCK5_BOOT",
+            "2": "NC",
+            "3": "NC",
+            "4": "BUCK5_FB",
+            "5": "+24V",
+            "6": "GND",
+            "7": "+24V",
+            "8": "BUCK5_PH",
+            "9": "GND"
+          }
+        },
+        {
+          "ref": "C3",
+          "id": "f1c76003-191b-4ac3-b64c-4768a94ff717",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C4",
+          "id": "88a7b7e4-71e6-4aad-b6ed-e4ccfc65390d",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C5",
+          "id": "cafb3038-f574-4928-b897-2f5b7b7b5df5",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BUCK5_BOOT",
+            "2": "BUCK5_PH"
+          }
+        },
+        {
+          "ref": "D2",
+          "id": "64c570cf-f73e-4b99-8c93-573da7881086",
+          "lib": "Device:D_Schottky",
+          "val": "B540C",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "BUCK5_PH",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "L1",
+          "id": "5367b4e9-2773-4959-a18c-6a6638ad6ac1",
+          "lib": "Device:L",
+          "val": "22uH",
+          "fp": "Inductor_SMD:L_Bourns-SRN4018",
+          "role": "series",
+          "pins": {
+            "1": "BUCK5_PH",
+            "2": "+5V"
+          }
+        },
+        {
+          "ref": "C6",
+          "id": "a55f0732-3012-4823-be24-10e229ae12e6",
+          "lib": "Device:C",
+          "val": "22uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C7",
+          "id": "108b81ce-46cf-43f3-aa73-7f3d6db156eb",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R2",
+          "id": "5a7464df-d86f-41fa-8314-4b24927d92b0",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+5V",
+            "2": "BUCK5_FB"
+          }
+        },
+        {
+          "ref": "R3",
+          "id": "a78c8622-aba4-4daf-bb7e-75b3cc19106d",
+          "lib": "Device:R",
+          "val": "3.24k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "BUCK5_FB",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_3_ldo_sens",
+      "title": "3. 3.3V LDO & Thermal Protection",
+      "row": 1,
+      "weight": 1.1,
+      "components": [
+        {
+          "ref": "U3",
+          "id": "406b589e-4c2e-4b7b-82b9-22efa045fe02",
+          "lib": "Regulator_Linear:AP2112K-3.3",
+          "val": "AP2112K-3.3",
+          "fp": "Package_TO_SOT_SMD:SOT-23-5",
+          "role": "main_ic",
+          "pins": {
+            "1": "+5V",
+            "2": "GND",
+            "3": "+5V",
+            "4": "NC",
+            "5": "+3V3"
+          }
+        },
+        {
+          "ref": "C8",
+          "id": "f09e735d-b750-4159-953b-64d4bcf88b49",
+          "lib": "Device:C",
+          "val": "1uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C9",
+          "id": "0cb223ed-e1a0-46dd-af4f-804a5cb41e89",
+          "lib": "Device:C",
+          "val": "10uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C10",
+          "id": "71574fdb-4619-4bc8-8fb6-4e0aea6dcd2f",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R4",
+          "id": "7f9b4706-b285-479c-b9e5-772b3827a3f3",
+          "lib": "Device:R",
+          "val": "4.7k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "I2C1_SDA"
+          }
+        },
+        {
+          "ref": "R5",
+          "id": "a1c4abd8-9299-4f20-9b54-b123380ec942",
+          "lib": "Device:R",
+          "val": "4.7k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "I2C1_SCL"
+          }
+        },
+        {
+          "ref": "U4",
+          "id": "8c68efd8-683b-4d46-bdd7-40c08a5a8159",
+          "lib": "Sensor_Temperature:DS1621",
+          "val": "DS1621",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "I2C1_SDA",
+            "2": "I2C1_SCL",
+            "3": "TEMP_ALERT",
+            "4": "GND",
+            "5": "GND",
+            "6": "GND",
+            "7": "GND",
+            "8": "+3V3"
+          }
+        },
+        {
+          "ref": "C11",
+          "id": "931c3e01-3665-4763-bee8-d9988d63f2f8",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_4_mcu",
+      "title": "4. STM32F411 Motor Control MCU",
+      "row": 2,
+      "weight": 1.6,
+      "components": [
+        {
+          "ref": "U5",
+          "id": "5d6250a3-b243-4e0e-ba9b-a493b151c377",
+          "lib": "MCU_ST_STM32F4:STM32F411CEUx",
+          "val": "STM32F411CEU6",
+          "fp": "Package_DFN_QFN:QFN-48-1EP_7x7mm_P0.5mm_EP5.6x5.6mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "+3V3",
+            "10": "RS485_TX",
+            "11": "RS485_RX",
+            "12": "RS485_DE",
+            "13": "TEMP_ALERT",
+            "14": "BTN2_IN",
+            "15": "CH1_PWM",
+            "16": "CH2_PWM",
+            "17": "CH3_PWM",
+            "18": "CH4_PWM",
+            "19": "CH5_PWM",
+            "20": "CH6_PWM",
+            "21": "BTN1_IN",
+            "22": "STM_VCAP1",
+            "23": "GND",
+            "24": "+3V3",
+            "25": "BTN3_IN",
+            "26": "BTN4_IN",
+            "28": "BUZZER_CTRL",
+            "29": "LED1_DRV",
+            "30": "LED2_DRV",
+            "31": "LED3_DRV",
+            "32": "LED4_DRV",
+            "34": "MCU_SWDIO",
+            "35": "GND",
+            "36": "+3V3",
+            "37": "MCU_SWCLK",
+            "42": "I2C1_SCL",
+            "43": "I2C1_SDA",
+            "44": "MCU_BOOT0",
+            "47": "GND",
+            "48": "+3V3",
+            "49": "GND",
+            "5": "MCU_OSC_IN",
+            "6": "MCU_OSC_OUT",
+            "7": "MCU_NRST",
+            "8": "GND",
+            "9": "+3V3"
+          }
+        },
+        {
+          "ref": "C12",
+          "id": "647e2342-0850-49a4-8430-049c73194faa",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C13",
+          "id": "e9e204ba-d3e9-4361-a8d2-01fca0257447",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C14",
+          "id": "d23783d6-b101-4b55-904e-4228099ad638",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C15",
+          "id": "0f5bffe8-46be-4df9-9319-0464d35935a9",
+          "lib": "Device:C",
+          "val": "4.7uF",
+          "fp": "Capacitor_SMD:C_0805_2012Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Y1",
+          "id": "9a78e1cf-d48c-4d21-8265-d2aae9c4bc0a",
+          "lib": "Device:Crystal",
+          "val": "8MHz",
+          "fp": "Crystal:Crystal_SMD_3215-2Pin_3.2x1.5mm",
+          "role": "series",
+          "pins": {
+            "1": "MCU_OSC_IN",
+            "2": "MCU_OSC_OUT"
+          }
+        },
+        {
+          "ref": "C16",
+          "id": "d5c25274-4fa9-4a81-b1c2-dd9db4d2775b",
+          "lib": "Device:C",
+          "val": "12pF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "MCU_OSC_IN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "C17",
+          "id": "05b21069-fe00-4d3c-817d-269a05298e80",
+          "lib": "Device:C",
+          "val": "12pF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "MCU_OSC_OUT",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R6",
+          "id": "7f046f61-63a1-4fdb-b53d-6e28d4d1e958",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "MCU_NRST"
+          }
+        },
+        {
+          "ref": "C18",
+          "id": "edb5d8a8-b88d-42be-a311-3f90a1a7dfb5",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "MCU_NRST",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R7",
+          "id": "79a470f4-935f-44aa-bbbf-46ff4d27dc54",
+          "lib": "Device:R",
+          "val": "100k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "MCU_BOOT0",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "J2",
+          "id": "ce2bb442-f3c5-4d51-9c5c-82f881c30ba4",
+          "lib": "Connector_Generic:Conn_01x04",
+          "val": "SWD_MCU",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+          "role": "output",
+          "pins": {
+            "1": "+3V3",
+            "2": "MCU_SWDIO",
+            "3": "MCU_SWCLK",
+            "4": "GND"
+          }
+        },
+        {
+          "ref": "C24",
+          "id": "3111952a-0184-40c5-a8ca-407138e31bc7",
+          "lib": "Device:C",
+          "val": "4.7uF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "vcap",
+          "pins": {
+            "1": "STM_VCAP1",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_5_rs485",
+      "title": "5. RS-485 Fieldbus Transceiver",
+      "row": 2,
+      "weight": 1.15,
+      "components": [
+        {
+          "ref": "U6",
+          "id": "4ecf9ae3-89b6-4de4-b2cc-24eec9267f27",
+          "lib": "Interface_UART:MAX3485",
+          "val": "MAX3485",
+          "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+          "role": "main_ic",
+          "pins": {
+            "1": "RS485_RX",
+            "2": "RS485_DE",
+            "3": "RS485_DE",
+            "4": "RS485_TX",
+            "5": "GND",
+            "6": "BUS1_A_INT",
+            "7": "BUS1_B_INT",
+            "8": "+3V3"
+          }
+        },
+        {
+          "ref": "C19",
+          "id": "07ec5692-70be-4d54-b049-cbab884c7f48",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "+3V3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R8",
+          "id": "0a5408f3-48ae-4ba5-89e2-f51502576af1",
+          "lib": "Device:R",
+          "val": "10",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BUS1_A_INT",
+            "2": "BUS1_A"
+          }
+        },
+        {
+          "ref": "R9",
+          "id": "2f86213d-5059-4e1e-8ee4-4be4470e232e",
+          "lib": "Device:R",
+          "val": "10",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BUS1_B_INT",
+            "2": "BUS1_B"
+          }
+        },
+        {
+          "ref": "R10",
+          "id": "55499b4b-1a5b-44a9-a045-9350bed5a056",
+          "lib": "Device:R",
+          "val": "120",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BUS1_A",
+            "2": "BUS1_B"
+          }
+        },
+        {
+          "ref": "R11",
+          "id": "a9bb904d-9e3a-4a41-a556-0391208aed6e",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "BUS1_A"
+          }
+        },
+        {
+          "ref": "R12",
+          "id": "3adfac22-07ae-497f-b4fe-989bcf136893",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "BUS1_B",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "D3",
+          "id": "83a50e14-612b-4506-8852-3e35a08a3678",
+          "lib": "Device:D_TVS",
+          "val": "SMBJ6.5A",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "BUS1_A",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "D4",
+          "id": "2ad1bf62-6955-4cf7-9fc7-6f62f06ea9f5",
+          "lib": "Device:D_TVS",
+          "val": "SMBJ6.5A",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "BUS1_B",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "J3",
+          "id": "2aa60c9c-a0d3-491a-923f-4c851f61e780",
+          "lib": "Connector_Generic:Conn_01x04",
+          "val": "RS485_BUS1",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+          "role": "output",
+          "pins": {
+            "1": "+3V3",
+            "2": "BUS1_A",
+            "3": "BUS1_B",
+            "4": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_6_mosfet_drv",
+      "title": "6. 6-Channel High-Current MOSFET Drivers & Buzzer",
+      "row": 3,
+      "weight": 1.8,
+      "components": [
+        {
+          "ref": "R13",
+          "id": "e9e47f2e-efa2-47f9-bb8b-784c1c59769b",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH1_PWM",
+            "2": "DRV1_G"
+          }
+        },
+        {
+          "ref": "R14",
+          "id": "5e0ac9a7-1b87-45a4-88c5-ce237ac36669",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV1_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q1",
+          "id": "d285833e-779b-4a13-8e70-89b77cd061fc",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV1_G",
+            "2": "DRV_OUT1",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D5",
+          "id": "581b3862-2471-4b6d-8a7a-83f0a1582480",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT1"
+          }
+        },
+        {
+          "ref": "R15",
+          "id": "361a19d6-f616-4d43-97a5-3429211d1ff3",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV1_LEDR"
+          }
+        },
+        {
+          "ref": "D6",
+          "id": "93256364-004b-4cc5-8e96-6803affef9a1",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT1",
+            "2": "DRV1_LEDR"
+          }
+        },
+        {
+          "ref": "R16",
+          "id": "1dc5b8cf-a902-4548-bbee-31d3af2f17e5",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH2_PWM",
+            "2": "DRV2_G"
+          }
+        },
+        {
+          "ref": "R17",
+          "id": "3af1a74c-9268-4182-8094-0781db4076d8",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV2_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q2",
+          "id": "33de1e16-f592-4865-81cf-81b25fac6f1e",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV2_G",
+            "2": "DRV_OUT2",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D7",
+          "id": "3b13dbee-35ee-4fe6-960b-5415d7811e72",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT2"
+          }
+        },
+        {
+          "ref": "R18",
+          "id": "12452721-7f9d-4d7a-9311-0fa83e234dc0",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV2_LEDR"
+          }
+        },
+        {
+          "ref": "D8",
+          "id": "82b0625a-7ae2-4f94-99b9-97dc1e5261ab",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT2",
+            "2": "DRV2_LEDR"
+          }
+        },
+        {
+          "ref": "R19",
+          "id": "af3af5ef-6cf9-4614-a2a4-5eb6af9c1819",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH3_PWM",
+            "2": "DRV3_G"
+          }
+        },
+        {
+          "ref": "R20",
+          "id": "01af256d-dca8-4c79-a087-9ad7c381b6fd",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV3_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q3",
+          "id": "ae471cc5-514a-43c9-b407-c55401391613",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV3_G",
+            "2": "DRV_OUT3",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D9",
+          "id": "28cfdf0a-1d67-41d4-8c21-54f79f4ab088",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT3"
+          }
+        },
+        {
+          "ref": "R21",
+          "id": "e048357c-c7c7-43d3-9227-1340e0927bfe",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV3_LEDR"
+          }
+        },
+        {
+          "ref": "D10",
+          "id": "5c5399ef-a98f-4eab-a8e8-1dd5e29b4fd0",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT3",
+            "2": "DRV3_LEDR"
+          }
+        },
+        {
+          "ref": "R22",
+          "id": "aa79064c-9dfc-421f-b08c-42bae0dade38",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH4_PWM",
+            "2": "DRV4_G"
+          }
+        },
+        {
+          "ref": "R23",
+          "id": "d8b0de04-0113-47f9-aea3-150071b3fd42",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV4_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q4",
+          "id": "dc1278bd-4047-4412-908b-d0c1fe6491eb",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV4_G",
+            "2": "DRV_OUT4",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D11",
+          "id": "23c3264f-fa6a-4117-8f4c-9d2c24b9f936",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT4"
+          }
+        },
+        {
+          "ref": "R24",
+          "id": "5c5c843f-bcb1-4bf1-94a4-d4f81ea13e8f",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV4_LEDR"
+          }
+        },
+        {
+          "ref": "D12",
+          "id": "e9693357-3265-4e87-9007-765594607f46",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT4",
+            "2": "DRV4_LEDR"
+          }
+        },
+        {
+          "ref": "R25",
+          "id": "0548c434-5831-468b-a666-415cb8808669",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH5_PWM",
+            "2": "DRV5_G"
+          }
+        },
+        {
+          "ref": "R26",
+          "id": "c3c9ea2c-1294-40c9-9d4c-e56b229c124b",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV5_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q5",
+          "id": "29ac3fcb-f035-4c50-bd7b-b4f07aae1c9c",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV5_G",
+            "2": "DRV_OUT5",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D13",
+          "id": "042fbdd2-ba84-43f2-80f2-8d9b8f2f4ab0",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT5"
+          }
+        },
+        {
+          "ref": "R27",
+          "id": "8c3225f2-5c3c-44bb-9d31-117b488a5754",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV5_LEDR"
+          }
+        },
+        {
+          "ref": "D14",
+          "id": "651bf800-b850-4e95-995e-bd6192642695",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT5",
+            "2": "DRV5_LEDR"
+          }
+        },
+        {
+          "ref": "R28",
+          "id": "baedeed6-d4b7-4ad1-8995-94cc68d45913",
+          "lib": "Device:R",
+          "val": "100",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "CH6_PWM",
+            "2": "DRV6_G"
+          }
+        },
+        {
+          "ref": "R29",
+          "id": "c37d3282-b491-46a5-a1ac-e9bb743d42eb",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pulldown",
+          "pins": {
+            "1": "DRV6_G",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "Q6",
+          "id": "05981f8f-5af0-4001-94a8-5272871afab3",
+          "lib": "Transistor_FET:Q_NMOS_GDS",
+          "val": "AO3400A",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "DRV6_G",
+            "2": "DRV_OUT6",
+            "3": "GND"
+          }
+        },
+        {
+          "ref": "D15",
+          "id": "e5de418a-2368-4e21-b036-2252e6065759",
+          "lib": "Device:D_Schottky",
+          "val": "SS14",
+          "fp": "Diode_SMD:D_SMA",
+          "role": "shunt",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV_OUT6"
+          }
+        },
+        {
+          "ref": "R30",
+          "id": "6a60c748-1dc9-4345-bff2-2f9ffa54943b",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "+24V",
+            "2": "DRV6_LEDR"
+          }
+        },
+        {
+          "ref": "D16",
+          "id": "01441b3b-facf-4d78-836b-fef1fe0ca786",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "DRV_OUT6",
+            "2": "DRV6_LEDR"
+          }
+        },
+        {
+          "ref": "J4",
+          "id": "d585fd38-4d63-4211-b4f0-ffd5a17469d5",
+          "lib": "Connector_Generic:Conn_01x06",
+          "val": "MOTOR_OUT_BANK",
+          "fp": "Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical",
+          "role": "output",
+          "pins": {
+            "1": "DRV_OUT1",
+            "2": "DRV_OUT2",
+            "3": "DRV_OUT3",
+            "4": "DRV_OUT4",
+            "5": "DRV_OUT5",
+            "6": "DRV_OUT6"
+          }
+        },
+        {
+          "ref": "R31",
+          "id": "6aaec13e-e682-43f0-9076-1e0c6737ba31",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "BUZZER_CTRL",
+            "2": "BUZZER_CTRL_B"
+          }
+        },
+        {
+          "ref": "Q7",
+          "id": "aa03230c-9776-4440-a9e3-86da38e6c3a2",
+          "lib": "Transistor_BJT:BC847",
+          "val": "BC847",
+          "fp": "Package_TO_SOT_SMD:SOT-23",
+          "role": "main_ic",
+          "pins": {
+            "1": "BUZZER_CTRL_B",
+            "2": "GND",
+            "3": "BUZZER_CTRL_NEG"
+          }
+        },
+        {
+          "ref": "BZ1",
+          "id": "9660c3e4-a5df-4ad7-b97d-e2fd0eaf38e9",
+          "lib": "Device:Buzzer",
+          "val": "Buzzer_5V",
+          "fp": "Buzzer_Beeper:Buzzer_12x9.5RM7.6",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "BUZZER_CTRL_NEG"
+          }
+        },
+        {
+          "ref": "D17",
+          "id": "1394e1c7-b880-401a-938e-a5ce7b69936e",
+          "lib": "Device:D",
+          "val": "1N4148",
+          "fp": "Diode_SMD:D_SOD-123",
+          "role": "shunt",
+          "pins": {
+            "1": "+5V",
+            "2": "BUZZER_CTRL_NEG"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_7_ui_btns",
+      "title": "7. User Control Buttons",
+      "row": 3,
+      "weight": 1.0,
+      "components": [
+        {
+          "ref": "SW1",
+          "id": "93c9281e-83a4-4f18-bf45-f928f6ca3593",
+          "lib": "Switch:SW_Push",
+          "val": "BTN1",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "role": "input",
+          "pins": {
+            "1": "blk_7_ui_btns_SW1",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R32",
+          "id": "18f02e32-f1ea-496c-80d3-94b9d7734ac5",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "blk_7_ui_btns_SW1"
+          }
+        },
+        {
+          "ref": "R33",
+          "id": "500356b0-94cb-4e3a-b42b-c6b9820821a9",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "blk_7_ui_btns_SW1",
+            "2": "BTN1_IN"
+          }
+        },
+        {
+          "ref": "C20",
+          "id": "0cf2dffb-de58-4a20-8330-ba096ecfe77e",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BTN1_IN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW2",
+          "id": "d429a0d7-dbc9-4e2c-a9e6-46a337a7df45",
+          "lib": "Switch:SW_Push",
+          "val": "BTN2",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "role": "input",
+          "pins": {
+            "1": "blk_7_ui_btns_SW2",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R34",
+          "id": "3be95735-b100-40bd-bd5d-d8c24a90061a",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "blk_7_ui_btns_SW2"
+          }
+        },
+        {
+          "ref": "R35",
+          "id": "7cf127d8-dc03-4d2c-9554-927077c770f3",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "blk_7_ui_btns_SW2",
+            "2": "BTN2_IN"
+          }
+        },
+        {
+          "ref": "C21",
+          "id": "2acde25e-19b6-4f51-b37c-61ff180345d2",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BTN2_IN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW3",
+          "id": "e77405e0-36c6-4053-91f9-21b7ab48b024",
+          "lib": "Switch:SW_Push",
+          "val": "BTN3",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "role": "input",
+          "pins": {
+            "1": "blk_7_ui_btns_SW3",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R36",
+          "id": "b92cb3d6-a184-4bac-80b9-5e582d0d7232",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "blk_7_ui_btns_SW3"
+          }
+        },
+        {
+          "ref": "R37",
+          "id": "d4040380-b276-45b8-9137-883d4bc27f95",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "blk_7_ui_btns_SW3",
+            "2": "BTN3_IN"
+          }
+        },
+        {
+          "ref": "C22",
+          "id": "70b93c24-f49a-4696-a975-0af5fd59dea9",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BTN3_IN",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "SW4",
+          "id": "4c458f2d-5be3-4f7e-ab89-0fddd2255a27",
+          "lib": "Switch:SW_Push",
+          "val": "BTN4",
+          "fp": "Button_Switch_SMD:SW_SPST_TL3342",
+          "role": "input",
+          "pins": {
+            "1": "blk_7_ui_btns_SW4",
+            "2": "GND"
+          }
+        },
+        {
+          "ref": "R38",
+          "id": "5520d7ad-0aaf-4307-8eb5-37e9cef7815c",
+          "lib": "Device:R",
+          "val": "10k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "pullup",
+          "pins": {
+            "1": "+3V3",
+            "2": "blk_7_ui_btns_SW4"
+          }
+        },
+        {
+          "ref": "R39",
+          "id": "e7581b26-61b6-4df8-bf05-fab37cf33feb",
+          "lib": "Device:R",
+          "val": "1k",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "blk_7_ui_btns_SW4",
+            "2": "BTN4_IN"
+          }
+        },
+        {
+          "ref": "C23",
+          "id": "1825d5e8-4508-46a7-b3d8-a5043a0f1b9a",
+          "lib": "Device:C",
+          "val": "100nF",
+          "fp": "Capacitor_SMD:C_0603_1608Metric",
+          "role": "shunt",
+          "pins": {
+            "1": "BTN4_IN",
+            "2": "GND"
+          }
+        }
+      ]
+    },
+    {
+      "id": "blk_8_ui_leds",
+      "title": "8. Diagnostic Status LED Array",
+      "row": 3,
+      "weight": 0.9,
+      "components": [
+        {
+          "ref": "R40",
+          "id": "7820f021-0b71-41fd-8942-a5589b54a082",
+          "lib": "Device:R",
+          "val": "470",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "LED1_DRV",
+            "2": "blk_8_ui_leds_L1_A"
+          }
+        },
+        {
+          "ref": "D18",
+          "id": "02539c96-22e9-4e8c-9b01-b4a9f1bd6ce8",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "GND",
+            "2": "blk_8_ui_leds_L1_A"
+          }
+        },
+        {
+          "ref": "R41",
+          "id": "b025f93a-dc73-4be0-8af2-2a0d5e9051e4",
+          "lib": "Device:R",
+          "val": "470",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "LED2_DRV",
+            "2": "blk_8_ui_leds_L2_A"
+          }
+        },
+        {
+          "ref": "D19",
+          "id": "adec61eb-07eb-476b-a078-622b9e4361e3",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "GND",
+            "2": "blk_8_ui_leds_L2_A"
+          }
+        },
+        {
+          "ref": "R42",
+          "id": "2128aef1-bc44-4239-80df-d9e75fe1f274",
+          "lib": "Device:R",
+          "val": "470",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "LED3_DRV",
+            "2": "blk_8_ui_leds_L3_A"
+          }
+        },
+        {
+          "ref": "D20",
+          "id": "f69025ff-cf04-4868-a11b-ece50ac9d32f",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "GND",
+            "2": "blk_8_ui_leds_L3_A"
+          }
+        },
+        {
+          "ref": "R43",
+          "id": "b9c2a218-b06b-4149-a4f4-10032f291257",
+          "lib": "Device:R",
+          "val": "470",
+          "fp": "Resistor_SMD:R_0603_1608Metric",
+          "role": "series",
+          "pins": {
+            "1": "LED4_DRV",
+            "2": "blk_8_ui_leds_L4_A"
+          }
+        },
+        {
+          "ref": "D21",
+          "id": "9add7dc0-240a-4278-9837-ff22fb663a79",
+          "lib": "Device:LED",
+          "val": "GREEN",
+          "fp": "LED_SMD:LED_0603_1608Metric",
+          "role": "led_indicator",
+          "pins": {
+            "1": "GND",
+            "2": "blk_8_ui_leds_L4_A"
+          }
+        }
+      ]
+    }
+  ]
+}

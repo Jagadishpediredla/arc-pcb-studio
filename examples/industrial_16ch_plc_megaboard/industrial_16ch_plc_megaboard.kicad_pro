@@ -1,0 +1,289 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.2,
+        "min_microvia_diameter": 0.2,
+        "min_microvia_drill": 0.1,
+        "min_track_width": 0.2,
+        "min_via_diameter": 0.6,
+        "min_via_drill": 0.3
+      }
+    }
+  },
+  "meta": {
+    "filename": "industrial_16ch_plc_megaboard.kicad_pro",
+    "version": 3
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "bus_width": 12,
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "Default",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 2147483647,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.2,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.6,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "Power_Rail",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 2147483647,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.6,
+        "via_diameter": 0.7,
+        "via_drill": 0.35,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "clearance": 0.25,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.8,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "Power_HighCurrent",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 2147483647,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.8,
+        "via_diameter": 0.8,
+        "via_drill": 0.4,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "clearance": 0.2,
+        "diff_pair_gap": 0.16,
+        "diff_pair_via_gap": 0.16,
+        "diff_pair_width": 0.24,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "USB_Diff_90R",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 2147483647,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.24,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "clearance": 1.5,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.4,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "High_Voltage_Creepage",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 2147483647,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.4,
+        "via_diameter": 0.8,
+        "via_drill": 0.4,
+        "wire_width": 6
+      }
+    ],
+    "meta": {
+      "version": 4
+    },
+    "netclass_patterns": [
+      {
+        "netclass": "High_Voltage_Creepage",
+        "pattern": "*HV*"
+      },
+      {
+        "netclass": "High_Voltage_Creepage",
+        "pattern": "*MAINS*"
+      },
+      {
+        "netclass": "High_Voltage_Creepage",
+        "pattern": "*HT*"
+      },
+      {
+        "netclass": "High_Voltage_Creepage",
+        "pattern": "*AC_L*"
+      },
+      {
+        "netclass": "High_Voltage_Creepage",
+        "pattern": "*AC_N*"
+      },
+      {
+        "netclass": "USB_Diff_90R",
+        "pattern": "*USB_D*"
+      },
+      {
+        "netclass": "USB_Diff_90R",
+        "pattern": "*DP*"
+      },
+      {
+        "netclass": "USB_Diff_90R",
+        "pattern": "*DM*"
+      },
+      {
+        "netclass": "USB_Diff_90R",
+        "pattern": "*D+"
+      },
+      {
+        "netclass": "USB_Diff_90R",
+        "pattern": "*D-"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "BUCK_SW"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "*SW_NODE*"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "*MOTOR*"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "*HEATER*"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "+24V"
+      },
+      {
+        "netclass": "Power_HighCurrent",
+        "pattern": "*24V*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "GND"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "AGND"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "DGND"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "PGND"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VSS"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+1V8"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+3V3"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+3.3V"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+5V"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+5.0V"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "+12V"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*3V3*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*5V*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*12V*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VBUS"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*VBUS*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VBAT"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*VBAT*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VIN"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VSYS"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VCC"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*VCC*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "VDD*"
+      },
+      {
+        "netclass": "Power_Rail",
+        "pattern": "*VDD*"
+      }
+    ]
+  },
+  "schematic": {
+    "meta": {
+      "version": 1
+    }
+  },
+  "sheets": [
+    [
+      "3fc7bf4a-977f-4a18-a892-471ea53eb7b7",
+      "Root"
+    ]
+  ],
+  "text_variables": {}
+}

@@ -1,0 +1,158 @@
+[
+  {
+    "name": "knowledge_docs_search",
+    "description": "Searches stored technical documentation, datasheets, and knowledge items by keyword.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search keyword or phrase."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Optional project identifier."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Max items to return (default 10)."
+        }
+      }
+    }
+  },
+  {
+    "name": "search_datasheet",
+    "description": "Query verified IC technical documentation, electrical parameters, pinouts, and registers.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "part_number",
+        "query"
+      ],
+      "properties": {
+        "part_number": {
+          "type": "string",
+          "description": "IC part number (e.g. BME280, ESP32-S3)."
+        },
+        "query": {
+          "type": "string",
+          "description": "Specific query (e.g. I2C address, registers, pinout)."
+        }
+      }
+    }
+  },
+  {
+    "name": "knowledge_web_search",
+    "description": "Fetches a documentation URL or performs a technical web search.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "search",
+            "read_url"
+          ],
+          "description": "Operation mode."
+        },
+        "query": {
+          "type": "string",
+          "description": "Search query string."
+        },
+        "url": {
+          "type": "string",
+          "description": "HTTP/HTTPS URL to fetch when action is read_url."
+        },
+        "maxResults": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 50000
+        }
+      }
+    }
+  },
+  {
+    "name": "knowledge_arcnet_query",
+    "description": "Queries the ArcNet engineering knowledge store for verified solutions and findings.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Engineering problem or component keyword."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Optional filter kind (finding, pinout, errata, fix)."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Max matches (default 5)."
+        }
+      }
+    }
+  },
+  {
+    "name": "save_knowledge_item",
+    "description": "Persists a verified technical note, datasheet summary, or finding into ~/.arc/knowledge/items.json.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "title",
+        "content"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Concise item title."
+        },
+        "content": {
+          "type": "string",
+          "description": "Full markdown/technical content."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Optional project scope."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional tags."
+        }
+      }
+    }
+  },
+  {
+    "name": "search_knowledge_items",
+    "description": "Searches saved knowledge items across ~/.arc/knowledge/items.json.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Keyword or tag to match."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Optional project scope."
+        }
+      }
+    }
+  }
+]

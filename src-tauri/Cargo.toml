@@ -8,7 +8,7 @@ default-run = "arc-pcb-studio"
 
 [lib]
 name = "arc_pcb_studio"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "arc-kicad-mcp"
@@ -27,6 +27,8 @@ tauri-plugin-opener = "=2.5.0"
 tauri-plugin-dialog = "=2.6.0"
 tauri-plugin-fs = "=2.5.0"
 tauri-plugin-process = "=2.3.1"
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -53,16 +55,73 @@ sha2 = "0.10"
 hex = "0.4"
 
 # Embedded in-process FastRoute autorouter crates (live-linked from arc-ide)
-fr-dsn = { path = "../../arc-ide/src-tauri/crates/fr-dsn" }
-fr-engine = { path = "../../arc-ide/src-tauri/crates/fr-engine" }
-fr-io = { path = "../../arc-ide/src-tauri/crates/fr-io" }
-fr-settings = { path = "../../arc-ide/src-tauri/crates/fr-settings" }
+fr-dsn = { path = "../vendor/arc-ide/src-tauri/crates/fr-dsn" }
+fr-engine = { path = "../vendor/arc-ide/src-tauri/crates/fr-engine" }
+fr-io = { path = "../vendor/arc-ide/src-tauri/crates/fr-io" }
+fr-settings = { path = "../vendor/arc-ide/src-tauri/crates/fr-settings" }
+
+# Embedded in-process Power Integrity, IR-Drop & 3D Thermal solver (riehlies/kisi)
+kisi-board = { path = "../vendor/arc-ide/src-tauri/crates/kisi-board" }
+kisi-sparse = { path = "../vendor/arc-ide/src-tauri/crates/kisi-sparse" }
+kisi-pi = { path = "../vendor/arc-ide/src-tauri/crates/kisi-pi" }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
+# Fast dev profile mirroring ARC IDE (zero overflow overhead + full-speed autorouter)
 [profile.dev]
-opt-level = 0
-debug = 1
-split-debuginfo = "unpacked"
+opt-level = 2
+overflow-checks = false
+debug = 0
+incremental = true
 codegen-units = 256
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 1
+
+[profile.dev.package.fr-engine]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.fr-geom]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.fr-jcompat]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.fr-io]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-board]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-sparse]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+[profile.dev.package.kisi-pi]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
+
+# Production AOT / Fat-LTO Release Profile mirroring ARC IDE
+[profile.release]
+opt-level = 3           # Max CPU AOT optimization for PCB placement, autorouting, ERC/DRC & SVG/GLB synthesis
+lto = "fat"             # Full cross-crate link-time optimization (maximum inlining & dead-code elimination)
+codegen-units = 1       # Single codegen unit for peak native throughput
+panic = "abort"         # Abort on panic to eliminate unwinding overhead and shrink binary size
+strip = true            # Strip debug symbols for minimal memory footprint and production hardening

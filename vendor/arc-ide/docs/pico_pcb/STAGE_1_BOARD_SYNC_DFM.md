@@ -1,0 +1,2 @@
+# PCB Stage 1: Auto Layout / Board Setup & Sync
+Prefer `ecad_edit_pcb({ pcb_path, action: "auto_layout", params? })` for 1-shot board sizing, stackup (`copper_layers_mode: "auto"|"2"|"4"|"6"`), side mode (`side_mode: "top_only"|"double_sided"`), density (`density_mode: "compact"|"balanced"|"relaxed"`), and schematic sync. For manual sizing, use `compute_optimal_board_size` + `set_board_size` + `sync_from_schematic`.

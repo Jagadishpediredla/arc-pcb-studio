@@ -1,0 +1,16 @@
+[package]
+name = "fr-engine"
+description = "Freerouting routing engine: board model, search trees, autorouter, DRC, scoring"
+edition = "2021"
+license = "GPL-3.0-or-later"
+version = "0.1.14"
+
+[dependencies]
+fr-geom = { path = "../fr-geom" }
+fr-jcompat = { path = "../fr-jcompat" }
+fr-settings = { path = "../fr-settings" }
+log = "0.4"
+rayon = "1"
+
+[dev-dependencies]
+num-bigint = "0.4"

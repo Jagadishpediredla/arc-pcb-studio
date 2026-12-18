@@ -3,12 +3,32 @@
 #![recursion_limit = "256"]
 
 pub mod cli_paths;
+pub mod studio_browser;
+mod studio_commands;
+pub mod studio_ecad_standalone;
+pub mod studio_kicad_mcp;
+pub mod studio_pcb_json_sync;
+pub mod studio_pcb_ops;
+pub mod studio_viewport_capture;
+pub use studio_commands::file_tools;
 
-#[path = "../../../arc-ide/src-tauri/src/ecad/mod.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/ecad/mod.rs"]
 pub mod ecad;
 
-#[path = "../../../arc-ide/src-tauri/src/pcb/mod.rs"]
+#[path = "../../vendor/arc-ide/src-tauri/src/pcb/mod.rs"]
 pub mod pcb;
+
+#[path = "../../vendor/arc-ide/src-tauri/src/artifact_commands.rs"]
+pub mod artifact_commands;
+
+#[path = "../../vendor/arc-ide/src-tauri/src/project_memory/mod.rs"]
+pub mod project_memory;
+
+#[path = "../../vendor/arc-ide/src-tauri/src/app_migrations.rs"]
+pub mod app_migrations;
+
+#[path = "../../vendor/arc-ide/src-tauri/src/cdp_bridge.rs"]
+pub mod cdp_bridge;
 
 use std::path::{Path, PathBuf};
 
@@ -23,29 +43,52 @@ fn read_file_binary(path: String) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 
+fn decode_header_path(raw: &str) -> String {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let src = raw.as_bytes();
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == b'%' && i + 2 < src.len() {
+            if let Ok(hex) = std::str::from_utf8(&src[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    bytes.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        bytes.push(src[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 #[tauri::command]
 fn write_file_binary_raw(request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let path = request
+    let raw_path = request
         .headers()
-        .get("x-file-path")
+        .get("x-arc-file-path")
+        .or_else(|| request.headers().get("x-file-path"))
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| "Missing x-file-path header".to_string())?;
+        .ok_or_else(|| "Missing x-arc-file-path / x-file-path header".to_string())?;
+    let decoded_path = decode_header_path(raw_path);
     let body = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
         tauri::ipc::InvokeBody::Json(_) => return Err("Expected raw binary body".to_string()),
     };
-    if let Some(parent) = Path::new(path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(path, body).map_err(|e| format!("Failed to write {}: {}", path, e))
+    file_tools::write_file_sync_atomic_bytes(Path::new(&decoded_path), body)
 }
 
 #[tauri::command]
-fn write_file_binary(path: String, contents: Vec<u8>) -> Result<(), String> {
-    if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, contents).map_err(|e| format!("Failed to write {}: {}", path, e))
+fn write_file_binary(
+    path: String,
+    data: Option<Vec<u8>>,
+    contents: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let bytes = data
+        .or(contents)
+        .ok_or_else(|| "Missing binary data payload".to_string())?;
+    file_tools::write_file_sync_atomic_bytes(Path::new(&path), &bytes)
 }
 
 #[tauri::command]
@@ -60,10 +103,7 @@ fn read_file_text(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn write_file(path: String, content: String) -> Result<(), String> {
-    if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, content).map_err(|e| format!("Failed to write {}: {}", path, e))
+    file_tools::write_file_sync_atomic_bytes(Path::new(&path), content.as_bytes())
 }
 
 #[tauri::command]
@@ -132,20 +172,7 @@ fn copy_path(src: String, dst: String) -> Result<(), String> {
 
 #[tauri::command]
 fn list_directory(path: String) -> Result<Vec<serde_json::Value>, String> {
-    let entries = std::fs::read_dir(&path)
-        .map_err(|e| format!("Failed reading directory {}: {}", path, e))?;
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let meta = entry.metadata().ok();
-        out.push(serde_json::json!({
-            "name": entry.file_name().to_string_lossy().to_string(),
-            "path": p.to_string_lossy().to_string(),
-            "isDir": p.is_dir(),
-            "size": meta.map(|m| m.len()).unwrap_or(0),
-        }));
-    }
-    Ok(out)
+    studio_commands::read_directory(path)
 }
 
 #[tauri::command]
@@ -179,15 +206,51 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
 }
 
+fn wrap_standalone_invoke_handler<F>(
+    base_handler: F,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+{
+    move |invoke: tauri::ipc::Invoke<tauri::Wry>| match studio_ecad_standalone::try_handle_invoke(invoke) {
+        Ok(()) => true,
+        Err(invoke) => base_handler(invoke),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    studio_browser::prepare_webview2_cdp_env();
     tauri::Builder::default()
         .manage(ecad::EcadState::new())
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = win.current_monitor() {
+                    let scale = mon.scale_factor().max(1.0);
+                    let work = mon.work_area();
+                    let max_w = ((work.size.width as f64) / scale - 48.0).max(900.0);
+                    let max_h = ((work.size.height as f64) / scale - 48.0).max(600.0);
+                    let target_w = 1240.0_f64.min(max_w);
+                    let target_h = 740.0_f64.min(max_h);
+                    let _ = win.set_size(tauri::LogicalSize::new(target_w, target_h));
+                    let _ = win.center();
+                }
+                let _ = win.maximize();
+            }
+            Ok(())
+        })
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![
+        .plugin(
+            tauri_plugin_sql::Builder::new()
+                .add_migrations("sqlite:arduino_ide.db", app_migrations::sql_migrations())
+                .build(),
+        )
+        .invoke_handler(wrap_standalone_invoke_handler(tauri::generate_handler![
             read_file_binary_raw,
             read_file_binary,
             write_file_binary_raw,
@@ -205,18 +268,79 @@ pub fn run() {
             copy_path,
             list_directory,
             reveal_in_explorer,
-            ecad::commands::ecad_check_dependencies,
-            ecad::commands::ecad_detect_kicad,
-            ecad::commands::ecad_set_kicad_path,
-            ecad::commands::ecad_install_kicad,
-            ecad::commands::ecad_check_autorouter,
-            ecad::commands::ecad_prepare_kicad_mcp_env,
+            studio_commands::read_file_legacy,
+            studio_commands::write_file_legacy,
+            studio_commands::write_file_atomic,
+            studio_commands::create_dir,
+            studio_commands::delete_directory,
+            studio_commands::read_binary_file,
+            studio_commands::write_binary_file,
+            studio_commands::copy_file_to_downloads,
+            studio_commands::read_directory,
+            studio_commands::list_files,
+            studio_commands::list_files_recursive,
+            studio_commands::list_files_parallel,
+            studio_commands::join_paths,
+            studio_commands::read_file_smart,
+            studio_commands::get_file_read_metadata,
+            studio_commands::grep_search_structured,
+            studio_commands::grep_search_v2,
+            studio_commands::open_file_external,
+            studio_commands::ping,
+            studio_commands::get_system_info,
+            studio_commands::exit_app,
+            studio_commands::set_taskbar_progress,
+            studio_commands::update_desktop_status,
+            studio_commands::consume_pending_open_path,
+            studio_commands::proxy_fetch,
+            studio_commands::proxy_fetch_binary,
+            studio_commands::proxy_fetch_post,
+            studio_browser::embedded_browser_attach,
+            studio_browser::embedded_browser_navigate,
+            studio_browser::embedded_browser_get_url,
+            studio_browser::embedded_browser_eval,
+            studio_browser::embedded_browser_hide,
+            studio_browser::embedded_browser_close,
+            studio_browser::embedded_browser_close_tab,
+            studio_browser::fetch_cdp_targets,
+            cdp_bridge::cdp_send_command,
+            studio_browser::probe_pdf_headers,
+            studio_viewport_capture::capture_ide_viewport,
+            studio_kicad_mcp::mcp_start_server,
+            studio_kicad_mcp::mcp_stop_server,
+            studio_kicad_mcp::mcp_list_tools,
+            studio_kicad_mcp::mcp_refresh_tools,
+            studio_kicad_mcp::mcp_restart_server,
+            studio_kicad_mcp::mcp_get_server_health,
+            studio_kicad_mcp::mcp_call_tool,
+            artifact_commands::artifact_create_session,
+            artifact_commands::artifact_list_sessions,
+            artifact_commands::artifact_list,
+            artifact_commands::artifact_get,
+            artifact_commands::artifact_save,
+            artifact_commands::artifact_delete,
+            artifact_commands::artifact_delete_session,
+            artifact_commands::artifact_get_session_dir,
+            artifact_commands::session_set_name,
+            artifact_commands::session_get_upload_dir,
+            artifact_commands::session_get_logs_dir,
+            artifact_commands::session_save_image,
+            artifact_commands::session_save_messages,
+            artifact_commands::session_read_messages,
+            artifact_commands::artifact_get_current_session,
+            artifact_commands::artifact_set_current_session,
+            artifact_commands::artifact_list_versions,
+            artifact_commands::artifact_get_version,
+            artifact_commands::artifact_rollback,
+            project_memory::project_memory_list,
+            project_memory::project_memory_read,
+            project_memory::project_memory_search,
+            project_memory::project_memory_write_file,
+            project_memory::project_memory_delete_file,
             ecad::commands::ecad_open_project,
             ecad::commands::ecad_stop_watch_project,
-            ecad::commands::ecad_open_in_kicad,
             ecad::commands::ecad_render_schematic,
             ecad::commands::ecad_render_pcb_2d,
-            ecad::commands::ecad_render_pcb_3d,
             ecad::commands::ecad_get_components_and_nets,
             ecad::commands::ecad_get_schematic_ast,
             ecad::commands::ecad_inspect_schematic,
@@ -243,6 +367,7 @@ pub fn run() {
             ecad::commands::ecad_verify_pcb_copper_drc,
             ecad::commands::ecad_nudge_overlapping_footprints,
             ecad::commands::ecad_auto_arrange_pcb_3d,
+            ecad::power_thermal::ecad_simulate_pcb_power_thermal,
             ecad::commands::ecad_lint_and_sync_pcb_json,
             ecad::commands::ecad_lamina_check,
             ecad::commands::ecad_git_history,
@@ -267,7 +392,8 @@ pub fn run() {
             pcb::arc_pcb_lint_and_snapshot_raw_sexpr,
             pcb::arc_pcb_get_board_info,
             pcb::arc_pcb_edit_and_verify,
-        ])
+            pcb::ecad_export_artifacts,
+        ]))
         .run(tauri::generate_context!())
-        .expect("error while running ARC PCB Studio");
+        .expect("error while running ARC Circuit");
 }
